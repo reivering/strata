@@ -1,0 +1,297 @@
+{
+ "total": 38.5,
+ "scenes": [
+  {
+   "id": "s1",
+   "start": 0,
+   "dur": 5
+  },
+  {
+   "id": "s2",
+   "start": 5,
+   "dur": 6
+  },
+  {
+   "id": "s3",
+   "start": 11,
+   "dur": 8
+  },
+  {
+   "id": "s4",
+   "start": 19,
+   "dur": 6
+  },
+  {
+   "id": "s5",
+   "start": 25,
+   "dur": 8
+  },
+  {
+   "id": "s6",
+   "start": 33,
+   "dur": 5.5
+  }
+ ],
+ "cues": [
+  {
+   "t": 0.12,
+   "kind": "pop"
+  },
+  {
+   "t": 0.24,
+   "kind": "pop"
+  },
+  {
+   "t": 0.38,
+   "kind": "tick"
+  },
+  {
+   "t": 0.95,
+   "kind": "tick"
+  },
+  {
+   "t": 1.42,
+   "kind": "tick"
+  },
+  {
+   "t": 1.66,
+   "kind": "whoosh-in"
+  },
+  {
+   "t": 2.12,
+   "kind": "reveal"
+  },
+  {
+   "t": 5.05,
+   "kind": "whoosh-soft"
+  },
+  {
+   "t": 6.15,
+   "kind": "click"
+  },
+  {
+   "t": 6.27,
+   "kind": "confirm"
+  },
+  {
+   "t": 6.68,
+   "kind": "click"
+  },
+  {
+   "t": 6.8,
+   "kind": "confirm"
+  },
+  {
+   "t": 7.2,
+   "kind": "click"
+  },
+  {
+   "t": 7.32,
+   "kind": "confirm"
+  },
+  {
+   "t": 7.76,
+   "kind": "click"
+  },
+  {
+   "t": 7.86,
+   "kind": "swipe"
+  },
+  {
+   "t": 8.6,
+   "kind": "click"
+  },
+  {
+   "t": 8.72,
+   "kind": "confirm"
+  },
+  {
+   "t": 9.15,
+   "kind": "click"
+  },
+  {
+   "t": 9.27,
+   "kind": "confirm"
+  },
+  {
+   "t": 10.2,
+   "kind": "whoosh-in"
+  },
+  {
+   "t": 12.25,
+   "kind": "key"
+  },
+  {
+   "t": 12.45,
+   "kind": "key"
+  },
+  {
+   "t": 12.65,
+   "kind": "key"
+  },
+  {
+   "t": 12.85,
+   "kind": "key"
+  },
+  {
+   "t": 13.05,
+   "kind": "key"
+  },
+  {
+   "t": 13.25,
+   "kind": "key"
+  },
+  {
+   "t": 13.78,
+   "kind": "send"
+  },
+  {
+   "t": 13.92,
+   "kind": "pop"
+  },
+  {
+   "t": 14.15,
+   "kind": "whoosh-soft"
+  },
+  {
+   "t": 15,
+   "kind": "reveal"
+  },
+  {
+   "t": 15.77,
+   "kind": "pop"
+  },
+  {
+   "t": 16.25,
+   "kind": "swipe"
+  },
+  {
+   "t": 16.6,
+   "kind": "tick"
+  },
+  {
+   "t": 16.82,
+   "kind": "tick"
+  },
+  {
+   "t": 17.04,
+   "kind": "tick"
+  },
+  {
+   "t": 17.26,
+   "kind": "tick"
+  },
+  {
+   "t": 19.12,
+   "kind": "click"
+  },
+  {
+   "t": 19.16,
+   "kind": "whoosh-soft"
+  },
+  {
+   "t": 20.15,
+   "kind": "click"
+  },
+  {
+   "t": 20.7,
+   "kind": "swipe"
+  },
+  {
+   "t": 21.5,
+   "kind": "click"
+  },
+  {
+   "t": 21.6,
+   "kind": "swipe"
+  },
+  {
+   "t": 22.12,
+   "kind": "click"
+  },
+  {
+   "t": 22.22,
+   "kind": "whoosh-in"
+  },
+  {
+   "t": 23.18,
+   "kind": "key"
+  },
+  {
+   "t": 23.38,
+   "kind": "key"
+  },
+  {
+   "t": 23.58,
+   "kind": "key"
+  },
+  {
+   "t": 23.78,
+   "kind": "key"
+  },
+  {
+   "t": 24,
+   "kind": "send"
+  },
+  {
+   "t": 24.15,
+   "kind": "confirm"
+  },
+  {
+   "t": 25,
+   "kind": "swipe"
+  },
+  {
+   "t": 25.95,
+   "kind": "grab"
+  },
+  {
+   "t": 26.9,
+   "kind": "drop"
+  },
+  {
+   "t": 27.3,
+   "kind": "confirm"
+  },
+  {
+   "t": 27.45,
+   "kind": "whoosh-soft"
+  },
+  {
+   "t": 28.75,
+   "kind": "click"
+  },
+  {
+   "t": 28.85,
+   "kind": "confirm"
+  },
+  {
+   "t": 31,
+   "kind": "click"
+  },
+  {
+   "t": 31.1,
+   "kind": "success"
+  },
+  {
+   "t": 31.5,
+   "kind": "swipe"
+  },
+  {
+   "t": 33.3,
+   "kind": "whoosh-soft"
+  },
+  {
+   "t": 33.75,
+   "kind": "confirm"
+  },
+  {
+   "t": 34.25,
+   "kind": "whoosh-out"
+  },
+  {
+   "t": 35.4,
+   "kind": "logo"
+  }
+ ]
+}

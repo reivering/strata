@@ -1,0 +1,162 @@
+<template>
+  <style>
+  #root { position:absolute; inset:0; overflow:hidden; background:#0a0a0b; color:#ededef; font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  #root * { box-sizing:border-box; }
+  .abs { position:absolute; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  .tab { font-variant-numeric: tabular-nums; }
+  .mark { position:absolute; background:#7c66dc; display:flex; align-items:center; justify-content:center; }
+  .cursor { position:absolute; left:0; top:0; z-index:60; }
+  .ring { position:absolute; left:0; top:0; width:64px; height:64px; margin:-32px 0 0 -32px; border:2px solid rgba(237,237,239,0.5); border-radius:50%; opacity:0; z-index:59; }
+  .kt { position:absolute; font-weight:600; letter-spacing:-0.025em; line-height:1.12; color:#ededef; white-space:nowrap; }
+  .kt .dim { color:#9898a2; }
+  .btn { display:flex; align-items:center; justify-content:center; gap:8px; border-radius:12px; font-weight:500; white-space:nowrap; }
+  .btn-p { background:#ededef; color:#0a0a0b; }
+  .btn-s { background:#141416; color:#ededef; border:1px solid rgba(255,255,255,0.07); }
+  .hair { border:1px solid rgba(255,255,255,0.07); }
+  .dots { background-image: radial-gradient(rgba(255,255,255,0.08) 1.6px, transparent 1.7px); background-size: 26px 26px; }
+</style>
+  <div id="root" data-composition-id="s2" data-width="1920" data-height="1080">
+
+    <div id="s2-grid" class="abs dots" style="inset:0;opacity:0"></div>
+    <div id="s2-kt1" class="kt" style="left:120px;top:430px;font-size:54px">Connect your agents once.</div>
+    <div id="s2-kt2" class="kt" style="left:120px;top:496px;font-size:54px;color:#9898a2">Keep your plans.</div>
+    <div id="s2-card" class="abs" style="left:900px;top:150px;width:880px;height:720px;border-radius:24px;background:#1b1b1e;border:1px solid rgba(255,255,255,0.14);overflow:hidden">
+      <div class="abs" style="left:0;top:0;width:880px;height:76px;border-bottom:1px solid rgba(255,255,255,0.07)">
+        <div  class="mark" style="left:36px;top:20px;width:36px;height:36px;border-radius:9px"><svg width="21" height="21" viewBox="0 0 16 16" fill="none">
+  <path  d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+  <path  d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path  d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+        <div class="abs" style="left:86px;top:24px;font-size:21px;font-weight:600">Strata setup</div>
+        <div class="abs tab" style="left:236px;top:25px;font-size:19px;color:#9898a2">· Step <span id="s2-st1">1</span><span id="s2-st2" style="opacity:0;margin-left:-11px">2</span> of 3</div>
+        <div class="abs" style="right:36px;top:25px;font-size:18px;color:#9898a2;display:flex;gap:6px;align-items:center">Skip</div>
+      </div>
+      <div id="s2-p1" class="abs" style="left:36px;top:76px;width:808px;height:620px">
+      <div class="abs" style="top:36px;font-size:28px;font-weight:600">Connect your AI accounts</div>
+      <div class="abs" style="top:84px;width:808px;font-size:19px;line-height:29px;color:#9898a2">Strata detects the Claude, Codex and Gemini CLIs you are already signed in to and runs them inside your workspace on your existing plans. API keys work as a fallback.</div>
+      <div class="abs" style="top:196px;width:808px;height:300px;border-radius:18px;background:#141416;border:1px solid rgba(255,255,255,0.07);overflow:hidden"><div class="abs" style="left:0;top:0px;width:808px;height:100px;">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">Claude</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Signed-in Claude Code CLI session, or an Anthropic API key</div>
+      <div id="s2-b1" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Use CLI session</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div><div class="abs" style="left:0;top:100px;width:808px;height:100px;border-top:1px solid rgba(255,255,255,0.07);">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">ChatGPT / Codex</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Signed-in Codex CLI session, or an OpenAI API key</div>
+      <div id="s2-b2" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Use CLI session</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div><div class="abs" style="left:0;top:200px;width:808px;height:100px;border-top:1px solid rgba(255,255,255,0.07);">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">Gemini</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Signed-in Gemini CLI session, or a Gemini API key</div>
+      <div id="s2-b3" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Use CLI session</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div></div>
+      <div class="abs" style="top:532px;width:808px;height:52px"><span id="s2-c0" class="abs tab" style="left:0;top:14px;font-size:18px;color:#9898a2;opacity:1">0 of 3 providers signed in</span><span id="s2-c1" class="abs tab" style="left:0;top:14px;font-size:18px;color:#9898a2;opacity:0">1 of 3 providers signed in</span><span id="s2-c2" class="abs tab" style="left:0;top:14px;font-size:18px;color:#9898a2;opacity:0">2 of 3 providers signed in</span><span id="s2-c3" class="abs tab" style="left:0;top:14px;font-size:18px;color:#9898a2;opacity:0">3 of 3 providers signed in</span><div id="s2-cont" class="btn btn-p abs" style="right:0;top:0;width:160px;height:52px;font-size:19px">Continue</div></div>
+    </div>
+      <div id="s2-p2" class="abs" style="left:36px;top:76px;width:808px;height:620px">
+      <div class="abs" style="top:36px;font-size:28px;font-weight:600">Connect repos and cloud files</div>
+      <div class="abs" style="top:84px;width:808px;font-size:19px;line-height:29px;color:#9898a2">Link GitHub for pull requests and direct merges, and mirror a Google Drive or SharePoint folder into your Files tab. You can change these anytime in Connectors.</div>
+      <div class="abs" style="top:196px;width:808px;height:300px;border-radius:18px;background:#141416;border:1px solid rgba(255,255,255,0.07);overflow:hidden"><div class="abs" style="left:0;top:0px;width:808px;height:100px;">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">GitHub</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Repository scanning, branches, CI status and pull request merges</div>
+      <div id="s2-b4" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Use CLI session</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div><div class="abs" style="left:0;top:100px;width:808px;height:100px;border-top:1px solid rgba(255,255,255,0.07);">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">Google Drive</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Two-way mirror between Strata Files and a Google Drive folder</div>
+      <div id="s2-b5" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Sign in</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div><div class="abs" style="left:0;top:200px;width:808px;height:100px;border-top:1px solid rgba(255,255,255,0.07);">
+      <div class="abs" style="left:24px;top:22px;font-size:20px;font-weight:500">SharePoint / OneDrive</div>
+      <div class="abs" style="left:24px;top:54px;font-size:17px;color:#9898a2;width:540px;white-space:nowrap">Two-way mirror for a SharePoint or OneDrive library</div>
+      <div id="s2-b6" class="btn abs" style="right:24px;top:26px;width:210px;height:48px;font-size:18px;background:#ededef;color:#0a0a0b;border:1px solid transparent">
+        <span class="off" style="position:absolute">Sign in</span>
+        <span class="on" style="position:absolute;display:flex;align-items:center;gap:8px;opacity:0;color:#ededef"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+      </div>
+    </div></div>
+      <div class="abs" style="top:532px;width:808px;height:52px"><span class="abs" style="left:0;top:14px;font-size:18px;color:#9898a2">Back</span><div class="btn btn-p abs" style="right:0;top:0;width:160px;height:52px;font-size:19px">Continue</div></div>
+    </div>
+    </div>
+    <div id="s2-cur" class="cursor" data-layout-ignore><svg width="44" height="56" viewBox="0 0 22 28"><path d="M2 2 L2 22 L7.5 17 L11 25.5 L14.5 24 L11 15.8 L18.5 15.8 Z" fill="#ededef" stroke="#0a0a0b" stroke-width="1.4" stroke-linejoin="round"/></svg></div><div id="s2-cur-r0" class="ring" data-layout-ignore></div><div id="s2-cur-r1" class="ring" data-layout-ignore></div><div id="s2-cur-r2" class="ring" data-layout-ignore></div><div id="s2-cur-r3" class="ring" data-layout-ignore></div><div id="s2-cur-r4" class="ring" data-layout-ignore></div><div id="s2-cur-r5" class="ring" data-layout-ignore></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+tl.fromTo('#s2-card', { rotationX: 20, rotationY: -16, y: 110, scale: 0.92, opacity: 0, transformPerspective: 1800 }, { rotationX: 0, rotationY: 0, y: 0, scale: 1, opacity: 1, transformPerspective: 1800, duration: 0.95, ease: 'power3.out' }, 0);
+tl.fromTo('#s2-kt1', { clipPath: 'inset(0% 100% 0% 0%)', x: -20 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, duration: 0.6, ease: 'power3.out' }, 0.35);
+tl.fromTo('#s2-kt2', { clipPath: 'inset(0% 100% 0% 0%)', x: -20 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, duration: 0.6, ease: 'power3.out' }, 0.7);
+tl.fromTo('#s2-p2', { opacity: 0, x: 60 }, { opacity: 0, x: 60, duration: 0.01 }, 0);
+tl.to('#s2-b1', { backgroundColor: '#212126', borderColor: 'rgba(255,255,255,0.07)', duration: 0.18, ease: 'power2.out' }, 1.19);
+tl.to('#s2-b1 .off', { opacity: 0, duration: 0.1 }, 1.19);
+tl.fromTo('#s2-b1 .on', { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: 'back.out(2)', immediateRender: false }, 1.25);
+tl.to('#s2-b2', { backgroundColor: '#212126', borderColor: 'rgba(255,255,255,0.07)', duration: 0.18, ease: 'power2.out' }, 1.72);
+tl.to('#s2-b2 .off', { opacity: 0, duration: 0.1 }, 1.72);
+tl.fromTo('#s2-b2 .on', { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: 'back.out(2)', immediateRender: false }, 1.78);
+tl.to('#s2-b3', { backgroundColor: '#212126', borderColor: 'rgba(255,255,255,0.07)', duration: 0.18, ease: 'power2.out' }, 2.24);
+tl.to('#s2-b3 .off', { opacity: 0, duration: 0.1 }, 2.24);
+tl.fromTo('#s2-b3 .on', { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: 'back.out(2)', immediateRender: false }, 2.3000000000000003);
+tl.set('#s2-c0', { opacity: 0 }, 1.19);
+tl.set('#s2-c1', { opacity: 1 }, 1.19);
+tl.set('#s2-c1', { opacity: 0 }, 1.72);
+tl.set('#s2-c2', { opacity: 1 }, 1.72);
+tl.set('#s2-c2', { opacity: 0 }, 2.24);
+tl.set('#s2-c3', { opacity: 1 }, 2.24);
+tl.to('#s2-p1', { opacity: 0, x: -60, duration: 0.32, ease: 'power2.in' }, 2.84);
+tl.to('#s2-p2', { opacity: 1, x: 0, duration: 0.38, ease: 'power3.out' }, 3.0);
+tl.set('#s2-st1', { opacity: 0 }, 2.95);
+tl.set('#s2-st2', { opacity: 1 }, 2.95);
+tl.to('#s2-b4', { backgroundColor: '#212126', borderColor: 'rgba(255,255,255,0.07)', duration: 0.18, ease: 'power2.out' }, 3.64);
+tl.to('#s2-b4 .off', { opacity: 0, duration: 0.1 }, 3.64);
+tl.fromTo('#s2-b4 .on', { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: 'back.out(2)', immediateRender: false }, 3.7);
+tl.to('#s2-b5', { backgroundColor: '#212126', borderColor: 'rgba(255,255,255,0.07)', duration: 0.18, ease: 'power2.out' }, 4.19);
+tl.to('#s2-b5 .off', { opacity: 0, duration: 0.1 }, 4.19);
+tl.fromTo('#s2-b5 .on', { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: 'back.out(2)', immediateRender: false }, 4.25);
+tl.set('#s2-cur', { x: 1956.04, y: 1136.04, opacity: 1 }, 0);
+tl.to('#s2-cur', { x: 1611.04, y: 468.04, duration: 0.4, ease: 'power3.out' }, 0.7);
+tl.to('#s2-cur', { x: 1611.04, y: 568.04, duration: 0.3, ease: 'power2.inOut' }, 1.32);
+tl.to('#s2-cur', { x: 1611.04, y: 668.04, duration: 0.3, ease: 'power2.inOut' }, 1.85);
+tl.to('#s2-cur', { x: 1660.04, y: 780.04, duration: 0.32, ease: 'power2.inOut' }, 2.38);
+tl.to('#s2-cur', { x: 1611.04, y: 468.04, duration: 0.32, ease: 'power2.inOut' }, 3.2);
+tl.to('#s2-cur', { x: 1611.04, y: 568.04, duration: 0.3, ease: 'power2.inOut' }, 3.78);
+tl.to('#s2-cur', { x: 1376.04, y: 996.04, duration: 0.6, ease: 'power2.in' }, 4.45);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 1.15);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 1.22);
+tl.set('#s2-cur-r0', { x: 1615, y: 472 }, 0);
+tl.fromTo('#s2-cur-r0', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 1.15);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 1.68);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 1.75);
+tl.set('#s2-cur-r1', { x: 1615, y: 572 }, 0);
+tl.fromTo('#s2-cur-r1', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 1.68);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 2.2);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 2.27);
+tl.set('#s2-cur-r2', { x: 1615, y: 672 }, 0);
+tl.fromTo('#s2-cur-r2', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 2.2);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 2.76);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 2.8299999999999996);
+tl.set('#s2-cur-r3', { x: 1664, y: 784 }, 0);
+tl.fromTo('#s2-cur-r3', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 2.76);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 3.6);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 3.67);
+tl.set('#s2-cur-r4', { x: 1615, y: 472 }, 0);
+tl.fromTo('#s2-cur-r4', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 3.6);
+tl.to('#s2-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 4.15);
+tl.to('#s2-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 4.220000000000001);
+tl.set('#s2-cur-r5', { x: 1615, y: 572 }, 0);
+tl.fromTo('#s2-cur-r5', { scale: 0.35, opacity: 0.7 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 4.15);
+tl.to('#s2-card', { scale: 2.4, opacity: 0, duration: 0.7, ease: 'power2.in' }, 5.2);
+tl.to(['#s2-kt1', '#s2-kt2'], { x: -80, opacity: 0, duration: 0.45, ease: 'power2.in' }, 5.15);
+tl.fromTo('#s2-grid', { opacity: 0, scale: 1.6 }, { opacity: 1, scale: 1.25, duration: 0.75, ease: 'power2.out', immediateRender: false }, 5.25);
+
+      window.__timelines["s2"] = tl;
+    })();
+  </script>
+</template>

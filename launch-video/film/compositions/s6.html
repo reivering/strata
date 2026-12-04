@@ -1,0 +1,105 @@
+<template>
+  <style>
+  #root { position:absolute; inset:0; overflow:hidden; background:#0a0a0b; color:#ededef; font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  #root * { box-sizing:border-box; }
+  .abs { position:absolute; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  .tab { font-variant-numeric: tabular-nums; }
+  .mark { position:absolute; background:#7c66dc; display:flex; align-items:center; justify-content:center; }
+  .cursor { position:absolute; left:0; top:0; z-index:60; }
+  .ring { position:absolute; left:0; top:0; width:64px; height:64px; margin:-32px 0 0 -32px; border:2px solid rgba(237,237,239,0.5); border-radius:50%; opacity:0; z-index:59; }
+  .kt { position:absolute; font-weight:600; letter-spacing:-0.025em; line-height:1.12; color:#ededef; white-space:nowrap; }
+  .kt .dim { color:#9898a2; }
+  .btn { display:flex; align-items:center; justify-content:center; gap:8px; border-radius:12px; font-weight:500; white-space:nowrap; }
+  .btn-p { background:#ededef; color:#0a0a0b; }
+  .btn-s { background:#141416; color:#ededef; border:1px solid rgba(255,255,255,0.07); }
+  .hair { border:1px solid rgba(255,255,255,0.07); }
+  .dots { background-image: radial-gradient(rgba(255,255,255,0.08) 1.6px, transparent 1.7px); background-size: 26px 26px; }
+</style>
+  <div id="root" data-composition-id="s6" data-width="1920" data-height="1080">
+
+    <div id="s6-ws" class="abs" style="inset:0;border-radius:0;overflow:hidden;border:1px solid transparent">
+    <div class="abs" style="left:0;top:0;width:300px;height:1080px;background:#0e0e10;border-right:1px solid rgba(255,255,255,0.07)">
+    <div  class="mark"  style="left:22px;top:20px;width:32px;height:32px;border-radius:8px"><svg width="19" height="19" viewBox="0 0 16 16" fill="none">
+  <path  d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+  <path  d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path  d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+    <div class="abs" style="left:66px;top:22px;font-size:21px;font-weight:600;line-height:28px">Strata</div>
+    <div class="abs hair" style="left:16px;top:76px;width:268px;height:54px;border-radius:12px;background:#141416;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:18px;font-weight:500">Teenyverse<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="abs" style="left:28px;top:160px;font-size:15px;color:#777781">Workspace</div>
+    <div class="abs" style="left:14px;top:196px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg><span>Canvas</span></div><div class="abs" style="left:14px;top:244px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Agents</span></div><div class="abs" style="left:14px;top:292px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span>Context</span></div><div class="abs" style="left:14px;top:340px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg><span>Blueprints</span></div><div class="abs" style="left:14px;top:388px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M6 5v11"/><path d="M12 5v6"/><path d="M18 5v14"/></svg><span>Tasks</span><span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">3</span></div><div class="abs" style="left:14px;top:436px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;background:rgba(255,255,255,0.07);color:#ededef;font-size:18px;font-weight:500"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span>Files</span><span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">7</span></div><div class="abs" style="left:14px;top:484px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span>Feedback</span></div>
+    <div class="abs" style="left:28px;top:930px;font-size:17px;color:#9898a2;display:flex;gap:12px;align-items:center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>Setup guide</div>
+    <div class="abs" style="left:28px;top:972px;font-size:17px;color:#9898a2;display:flex;gap:12px;align-items:center;width:250px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>Connectors<span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">3</span></div>
+    <div class="abs" style="left:22px;top:1018px;display:flex;gap:12px;align-items:center;font-size:17px;width:256px"><div style="width:34px;height:34px;border-radius:50%;background:#212126;border:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;justify-content:center;font-size:13px;color:#9898a2">JM</div>Jaime<span style="margin-left:auto;color:#777781;font-size:15px">Product</span></div>
+  </div>
+    <div class="abs" style="left:300px;top:0;width:1620px;height:64px;border-bottom:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;padding:0 32px;gap:12px;font-size:19px">
+    <span style="color:#9898a2">Teenyverse</span><span style="color:#777781">/</span><span style="font-weight:500">Files</span>
+    <div style="margin-left:auto;display:flex;gap:10px"><div class="btn btn-s" style="height:40px;padding:0 14px;font-size:16px;border-radius:10px;color:#9898a2"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New folder</div><div class="btn btn-p" style="height:40px;padding:0 16px;font-size:16px;border-radius:10px">Upload</div></div>
+  </div>
+    <div class="abs" style="left:332px;top:92px;width:1556px;height:58px;border-radius:13px;background:#141416;border:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;gap:12px;padding:0 20px;font-size:17px">
+      <span id="s6-sync" style="display:flex;color:#9898a2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></span><span style="font-weight:500">Google Drive</span><span style="color:#9898a2">· Teenyverse, two-way synced just now</span>
+      <span class="btn btn-s" style="margin-left:auto;height:38px;padding:0 14px;font-size:15px;border-radius:9px">Sync now</span>
+    </div>
+    <div class="abs" style="left:332px;top:176px;width:1556px;border-radius:16px;background:#141416;border:1px solid rgba(255,255,255,0.07);overflow:hidden">
+      <div style="height:48px;display:flex;align-items:center;padding:0 22px;font-size:15px;color:#777781;border-bottom:1px solid rgba(255,255,255,0.07)">Name<span style="margin-left:auto;width:120px">Size</span><span style="width:120px">Mirror</span></div>
+      <div id="s6-new" style="height:0;overflow:hidden"><div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span><span style="font-weight:400">ashen-reach-charter.pdf</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">142 KB</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div></div>
+      <div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;border-top:1px solid rgba(255,255,255,0.07);font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span><span style="font-weight:500">Specs & Rulings</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">4 items</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div><div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;border-top:1px solid rgba(255,255,255,0.07);font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span><span style="font-weight:500">Playtest Assets</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">7 items</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div><div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;border-top:1px solid rgba(255,255,255,0.07);font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span><span style="font-weight:400">launch-cut-checklist.md</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">6 KB</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div><div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;border-top:1px solid rgba(255,255,255,0.07);font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span><span style="font-weight:400">combat-balance-table.csv</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">18 KB</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div><div  style="height:62px;display:flex;align-items:center;gap:16px;padding:0 22px;border-top:1px solid rgba(255,255,255,0.07);font-size:18px">
+      <span style="color:#9898a2;display:flex"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span><span style="font-weight:400">arena-weather-mechanics.pdf</span>
+      <span class="mono tab" style="margin-left:auto;width:120px;font-size:15px;color:#9898a2">1.2 MB</span>
+      <span style="width:120px;font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>Synced</span></div>
+    </div></div>
+    <div id="s6-end" class="abs" style="inset:0">
+      <div id="s6-lock" class="abs" style="left:0;top:0;width:1920px;height:1080px">
+        <div id="s6-m" class="abs" style="left:730px;top:398px;width:128px;height:128px">
+          <div id="s6-sq" class="mark" style="width:128px;height:128px;border-radius:32px"><svg width="74" height="74" viewBox="0 0 16 16" fill="none">
+  <path id="s6-l1" d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+  <path id="s6-l2" d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path id="s6-l3" d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
+        </div>
+        <div id="s6-word" class="abs" style="left:888px;top:398px;height:128px;display:flex;align-items:center;font-size:108px;font-weight:600;letter-spacing:-0.035em">Strata</div>
+      </div>
+      <div id="s6-tag" class="abs" style="left:0;width:1920px;top:580px;text-align:center;font-size:36px;color:#9898a2">Open-source workspace for multi-agent teams.</div>
+      <div id="s6-lic" class="abs" style="left:0;width:1920px;top:646px;text-align:center;font-size:24px;color:#9898a2">MIT Licensed · Self-hosted</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+tl.fromTo('#s6-end', { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+tl.fromTo('#s6-ws', { opacity: 1, scale: 1.03 }, { opacity: 1, scale: 1, duration: 0.45, ease: 'power3.out' }, 0);
+tl.fromTo('#s6-sync svg', { rotation: 0 }, { rotation: 360, duration: 0.9, ease: 'power2.inOut', transformOrigin: '50% 50%' }, 0.3);
+tl.to('#s6-new', { height: 62, duration: 0.4, ease: 'power3.out' }, 0.7);
+tl.to('#s6-ws', { scale: 0.58, borderRadius: 26, borderColor: 'rgba(255,255,255,0.14)', duration: 0.9, ease: 'power3.inOut', transformOrigin: '50% 50%' }, 1.25);
+tl.to('#s6-ws', { opacity: 0, y: 30, duration: 0.45, ease: 'power2.in' }, 2.0);
+tl.to('#s6-end', { opacity: 1, duration: 0.01 }, 2.3);
+tl.fromTo('#s6-m', { scale: 0.5, opacity: 0, x: 168 }, { scale: 1, opacity: 1, x: 168, duration: 0.5, ease: 'back.out(1.7)', immediateRender: false }, 2.35);
+tl.fromTo('#s6-l1', { opacity: 0, y: -3 }, { opacity: 1, y: 0, duration: 0.25, ease: 'power3.out', immediateRender: false }, 2.5);
+tl.fromTo('#s6-l2', { opacity: 0, y: -3 }, { opacity: 1, y: 0, duration: 0.25, ease: 'power3.out', immediateRender: false }, 2.64);
+tl.fromTo('#s6-l3', { opacity: 0, y: -3 }, { opacity: 1, y: 0, duration: 0.25, ease: 'power3.out', immediateRender: false }, 2.78);
+tl.set('#s6-l1, #s6-l2, #s6-l3', { opacity: 0 }, 0);
+tl.to('#s6-m', { x: 0, duration: 0.5, ease: 'power3.inOut' }, 3.05);
+tl.fromTo('#s6-word', { clipPath: 'inset(0% 100% 0% 0%)', x: -24 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, duration: 0.55, ease: 'power3.out', immediateRender: false }, 3.2);
+tl.set('#s6-word', { clipPath: 'inset(0% 100% 0% 0%)' }, 0);
+tl.fromTo('#s6-tag', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out', immediateRender: false }, 3.6);
+tl.fromTo('#s6-lic', { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out', immediateRender: false }, 3.85);
+tl.set('#s6-tag, #s6-lic', { opacity: 0 }, 0);
+
+      window.__timelines["s6"] = tl;
+    })();
+  </script>
+</template>
