@@ -28,6 +28,7 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { ShareModal } from './components/ShareModal';
 import { accessApi, type AccessSession } from './lib/access';
 import { NewProjectModal } from './components/NewProjectModal';
+import { Tour, type TourStep } from './components/Tour';
 import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { ContextView } from './components/modules/ContextView';
@@ -64,7 +65,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [importOpen, setImportOpen] = useState(false);
   const [importDriveUrl, setImportDriveUrl] = useState('');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [showGuideStrip, setShowGuideStrip] = useState(true);
+  const [tourOpen, setTourOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
@@ -763,9 +764,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     post('/api/auth/onboarding', { complete: true }).catch(() => undefined);
   };
 
-  const finishOnboarding = async (path: 'canvas' | 'import', enableGuide: boolean, driveUrl: string, projectName: string) => {
+  const finishOnboarding = async (path: 'canvas' | 'import', takeTour: boolean, driveUrl: string, projectName: string) => {
     setOnboardingOpen(false);
-    setShowGuideStrip(enableGuide);
     markOnboarded();
     if (path === 'import') {
       setImportDriveUrl(driveUrl);
@@ -775,10 +775,27 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     try {
       const id = await createProject(projectName);
       if (id && driveUrl && live) await linkMirror(id, driveUrl);
+      if (takeTour) setTourOpen(true);
     } catch (e) {
       showNotice((e as Error).message);
     }
   };
+
+  // Steps point at elements tagged with data-tour; `module` switches the view first.
+  const tourSteps: TourStep[] = [
+    { target: 'projects', title: 'Projects', body: 'Every project has its own canvas, docs, blueprint, tasks and files. Switch, create or import projects here.' },
+    { target: 'nav-canvas', module: 'canvas', title: 'Canvas', body: 'Sketch the idea with your team. Add notes, drop files, or ask a model to draft a wireframe, visual or document.' },
+    { target: 'canvas-prompt', module: 'canvas', title: 'Ask a model to draft', body: 'Type what you want, pick Note, Wireframe, Visual or File, and choose which model writes it.' },
+    { target: 'finalize', module: 'canvas', title: 'Finalize design', body: 'When the board looks right, a model asks a few questions, then writes the docs, an architecture map and milestone tasks.' },
+    { target: 'nav-context', module: 'context', title: 'Context', body: 'Product docs live here. Agents suggest edits as tracked changes that you accept or reject.' },
+    { target: 'nav-blueprints', module: 'blueprints', title: 'Blueprints', body: 'An interactive map of the system. Double-click a box to zoom in, or ask the project agent about any part.' },
+    { target: 'nav-tasks', module: 'tasks', title: 'Tasks', body: 'Milestone tasks on a board. Open a task and dispatch it to Claude, Codex or Gemini. Each one works on its own branch and opens a pull request.' },
+    { target: 'nav-agents', module: 'agents', title: 'Agents', body: 'Every conversation with a model lives here. When an agent needs a decision it asks inline, and your answer goes into Context.' },
+    { target: 'nav-files', module: 'files', title: 'Files', body: 'Upload files, or mirror a Google Drive or SharePoint folder both ways.' },
+    { target: 'nav-feedback', module: 'feedback', title: 'Feedback', body: 'Collect reports from your users through the reporting API and turn any of them into a task.' },
+    { target: 'setup', title: 'AI accounts', body: 'Connect Claude, Codex and Gemini with a CLI sign-in or an API key. Add more than one account per provider and Strata moves to the next one when an account hits its limit.' },
+    { target: 'share', title: 'Share and invite', body: 'Keep the workspace to yourself, or switch to Team to invite people and share it from this computer or a server. Everyone on the same server sees the same canvas and board live.' },
+  ];
 
   const sharedModals = (
     <>
@@ -796,7 +813,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         onDisconnect={disconnectProvider}
         onAddAccount={addAiAccount}
         onRemoveAccount={removeAiAccount}
-        onFinishPath={(path, guide, driveUrl, name) => void finishOnboarding(path, guide, driveUrl, name)}
+        onFinishPath={(path, tour, driveUrl, name) => void finishOnboarding(path, tour, driveUrl, name)}
         onClose={() => {
           setOnboardingOpen(false);
           markOnboarded();
@@ -886,6 +903,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
               }
             : undefined
         }
+        onStartTour={() => setTourOpen(true)}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -900,54 +918,6 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           onStartOnboardingDemo={startOnboardingDemo}
           onOpenImportProject={() => setImportOpen(true)}
         />
-
-        {/* Quiet step-by-step interactive guide strip */}
-        {showGuideStrip && !onboardingOpen && (
-          <div className="h-9 px-6 border-b border-hairline bg-surface/60 flex items-center justify-between gap-4 text-[12px] shrink-0">
-            <div className="flex items-center gap-4 overflow-x-auto whitespace-nowrap">
-              <span className="text-muted">Quick guide:</span>
-              <button
-                onClick={() => setActiveModule('canvas')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'canvas' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                1. Shape ideas &amp; drafts on Canvas
-              </button>
-              <button
-                onClick={() => setActiveModule('blueprints')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'blueprints' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                2. Inspect architecture in Blueprints
-              </button>
-              <button
-                onClick={() => setActiveModule('tasks')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'tasks' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                3. Dispatch agents on Tasks board
-              </button>
-              <button
-                onClick={() => setActiveModule('agents')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'agents' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                4. Chat &amp; switch models in Agents
-              </button>
-            </div>
-            <button
-              onClick={() => setShowGuideStrip(false)}
-              className="text-muted hover:text-primary shrink-0 cursor-pointer"
-              title="Dismiss guide"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <main className="flex-1 min-w-0 overflow-hidden">
@@ -1117,6 +1087,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       />
 
       {sharedModals}
+      <Tour
+        open={tourOpen}
+        steps={tourSteps}
+        onStep={(step) => {
+          if (step.module) setActiveModule(step.module);
+        }}
+        onClose={() => setTourOpen(false)}
+      />
     </div>
   );
 }

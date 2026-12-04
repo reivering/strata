@@ -50,7 +50,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. Strata starts empty, with no premade projects. Setup then helps you connect your AI accounts and create your first project.
+Open **http://localhost:5173**. Strata starts empty, with no premade projects. Setup then helps you connect your AI accounts and create your first project, and an optional guided tour walks through every module.
 
 > **Windows:** if PowerShell says "running scripts is disabled on this system", type `npm.cmd` instead of `npm` (for example `npm.cmd install` and `npm.cmd run dev`). It is the same command without the blocked script wrapper.
 
@@ -69,7 +69,7 @@ CLIs on your host are not visible inside the container, so with Docker add API k
 
 ## How to use it
 
-A first session takes about ten minutes. The app shows the same four steps as a quick guide along the top.
+A first session takes about ten minutes. Take the tour again any time from your name at the bottom left.
 
 ### 1. Connect your AI accounts
 

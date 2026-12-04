@@ -9,7 +9,7 @@ interface OnboardingModalProps {
   onDisconnect: (key: ProviderKey) => Promise<void>;
   onAddAccount: (key: ProviderKey, method: 'cli' | 'api-key', apiKey?: string) => Promise<void>;
   onRemoveAccount: (id: string) => Promise<void>;
-  onFinishPath: (path: 'canvas' | 'import', enableGuide: boolean, driveUrl: string, projectName: string) => void;
+  onFinishPath: (path: 'canvas' | 'import', takeTour: boolean, driveUrl: string, projectName: string) => void;
   onClose: () => void;
 }
 
@@ -461,7 +461,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <div className="flex items-center justify-between pt-2 border-t border-hairline">
                 <label className="flex items-center gap-2 text-[12.5px] text-secondary cursor-pointer select-none">
                   <input type="checkbox" checked={guideEnabled} onChange={(e) => setGuideEnabled(e.target.checked)} className="accent-[var(--accent)]" />
-                  <span>Show step-by-step walkthrough tips while I explore</span>
+                  <span>Show me a guided tour of Strata</span>
                 </label>
                 <button onClick={() => setStep(2)} className="h-8 px-3 rounded-[8px] text-[12.5px] text-secondary hover:text-primary cursor-pointer">
                   Back

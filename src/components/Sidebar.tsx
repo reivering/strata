@@ -17,6 +17,7 @@ import {
   Compass,
   Users,
   LogOut,
+  Route,
 } from 'lucide-react';
 import { Member, MemberId, ModuleId, Project, ProjectId } from '../types/strata';
 
@@ -46,6 +47,7 @@ interface SidebarProps {
   onOpenShare: () => void;
   accessMode: 'local' | 'team' | 'public';
   onSignOut?: () => void;
+  onStartTour: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -66,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSwitchUser,
   onOpenShare,
   accessMode,
+  onStartTour,
   onSignOut,
   theme,
   onToggleTheme,
@@ -169,6 +172,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Project selector */}
         <button
+          data-tour="projects"
           onClick={() => setProjectMenuOpen((v) => !v)}
           className="w-full h-9 px-2.5 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center justify-between transition-colors cursor-pointer"
         >
@@ -224,6 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <button
               key={item.id}
+              data-tour={`nav-${item.id}`}
               onClick={() => onSelectModule(item.id)}
               className={`w-full h-[34px] px-2.5 rounded-[8px] flex items-center justify-between text-[13px] transition-colors cursor-pointer ${
                 active ? 'bg-selected text-primary font-medium' : 'text-secondary hover:text-primary hover-surface'
@@ -247,6 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Bottom Setup Guide + Connectors + Member Switcher */}
       <div className="p-3 border-t border-hairline space-y-1 relative">
         <button
+          data-tour="setup"
           onClick={onOpenSetupGuide}
           className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >
@@ -257,6 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          data-tour="share"
           onClick={onOpenShare}
           className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >
@@ -320,6 +327,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Users className="w-4 h-4 text-muted" strokeWidth={1.5} />
               <span>Share and invite</span>
+            </button>
+            <button
+              onClick={() => {
+                setUserMenuOpen(false);
+                onStartTour();
+              }}
+              className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-primary cursor-pointer"
+            >
+              <Route className="w-4 h-4 text-muted" strokeWidth={1.5} />
+              <span>Take the tour</span>
             </button>
             {onSignOut && (
               <button

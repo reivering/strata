@@ -596,6 +596,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </button>
 
             <button
+              data-tour="finalize"
               onClick={openFinalizeFlow}
               disabled={nodes.length === 0}
               className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40"
@@ -869,6 +870,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
+          data-tour="canvas-prompt"
           className="absolute bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[660px] px-4 z-20"
         >
           <form
