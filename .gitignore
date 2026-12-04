@@ -1,6 +1,6 @@
 node_modules/
-dist/
-data/
+/dist/
+/data/
 .floorplan-build/
 launch-video/node_modules/
 .env
