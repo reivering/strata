@@ -12,6 +12,7 @@ import type { AppContext } from './context';
 import { workspaceRoutes } from './routes/workspace';
 import { canvasRoutes } from './routes/canvas';
 import { projectRoutes } from './routes/projects';
+import { threadRoutes } from './routes/threads';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -79,6 +80,7 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));
   app.route('/api', projectRoutes(ctx));
+  app.route('/api', threadRoutes(ctx));
 
   // Runtime-compiled Floorplans and generated canvas assets.
   app.get('/floorplans/*', (c) => {
