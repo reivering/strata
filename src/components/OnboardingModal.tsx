@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, ArrowRight, X, Workflow, Download, Kanban } from 'lucide-react';
+import { Check, ArrowRight, X, Workflow, Download } from 'lucide-react';
 import type { ProviderKey, ProviderStatus } from '../types/strata';
 
 interface OnboardingModalProps {
@@ -7,7 +7,7 @@ interface OnboardingModalProps {
   providers: ProviderStatus[];
   onConnect: (key: ProviderKey, secret?: string) => Promise<void>;
   onDisconnect: (key: ProviderKey) => Promise<void>;
-  onFinishPath: (path: 'canvas' | 'import' | 'sample', enableGuide: boolean, driveUrl: string) => void;
+  onFinishPath: (path: 'canvas' | 'import', enableGuide: boolean, driveUrl: string, projectName: string) => void;
   onClose: () => void;
 }
 
@@ -118,6 +118,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [driveUrl, setDriveUrl] = useState('');
   const [guideEnabled, setGuideEnabled] = useState(true);
+  const [projectName, setProjectName] = useState('');
 
   if (!open) return null;
 
@@ -126,7 +127,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-[600px] rounded-[16px] bg-elevated border border-strong overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Strata setup" className="w-full max-w-[600px] max-h-[92vh] overflow-y-auto rounded-[16px] bg-elevated border border-strong">
         {/* Top bar with Strata mark + step dots */}
         <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -244,74 +245,63 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: Choose starting workflow + Interactive Walkthrough toggle */}
+          {/* STEP 3: First project, or import one */}
           {step === 3 && (
             <div className="space-y-4">
               <div>
-                <h2 className="text-[18px] font-semibold text-primary">How do you want to start?</h2>
-                <p className="text-[13px] text-secondary mt-1 leading-relaxed">
-                  Pick a starting point. Strata walks you through each layer as you go.
-                </p>
+                <h2 className="text-[18px] font-semibold text-primary">Start your first project</h2>
+                <p className="text-[13px] text-secondary mt-1 leading-relaxed">Name it to open a blank canvas, or bring in a codebase you already have.</p>
               </div>
 
-              <div className="space-y-2.5">
-                {[
-                  {
-                    id: 'canvas' as const,
-                    title: 'Design a new project on Canvas',
-                    desc: 'Open a shared spatial canvas with your team and AI to draft notes, wireframes and files, then finalize into milestones.',
-                    icon: <Workflow className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
-                  },
-                  {
-                    id: 'import' as const,
-                    title: 'Import an existing repo and Claude or Codex chat',
-                    desc: 'Scan your codebase into an interactive Floorplan map and migrate your existing conversation context in one prompt.',
-                    icon: <Download className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
-                  },
-                  {
-                    id: 'sample' as const,
-                    title: 'Explore the Teenyverse sample workspace',
-                    desc: 'Jump straight into a running project with a Tasks board, Floorplan Blueprints, synced Drive Files and active Agent threads.',
-                    icon: <Kanban className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
-                  },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => onFinishPath(opt.id, guideEnabled, driveUrl.trim())}
-                    className="w-full text-left p-4 rounded-[12px] bg-surface border border-hairline hover:border-strong transition-colors flex items-start gap-3.5 cursor-pointer group"
-                  >
-                    <div className="w-8 h-8 rounded-[8px] bg-subtle border border-hairline flex items-center justify-center shrink-0 mt-0.5">
-                      {opt.icon}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-primary flex items-center justify-between">
-                        <span>{opt.title}</span>
-                        <ArrowRight
-                          className="w-4 h-4 text-muted group-hover:text-primary transition-colors"
-                          strokeWidth={1.5}
-                        />
-                      </div>
-                      <p className="text-[12.5px] text-secondary mt-1 leading-relaxed">{opt.desc}</p>
-                    </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (projectName.trim()) onFinishPath('canvas', guideEnabled, driveUrl.trim(), projectName.trim());
+                }}
+                className="p-4 rounded-[12px] bg-surface border border-hairline space-y-3"
+              >
+                <div className="flex items-center gap-2 text-[13.5px] font-medium text-primary">
+                  <Workflow className="w-4 h-4 text-secondary" strokeWidth={1.5} />
+                  <span>Design a new project on Canvas</span>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={projectName}
+                    onChange={(e) => setProjectName(e.target.value)}
+                    maxLength={80}
+                    placeholder="Project name"
+                    aria-label="Project name"
+                    className="flex-1 h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                  />
+                  <button type="submit" disabled={!projectName.trim()} className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40">
+                    <span>Create</span>
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
                   </button>
-                ))}
-              </div>
+                </div>
+              </form>
+
+              <button
+                onClick={() => onFinishPath('import', guideEnabled, driveUrl.trim(), '')}
+                className="w-full text-left p-4 rounded-[12px] bg-surface border border-hairline hover:border-strong transition-colors flex items-start gap-3.5 cursor-pointer group"
+              >
+                <div className="w-8 h-8 rounded-[8px] bg-subtle border border-hairline flex items-center justify-center shrink-0 mt-0.5">
+                  <Download className="w-4 h-4 text-secondary" strokeWidth={1.5} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13.5px] font-medium text-primary flex items-center justify-between">
+                    <span>Import an existing repo and Claude or Codex chat</span>
+                    <ArrowRight className="w-4 h-4 text-muted group-hover:text-primary transition-colors" strokeWidth={1.5} />
+                  </div>
+                  <p className="text-[12.5px] text-secondary mt-1 leading-relaxed">Scan your codebase into an interactive Floorplan map and carry over your existing conversation context.</p>
+                </div>
+              </button>
 
               <div className="flex items-center justify-between pt-2 border-t border-hairline">
                 <label className="flex items-center gap-2 text-[12.5px] text-secondary cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={guideEnabled}
-                    onChange={(e) => setGuideEnabled(e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
+                  <input type="checkbox" checked={guideEnabled} onChange={(e) => setGuideEnabled(e.target.checked)} className="accent-[var(--accent)]" />
                   <span>Show step-by-step walkthrough tips while I explore</span>
                 </label>
-
-                <button
-                  onClick={() => setStep(2)}
-                  className="h-8 px-3 rounded-[8px] text-[12.5px] text-secondary hover:text-primary cursor-pointer"
-                >
+                <button onClick={() => setStep(2)} className="h-8 px-3 rounded-[8px] text-[12.5px] text-secondary hover:text-primary cursor-pointer">
                   Back
                 </button>
               </div>

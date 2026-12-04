@@ -49,7 +49,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. The first run creates a local database with a sample workspace so you can click around straight away.
+Open **http://localhost:5173**. Strata starts empty, with no premade projects. Setup then helps you connect your AI accounts and create your first project.
 
 > **Windows:** if PowerShell says "running scripts is disabled on this system", type `npm.cmd` instead of `npm` (for example `npm.cmd install` and `npm.cmd run dev`). It is the same command without the blocked script wrapper.
 
@@ -186,7 +186,7 @@ No. Strata is free and open source. It uses AI subscriptions or API keys you alr
 Yes. Run it on one machine or server with Docker (or `npm run build` then `npm start`), set `HOST=0.0.0.0` and set `STRATA_PUBLIC_URL` to the address your team will open, for example `http://192.168.1.20:8787`. Strata only accepts edits from that address, so it must match. Everyone then sees the same Canvas, cursors and board in real time.
 
 **Something looks broken. How do I start fresh?**
-`npm run seed -- --reset` restores the sample workspace.
+`npm run seed -- --reset` wipes the database and starts fresh.
 
 ## Architecture
 

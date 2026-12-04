@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { AuthService, authRoutes } from './auth/oauth';
 import { loadConfig, type Config } from './config';
 import { openDb } from './db/client';
-import { seedIfEmpty } from './db/seed';
+import { ensureConnectors } from './db/seed';
 import { Store } from './db/store';
 import { Hub } from './events';
 import { Orchestrator } from './runners/orchestrator';
@@ -22,7 +22,6 @@ export interface CreateOptions {
   config?: Partial<Config>;
   fetch?: typeof fetch;
   detectCli?: (cli: string) => Promise<{ ok: boolean; version: string }>;
-  seed?: boolean;
 }
 
 const MIME: Record<string, string> = {
@@ -60,7 +59,7 @@ export async function createApp(opts: CreateOptions = {}) {
   fs.mkdirSync(config.dataDir, { recursive: true });
   const db = await openDb(config.dbUrl);
   const store = new Store(db);
-  if (opts.seed !== false) await seedIfEmpty(store);
+  await ensureConnectors(store);
   const fetchFn = opts.fetch ?? fetch;
   const auth = new AuthService(store, config, fetchFn, opts.detectCli);
   const ctx: AppContext = {

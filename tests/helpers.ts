@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp, type CreateOptions } from '../server/app';
 import { settle } from '../server/context';
+import { loadSample } from './fixtures/sample';
 
-export async function makeApp(opts: CreateOptions = {}) {
+export async function makeApp(opts: CreateOptions & { sample?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-test-'));
   const { app, ctx } = await createApp({
     ...opts,
@@ -19,6 +20,7 @@ export async function makeApp(opts: CreateOptions = {}) {
     },
     detectCli: opts.detectCli ?? (async () => ({ ok: false, version: '' })),
   });
+  if (opts.sample !== false) await loadSample(ctx.store, 'jaime');
   const json = async (method: string, url: string, body?: unknown) => {
     const res = await app.request(url, {
       method,

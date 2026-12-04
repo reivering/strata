@@ -15,8 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "seed": "tsx server/db/seed-cli.ts",
-    "floorplans": "node scripts/build-floorplans.mjs"
+    "seed": "tsx server/db/seed-cli.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
