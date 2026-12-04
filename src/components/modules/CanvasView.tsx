@@ -1,0 +1,1283 @@
+import React, { useRef, useState } from 'react';
+import {
+  Plus,
+  ThumbsUp,
+  MessageSquare,
+  Link2,
+  Mic,
+  ArrowUp,
+  X,
+  RotateCcw,
+  Eraser,
+  Check,
+  ChevronDown,
+  Layout,
+  Image as ImageIcon,
+  StickyNote,
+  FileText,
+  PanelRight,
+  FolderInput,
+} from 'lucide-react';
+import {
+  AgentModelId,
+  AgentRunner,
+  CanvasBoard,
+  CanvasEdge,
+  CanvasNode,
+  CanvasNodeKind,
+  CanvasRoomMessage,
+  GeneratedFileFormat,
+  Member,
+  Project,
+} from '../../types/strata';
+
+interface CanvasViewProps {
+  project: Project;
+  boards: CanvasBoard[];
+  activeBoard: CanvasBoard;
+  onSelectBoard: (boardId: string) => void;
+  onCreateFeatureBoard: (name: string) => void;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  roomMessages: CanvasRoomMessage[];
+  members: Record<string, Member>;
+  runners: Record<string, AgentRunner>;
+  currentUser: Member;
+  onMoveNode: (nodeId: string, x: number, y: number) => void;
+  onAddNode: (title: string, note: string, kind?: CanvasNodeKind) => void;
+  onVoteNode: (nodeId: string) => void;
+  onCommentNode: (nodeId: string, text: string) => void;
+  onConnectNodes: (fromId: string, toId: string) => void;
+  onGenerateCanvasCard: (
+    prompt: string,
+    kind: CanvasNodeKind,
+    modelId: AgentModelId,
+    fileFormat?: GeneratedFileFormat
+  ) => void;
+  onSaveCardToFiles: (node: CanvasNode) => void;
+  onSendRoomMessage: (text: string, askModel?: AgentModelId, generateKind?: CanvasNodeKind) => void;
+  onClearCanvas: () => void;
+  onRestoreSampleCanvas: () => void;
+  onFinalizeToMilestones: (
+    projectName: string,
+    briefSummary: string,
+    clarifications: { question: string; answer: string }[],
+    isFeatureExpansion: boolean
+  ) => void;
+}
+
+const WireframePreview: React.FC<{ variant?: CanvasNode['wireframeVariant']; title: string }> = ({
+  variant,
+  title,
+}) => {
+  if (variant === 'faction-map') {
+    return (
+      <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
+        <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+          <span>map / ashen-reach</span>
+          <span>3 factions</span>
+        </div>
+        <div className="grid grid-cols-12 gap-2 h-[84px]">
+          <div className="col-span-8 rounded-[6px] bg-surface border border-hairline relative overflow-hidden p-2">
+            <svg viewBox="0 0 180 76" className="w-full h-full">
+              <path
+                d="M 24 52 Q 70 18 118 38 T 162 24"
+                fill="none"
+                stroke="var(--border-strong)"
+                strokeWidth="1.2"
+                strokeDasharray="3 3"
+              />
+              <circle cx="28" cy="52" r="5" fill="var(--accent)" />
+              <circle cx="96" cy="30" r="4" fill="var(--text-secondary)" />
+              <circle cx="152" cy="28" r="4" fill="var(--text-muted)" />
+              <text x="16" y="68" fill="var(--text-muted)" fontSize="8" fontFamily="var(--font-mono)">
+                Salt Guild
+              </text>
+              <text x="82" y="18" fill="var(--text-muted)" fontSize="8" fontFamily="var(--font-mono)">
+                Iron Ward
+              </text>
+            </svg>
+          </div>
+          <div className="col-span-4 rounded-[6px] bg-surface border border-hairline p-1.5 space-y-1.5">
+            <div className="h-2 w-10 rounded bg-subtle" />
+            <div className="h-1.5 w-full rounded bg-subtle/70" />
+            <div className="h-1.5 w-4/5 rounded bg-subtle/70" />
+            <div className="h-1.5 w-3/4 rounded bg-subtle/70" />
+            <div className="h-1.5 w-full rounded bg-subtle/50" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'arena-feed') {
+    return (
+      <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
+        <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+          <span>feed / filter: scout-04</span>
+          <span>tick 1420</span>
+        </div>
+        <div className="space-y-1.5">
+          {[
+            ['1418', 'Scout-04 traded 2 salt for cloak'],
+            ['1419', 'Entered North Arena with Ally-09'],
+            ['1420', 'Stunned at 1 HP (2 ticks left)'],
+          ].map(([tick, line]) => (
+            <div
+              key={tick}
+              className="flex items-center gap-2 px-2 py-1 rounded-[5px] bg-surface border border-hairline text-[10px]"
+            >
+              <span className="font-mono text-muted">{tick}</span>
+              <span className="text-secondary truncate">{line}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
+      <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+        <span className="truncate">{title.toLowerCase().slice(0, 22)}</span>
+        <span>html draft</span>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <div className="h-12 rounded-[6px] bg-surface border border-hairline p-1.5 space-y-1">
+          <div className="h-1.5 w-8 rounded bg-subtle" />
+          <div className="h-1.5 w-12 rounded bg-subtle/60" />
+        </div>
+        <div className="col-span-2 h-12 rounded-[6px] bg-surface border border-hairline p-1.5 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <div className="h-1.5 w-16 rounded bg-subtle" />
+            <div className="h-3 w-8 rounded bg-accent/40" />
+          </div>
+          <div className="h-1.5 w-full rounded bg-subtle/60" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const VisualPreview: React.FC<{ title: string }> = ({ title }) => (
+  <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-1.5 select-none">
+    <svg viewBox="0 0 220 82" className="w-full h-[82px]">
+      <rect x="6" y="8" width="60" height="28" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)" strokeWidth="1" />
+      <rect x="84" y="26" width="64" height="30" rx="6" fill="var(--bg-surface)" stroke="var(--accent)" strokeWidth="1.2" />
+      <rect x="160" y="10" width="54" height="26" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)" strokeWidth="1" />
+      <rect x="160" y="46" width="54" height="26" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)" strokeWidth="1" />
+      <path d="M 66 22 C 75 22, 75 41, 84 41" fill="none" stroke="var(--text-muted)" strokeWidth="1.2" />
+      <path d="M 148 36 C 154 36, 154 23, 160 23" fill="none" stroke="var(--text-muted)" strokeWidth="1.2" />
+      <path d="M 148 46 C 154 46, 154 59, 160 59" fill="none" stroke="var(--text-muted)" strokeWidth="1.2" />
+      <text x="16" y="25" fill="var(--text-secondary)" fontSize="8" fontFamily="var(--font-mono)">Input</text>
+      <text x="95" y="44" fill="var(--text-primary)" fontSize="8" fontFamily="var(--font-mono)">Core</text>
+      <text x="171" y="26" fill="var(--text-secondary)" fontSize="8" fontFamily="var(--font-mono)">View</text>
+      <text x="171" y="62" fill="var(--text-secondary)" fontSize="8" fontFamily="var(--font-mono)">Sync</text>
+    </svg>
+    <div className="text-[10px] font-mono text-muted truncate">concept visual · {title.toLowerCase()}</div>
+  </div>
+);
+
+const FileCardPreview: React.FC<{
+  meta: NonNullable<CanvasNode['fileMeta']>;
+  onSave: () => void;
+}> = ({ meta, onSave }) => (
+  <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
+    <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono">
+      <span className="text-primary truncate">{meta.filename}</span>
+      <span className="text-muted uppercase shrink-0">
+        {meta.format} · {meta.sizeLabel}
+      </span>
+    </div>
+    <p className="text-[11px] text-muted leading-relaxed line-clamp-2">{meta.excerpt}</p>
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onSave();
+      }}
+      className="w-full h-7 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center justify-center gap-1.5 text-[11px] text-secondary hover:text-primary cursor-pointer"
+    >
+      {meta.savedToFiles ? (
+        <>
+          <Check className="w-3 h-3" strokeWidth={1.5} />
+          <span>Saved to Files</span>
+        </>
+      ) : (
+        <>
+          <FolderInput className="w-3 h-3" strokeWidth={1.5} />
+          <span>Save to Files &amp; Drive</span>
+        </>
+      )}
+    </button>
+  </div>
+);
+
+export const CanvasView: React.FC<CanvasViewProps> = ({
+  project,
+  boards,
+  activeBoard,
+  onSelectBoard,
+  onCreateFeatureBoard,
+  nodes,
+  edges,
+  roomMessages,
+  members,
+  runners,
+  currentUser,
+  onMoveNode,
+  onAddNode,
+  onVoteNode,
+  onCommentNode,
+  onConnectNodes,
+  onGenerateCanvasCard,
+  onSaveCardToFiles,
+  onSendRoomMessage,
+  onClearCanvas,
+  onRestoreSampleCanvas,
+  onFinalizeToMilestones,
+}) => {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  const [roomOpen, setRoomOpen] = useState(true);
+  const [roomInput, setRoomInput] = useState('');
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+  const [newBoardOpen, setNewBoardOpen] = useState(false);
+  const [newBoardName, setNewBoardName] = useState('');
+
+  // Bottom generator composer state
+  const [prompt, setPrompt] = useState('');
+  const [genKind, setGenKind] = useState<CanvasNodeKind>('wireframe');
+  const [fileFormat, setFileFormat] = useState<GeneratedFileFormat>('pdf');
+  const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [listening, setListening] = useState(false);
+
+  // Node feedback comment & manual add modal
+  const [commentText, setCommentText] = useState('');
+  const [addingCard, setAddingCard] = useState(false);
+  const [newCardTitle, setNewCardTitle] = useState('');
+  const [newCardNote, setNewCardNote] = useState('');
+
+  // 3-step Frontier Model Finalize flow
+  const [finalizeOpen, setFinalizeOpen] = useState(false);
+  const [finalizeStep, setFinalizeStep] = useState<'clarify' | 'brief' | 'milestones'>('clarify');
+  const [frontierModel, setFrontierModel] = useState<AgentModelId>('claude-opus');
+  const [projectNameInput, setProjectNameInput] = useState(
+    project.isOnboarding ? 'OpenWorlds Studio' : project.name
+  );
+  const [q1Answer, setQ1Answer] = useState('Live multi-user sync via WebSockets with conflict-free edits');
+  const [q2Answer, setQ2Answer] = useState('Flag conflicts as inline suggestions for teammates to approve');
+
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [isPanning, setIsPanning] = useState(false);
+
+  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+
+  const selectedNode = nodes.find((n) => n.id === selectedId) || null;
+  const isFeatureExpansion = activeBoard.scope === 'feature' && !project.isOnboarding;
+
+  const handleCanvasPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    setModelMenuOpen(false);
+    setBoardMenuOpen(false);
+    setIsPanning(true);
+    panRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      moved: false,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent, node: CanvasNode) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.stopPropagation();
+
+    if (linkingFromId) {
+      if (linkingFromId !== node.id) {
+        onConnectNodes(linkingFromId, node.id);
+      }
+      setLinkingFromId(null);
+      return;
+    }
+
+    setSelectedId(node.id);
+    dragRef.current = {
+      id: node.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: node.x,
+      origY: node.y,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (dragRef.current) {
+      const dx = (e.clientX - dragRef.current.startX) / zoom;
+      const dy = (e.clientY - dragRef.current.startY) / zoom;
+      onMoveNode(
+        dragRef.current.id,
+        Math.round(dragRef.current.origX + dx),
+        Math.round(dragRef.current.origY + dy)
+      );
+      return;
+    }
+
+    if (panRef.current) {
+      const dx = e.clientX - panRef.current.startX;
+      const dy = e.clientY - panRef.current.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        panRef.current.moved = true;
+      }
+      setPan({ x: panRef.current.origX + dx, y: panRef.current.origY + dy });
+    }
+  };
+
+  const handlePointerUp = () => {
+    if (panRef.current && !panRef.current.moved) {
+      setSelectedId(null);
+      setLinkingFromId(null);
+    }
+    dragRef.current = null;
+    panRef.current = null;
+    setIsPanning(false);
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    if ((e.target as HTMLElement).closest('aside, form, textarea, input')) return;
+    const factor = e.deltaY < 0 ? 1.07 : 0.93;
+    setZoom((z) => Math.min(1.6, Math.max(0.45, Number((z * factor).toFixed(2)))));
+  };
+
+  const handlePromptSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim()) return;
+    onGenerateCanvasCard(prompt.trim(), genKind, genModel, genKind === 'file' ? fileFormat : undefined);
+    setPrompt('');
+  };
+
+  const handleRoomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!roomInput.trim()) return;
+    const text = roomInput.trim();
+    const mentionsAi =
+      text.toLowerCase().startsWith('@ai') ||
+      text.toLowerCase().includes('draft') ||
+      text.toLowerCase().includes('wireframe') ||
+      text.toLowerCase().includes('pdf');
+    onSendRoomMessage(text, mentionsAi ? genModel : undefined, mentionsAi ? genKind : undefined);
+    setRoomInput('');
+  };
+
+  const handleAddIdeaSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCardTitle.trim()) return;
+    onAddNode(newCardTitle.trim(), newCardNote.trim() || 'Added on the shared canvas.', 'note');
+    setNewCardTitle('');
+    setNewCardNote('');
+    setAddingCard(false);
+  };
+
+  const handleCreateBoard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBoardName.trim()) return;
+    onCreateFeatureBoard(newBoardName.trim());
+    setNewBoardName('');
+    setNewBoardOpen(false);
+  };
+
+  const handleCommentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNode || !commentText.trim()) return;
+    onCommentNode(selectedNode.id, commentText.trim());
+    setCommentText('');
+  };
+
+  const openFinalizeFlow = () => {
+    setProjectNameInput(project.isOnboarding ? 'OpenWorlds Studio' : project.name);
+    setFinalizeStep('clarify');
+    setFinalizeOpen(true);
+  };
+
+  const groupedByMilestone = project.milestones.map((ms) => ({
+    milestone: ms,
+    items: nodes.filter((n) => n.milestone === ms),
+  }));
+
+  const compiledBrief = isFeatureExpansion
+    ? `New section "${activeBoard.name}" extends ${project.name} with ${nodes
+        .map((n) => n.title.toLowerCase())
+        .join(', ')}. Integrates with existing Context and Blueprints while appending new milestone tasks.`
+    : `${projectNameInput} brings ${nodes
+        .map((n) => n.title.toLowerCase())
+        .slice(0, 4)
+        .join(', ')} into one shared workspace. Collaboration uses "${q1Answer.toLowerCase()}", and conflicts are handled via "${q2Answer.toLowerCase()}".`;
+
+  const starterPrompts = [
+    { label: 'Wireframe a trading post UI', kind: 'wireframe' as CanvasNodeKind },
+    { label: 'Generate a PDF game design spec', kind: 'file' as CanvasNodeKind },
+    { label: 'Sketch system sync diagram', kind: 'visual' as CanvasNodeKind },
+  ];
+
+  return (
+    <div className="h-full w-full flex overflow-hidden">
+      {/* Main spatial dot-grid canvas (Obsidian-style pan & zoom) */}
+      <div
+        className={`flex-1 h-full relative overflow-hidden canvas-dots select-none ${
+          isPanning ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+        style={{
+          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
+        }}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerUp}
+        onWheel={handleWheel}
+      >
+        {/* Top floating bar */}
+        <div
+          className="absolute top-4 left-5 right-5 z-20 flex items-center justify-between gap-2 pointer-events-none"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-2 pointer-events-auto flex-wrap relative">
+            {/* Multi-canvas / Feature section switcher */}
+            <button
+              onClick={() => setBoardMenuOpen((v) => !v)}
+              className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-2 text-[12px] text-primary cursor-pointer whitespace-nowrap"
+            >
+              <span className="truncate max-w-[156px] font-medium">{activeBoard.name}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
+            </button>
+
+            {boardMenuOpen && (
+              <div className="absolute left-0 top-10 z-30 w-64 rounded-[10px] bg-elevated border border-strong p-1 space-y-0.5">
+                {boards.map((b) => (
+                  <button
+                    key={b.id}
+                    onClick={() => {
+                      onSelectBoard(b.id);
+                      setBoardMenuOpen(false);
+                    }}
+                    className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12px] cursor-pointer"
+                  >
+                    <span className="text-primary truncate">{b.name}</span>
+                    {b.id === activeBoard.id && <Check className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.5} />}
+                  </button>
+                ))}
+                <div className="border-t border-hairline my-1" />
+                <button
+                  onClick={() => {
+                    setBoardMenuOpen(false);
+                    setNewBoardOpen(true);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-1.5 text-left text-[12px] text-secondary hover:text-primary cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>New feature canvas</span>
+                </button>
+              </div>
+            )}
+
+            {/* Live synced presence */}
+            <div className="h-9 px-3 rounded-[8px] bg-surface border border-hairline flex items-center gap-2">
+              <div className="flex -space-x-1.5">
+                {Object.values(members).map((m) => (
+                  <div
+                    key={m.id}
+                    title={`${m.name} synced live`}
+                    className="w-6 h-6 rounded-full bg-subtle border border-hairline flex items-center justify-center text-[10px] font-medium text-secondary"
+                  >
+                    {m.initials}
+                  </div>
+                ))}
+              </div>
+              <span className="w-1.5 h-1.5 rounded-full bg-accent ml-0.5" />
+              <span className="text-[12px] text-secondary">Live sync</span>
+            </div>
+
+            <button
+              onClick={() => setAddingCard(true)}
+              className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-secondary" strokeWidth={1.5} />
+              <span>Add note</span>
+            </button>
+
+            {nodes.length > 0 ? (
+              <button
+                onClick={onClearCanvas}
+                className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-muted hover:text-primary transition-colors cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Blank</span>
+              </button>
+            ) : (
+              <button
+                onClick={onRestoreSampleCanvas}
+                className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Load example</span>
+              </button>
+            )}
+
+            {linkingFromId && (
+              <div className="h-9 px-3 rounded-[8px] bg-accent-soft border border-strong flex items-center gap-2 text-[12px] text-primary">
+                <span>Click another card to link</span>
+                <button onClick={() => setLinkingFromId(null)} className="text-muted hover:text-primary cursor-pointer">
+                  <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+            <button
+              onClick={() => setRoomOpen((v) => !v)}
+              className={`h-9 px-3 rounded-[8px] border flex items-center gap-1.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
+                roomOpen
+                  ? 'bg-selected border-strong text-primary'
+                  : 'bg-surface border-hairline hover:border-strong text-secondary hover:text-primary'
+              }`}
+            >
+              <PanelRight className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+              <span>Room chat</span>
+              <span className="font-mono tabular-nums text-muted">{roomMessages.length}</span>
+            </button>
+
+            <button
+              onClick={openFinalizeFlow}
+              disabled={nodes.length === 0}
+              className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Finalize design
+            </button>
+          </div>
+        </div>
+
+        {/* Empty state */}
+        {nodes.length === 0 && (
+          <div
+            className="absolute inset-0 flex flex-col items-center justify-center px-6 pointer-events-none"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="max-w-[480px] text-center space-y-3 pointer-events-auto">
+              <h2 className="text-[20px] font-medium text-primary">Open creative canvas</h2>
+              <p className="text-[14px] text-secondary leading-relaxed">
+                Drop notes with your team, or ask any model below to draft wireframes, visuals, PDFs, or text files directly onto the board.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                {starterPrompts.map((sp) => (
+                  <button
+                    key={sp.label}
+                    onClick={() =>
+                      onGenerateCanvasCard(sp.label, sp.kind, genModel, sp.kind === 'file' ? 'pdf' : undefined)
+                    }
+                    className="px-3 py-1.5 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Infinite Pan & Zoom World Layer */}
+        <div
+          className="absolute inset-0 origin-top-left"
+          style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+        >
+        {/* SVG Edges */}
+        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+          {edges.map((edge) => {
+            const from = nodes.find((n) => n.id === edge.from);
+            const to = nodes.find((n) => n.id === edge.to);
+            if (!from || !to) return null;
+            const fromW = from.kind === 'note' ? 256 : 292;
+            const x1 = from.x + fromW;
+            const y1 = from.y + 64;
+            const x2 = to.x;
+            const y2 = to.y + 64;
+            const midX = (x1 + x2) / 2;
+            return (
+              <path
+                key={edge.id}
+                d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
+                fill="none"
+                stroke="var(--border-strong)"
+                strokeWidth="1.5"
+              />
+            );
+          })}
+        </svg>
+
+        {/* Spatial Cards (Notes + Wireframes + Visuals + Generated Files) */}
+        {nodes.map((node) => {
+          const isSelected = selectedId === node.id;
+          const authorLabel =
+            node.authorId === 'agent'
+              ? runners[node.generatedByModel || 'claude-opus']?.name || 'Agent'
+              : members[node.authorId]?.name || 'Teammate';
+          const widthClass = node.kind === 'note' ? 'w-[256px]' : 'w-[292px]';
+
+          return (
+            <div
+              key={node.id}
+              style={{ transform: `translate(${node.x}px, ${node.y}px)` }}
+              onPointerDown={(e) => handlePointerDown(e, node)}
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-colors space-y-2.5 ${
+                isSelected ? 'border-2 border-[var(--accent)]' : 'border border-hairline hover:border-strong'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] text-muted">
+                <span>{authorLabel}</span>
+                <span className="capitalize">
+                  {node.kind === 'file' && node.fileMeta ? node.fileMeta.format.toUpperCase() : node.kind}
+                </span>
+              </div>
+
+              <div className="text-[13.5px] font-medium text-primary leading-snug">{node.title}</div>
+
+              {node.kind === 'wireframe' && (
+                <WireframePreview variant={node.wireframeVariant} title={node.title} />
+              )}
+
+              {node.kind === 'visual' && <VisualPreview title={node.title} />}
+
+              {node.kind === 'file' && node.fileMeta && (
+                <FileCardPreview meta={node.fileMeta} onSave={() => onSaveCardToFiles(node)} />
+              )}
+
+              <p className="text-[12px] text-secondary leading-relaxed line-clamp-3">{node.note}</p>
+
+              <div className="flex items-center justify-between pt-2 border-t border-hairline text-[12px] text-muted">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => onVoteNode(node.id)}
+                    className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer tabular-nums"
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>{node.votes}</span>
+                  </button>
+                  <button
+                    onClick={() => setSelectedId(node.id)}
+                    className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer tabular-nums"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>{node.comments.length}</span>
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => setLinkingFromId(node.id)}
+                  className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>Link</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+        </div>
+
+        {/* Quiet Obsidian-style Zoom / Pan Reset Controls */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-5 left-5 z-20 h-8 px-1 rounded-[8px] bg-surface border border-hairline flex items-center gap-0.5 text-[11.5px] font-mono tabular-nums text-secondary"
+        >
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
+            className="w-6 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
+            title="Zoom out"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPan({ x: 0, y: 0 });
+              setZoom(1);
+            }}
+            className="px-1.5 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
+            title="Reset pan and zoom"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
+            className="w-6 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
+            title="Zoom in"
+          >
+            +
+          </button>
+        </div>
+
+        {/* Floating Card Feedback Inspector */}
+        {selectedNode && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-16 right-5 w-[280px] rounded-[12px] bg-elevated border border-strong p-4 z-20 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[13.5px] font-medium text-primary">{selectedNode.title}</div>
+                <div className="text-[11.5px] text-muted mt-0.5">{selectedNode.milestone}</div>
+              </div>
+              <button onClick={() => setSelectedId(null)} className="text-muted hover:text-primary cursor-pointer">
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <p className="text-[12.5px] text-secondary leading-relaxed">{selectedNode.note}</p>
+
+            <div className="border-t border-hairline pt-3 space-y-2">
+              <div className="text-[12px] text-muted">Feedback</div>
+              {selectedNode.comments.length === 0 ? (
+                <div className="text-[12px] text-muted">No comments yet</div>
+              ) : (
+                <div className="space-y-2 max-h-[140px] overflow-y-auto">
+                  {selectedNode.comments.map((c) => (
+                    <div key={c.id} className="p-2.5 rounded-[8px] bg-surface border border-hairline text-[12px]">
+                      <div className="font-medium text-primary">{c.authorName}</div>
+                      <div className="text-secondary mt-0.5">{c.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handleCommentSubmit} className="flex items-center gap-1.5 pt-1">
+                <input
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={`Reply as ${currentUser.name}`}
+                  className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong"
+                />
+                <button
+                  type="submit"
+                  className="h-8 px-2.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+                >
+                  Post
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Generation Composer with Note / Wireframe / Visual / File (PDF/TXT/MD/CSV) + Model Picker */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[660px] px-4 z-20"
+        >
+          <form
+            onSubmit={handlePromptSubmit}
+            className="rounded-[14px] bg-elevated border border-strong p-2.5 space-y-2"
+          >
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setListening((v) => !v);
+                  if (!listening && !prompt) {
+                    setPrompt('Generate a PDF rules summary for the artifact auction house');
+                  }
+                }}
+                title="Voice input"
+                className={`w-8 h-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  listening ? 'bg-accent text-white' : 'text-muted hover:text-primary hover-surface'
+                }`}
+              >
+                <Mic className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+
+              <input
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={`Ask ${runners[genModel]?.name} to draft a ${
+                  genKind === 'file' ? fileFormat.toUpperCase() + ' file' : genKind
+                } on the canvas...`}
+                className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
+              />
+
+              <button
+                type="submit"
+                disabled={!prompt.trim()}
+                className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 shrink-0"
+              >
+                <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-1.5 border-t border-hairline relative flex-wrap gap-2">
+              <div className="flex items-center gap-1">
+                {[
+                  { id: 'note', label: 'Note', icon: <StickyNote className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+                  { id: 'wireframe', label: 'Wireframe', icon: <Layout className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+                  { id: 'visual', label: 'Visual', icon: <ImageIcon className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+                  { id: 'file', label: 'File', icon: <FileText className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+                ].map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setGenKind(k.id as CanvasNodeKind)}
+                    className={`h-7 px-2.5 rounded-[6px] flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
+                      genKind === k.id
+                        ? 'bg-selected text-primary font-medium'
+                        : 'text-muted hover:text-primary hover-surface'
+                    }`}
+                  >
+                    {k.icon}
+                    <span>{k.label}</span>
+                  </button>
+                ))}
+
+                {genKind === 'file' && (
+                  <select
+                    value={fileFormat}
+                    onChange={(e) => setFileFormat(e.target.value as GeneratedFileFormat)}
+                    className="h-7 px-2 rounded-[6px] bg-subtle border border-hairline font-mono text-[11px] text-primary outline-none cursor-pointer uppercase"
+                  >
+                    <option value="pdf">PDF</option>
+                    <option value="txt">TXT</option>
+                    <option value="md">MD</option>
+                    <option value="csv">CSV</option>
+                    <option value="html">HTML</option>
+                  </select>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModelMenuOpen((v) => !v)}
+                className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                <span>{runners[genModel]?.name}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
+              </button>
+
+              {modelMenuOpen && (
+                <div className="absolute right-0 bottom-9 z-30 w-52 rounded-[10px] bg-elevated border border-strong p-1 space-y-0.5">
+                  {Object.values(runners).map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setGenModel(r.id);
+                        setModelMenuOpen(false);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12px] cursor-pointer"
+                    >
+                      <span className="text-primary">{r.name}</span>
+                      {genModel === r.id && <Check className="w-3.5 h-3.5 text-secondary" strokeWidth={1.5} />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {/* Shared Canvas Group Chat Sidebar */}
+      {roomOpen && (
+        <aside className="w-[312px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col">
+          <div className="h-11 px-4 border-b border-hairline flex items-center justify-between shrink-0">
+            <span className="text-[13px] font-medium text-primary">Room chat</span>
+            <span className="text-[11.5px] text-muted">Team + {runners[genModel]?.name}</span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {roomMessages.map((msg) => (
+              <div key={msg.id} className="space-y-1">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span className="font-medium text-primary">
+                    {msg.senderName}
+                    {msg.senderType === 'agent' && <span className="text-muted font-normal ml-1.5">AI</span>}
+                  </span>
+                  <span className="text-muted">{msg.timestamp}</span>
+                </div>
+                <div
+                  className={`p-2.5 rounded-[8px] text-[12.5px] leading-relaxed ${
+                    msg.senderType === 'agent'
+                      ? 'bg-canvas border border-hairline text-secondary'
+                      : 'bg-surface border border-hairline text-primary'
+                  }`}
+                >
+                  {msg.text}
+                </div>
+                {msg.createdNodeId && (
+                  <button
+                    onClick={() => setSelectedId(msg.createdNodeId || null)}
+                    className="text-[11.5px] text-secondary hover:text-primary underline underline-offset-2 cursor-pointer"
+                  >
+                    Highlight card on canvas
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleRoomSubmit} className="p-3 border-t border-hairline space-y-2">
+            <div className="flex items-center gap-1.5">
+              <input
+                value={roomInput}
+                onChange={(e) => setRoomInput(e.target.value)}
+                placeholder="Bounce an idea or type @ai to draft..."
+                className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+              />
+              <button
+                type="submit"
+                disabled={!roomInput.trim()}
+                className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-35"
+              >
+                Send
+              </button>
+            </div>
+          </form>
+        </aside>
+      )}
+
+      {/* New Feature Canvas Modal */}
+      {newBoardOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setNewBoardOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateBoard}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[400px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
+          >
+            <div>
+              <div className="text-[15px] font-medium text-primary">New feature canvas</div>
+              <p className="text-[12.5px] text-secondary mt-1">
+                Design a new section on top of {project.name}. Agents will read existing Context and Blueprints automatically.
+              </p>
+            </div>
+            <input
+              autoFocus
+              value={newBoardName}
+              onChange={(e) => setNewBoardName(e.target.value)}
+              placeholder="e.g. Guild diplomacy & trade routes"
+              className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNewBoardOpen(false)}
+                className="h-8 px-3 rounded-[8px] text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+              >
+                Create board
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual Add Note Modal */}
+      {addingCard && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setAddingCard(false)}
+        >
+          <form
+            onSubmit={handleAddIdeaSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[400px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
+          >
+            <div className="text-[15px] font-medium text-primary">Add note to canvas</div>
+            <input
+              autoFocus
+              value={newCardTitle}
+              onChange={(e) => setNewCardTitle(e.target.value)}
+              placeholder="Idea title"
+              className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+            />
+            <textarea
+              value={newCardNote}
+              onChange={(e) => setNewCardNote(e.target.value)}
+              placeholder="Describe what you have in mind"
+              rows={3}
+              className="w-full p-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong resize-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAddingCard(false)}
+                className="h-8 px-3 rounded-[8px] text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+              >
+                Add note
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 3-Step Frontier Model Finalize Flow */}
+      {finalizeOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setFinalizeOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[640px] rounded-[14px] bg-elevated border border-strong p-6 space-y-5 max-h-[88vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-[12px] text-muted">
+                  <span>Step {finalizeStep === 'clarify' ? '1' : finalizeStep === 'brief' ? '2' : '3'} of 3</span>
+                  <span>·</span>
+                  <span>
+                    {isFeatureExpansion
+                      ? `Extending ${project.name} from ${nodes.length} cards`
+                      : `Synthesizing ${nodes.length} canvas cards & ${roomMessages.length} messages`}
+                  </span>
+                </div>
+                <h2 className="text-[18px] font-semibold text-primary">
+                  {finalizeStep === 'clarify' && 'Clarify open details'}
+                  {finalizeStep === 'brief' && (isFeatureExpansion ? 'Review feature delta brief' : 'Review project brief')}
+                  {finalizeStep === 'milestones' && 'Milestones for Tasks'}
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={frontierModel}
+                  onChange={(e) => setFrontierModel(e.target.value as AgentModelId)}
+                  className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-primary outline-none cursor-pointer"
+                >
+                  <option value="claude-opus">Claude Opus 4.6</option>
+                  <option value="fable">Fable</option>
+                  <option value="gemini">Gemini 4</option>
+                  <option value="codex">Codex</option>
+                </select>
+                <button onClick={() => setFinalizeOpen(false)} className="text-muted hover:text-primary cursor-pointer">
+                  <X className="w-4 h-4" strokeWidth={1.5} />
+                </button>
+              </div>
+            </div>
+
+            {finalizeStep === 'clarify' && (
+              <div className="space-y-4">
+                <p className="text-[13px] text-secondary leading-relaxed">
+                  {runners[frontierModel]?.name} reviewed your canvas cards, generated files and room chat. Confirm these details before drafting the brief.
+                </p>
+
+                {!isFeatureExpansion && (
+                  <div className="space-y-1.5">
+                    <label className="text-[12px] text-secondary">Project name</label>
+                    <input
+                      value={projectNameInput}
+                      onChange={(e) => setProjectNameInput(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+                    />
+                  </div>
+                )}
+
+                <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
+                  <div className="text-[13px] font-medium text-primary">
+                    1. How should teammates stay synced while editing together?
+                  </div>
+                  <div className="space-y-1.5">
+                    {[
+                      'Live multi-user sync via WebSockets with conflict-free edits',
+                      'Async branch snapshots merged on save',
+                    ].map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setQ1Answer(opt)}
+                        className={`w-full text-left px-3 py-2 rounded-[8px] border text-[12.5px] cursor-pointer transition-colors ${
+                          q1Answer === opt
+                            ? 'bg-selected border-strong text-primary font-medium'
+                            : 'bg-canvas border-hairline text-secondary hover:text-primary'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
+                  <div className="text-[13px] font-medium text-primary">
+                    2. When an agent spots a lore or spec conflict, how should it respond?
+                  </div>
+                  <div className="space-y-1.5">
+                    {[
+                      'Flag conflicts as inline suggestions for teammates to approve',
+                      'Pause the task and ask in the Agents thread before continuing',
+                    ].map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setQ2Answer(opt)}
+                        className={`w-full text-left px-3 py-2 rounded-[8px] border text-[12.5px] cursor-pointer transition-colors ${
+                          q2Answer === opt
+                            ? 'bg-selected border-strong text-primary font-medium'
+                            : 'bg-canvas border-hairline text-secondary hover:text-primary'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    onClick={() => setFinalizeOpen(false)}
+                    className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
+                  >
+                    Back to canvas
+                  </button>
+                  <button
+                    onClick={() => setFinalizeStep('brief')}
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                  >
+                    Generate brief
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {finalizeStep === 'brief' && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
+                  <div className="flex items-center justify-between text-[12px] text-muted">
+                    <span>Brief drafted by {runners[frontierModel]?.name}</span>
+                    <span>{nodes.length} cards included</span>
+                  </div>
+                  <div className="text-[16px] font-medium text-primary">
+                    {isFeatureExpansion ? `${project.name}: ${activeBoard.name}` : projectNameInput}
+                  </div>
+                  <p className="text-[13.5px] text-secondary leading-relaxed">{compiledBrief}</p>
+
+                  <div className="pt-2 border-t border-hairline space-y-1.5">
+                    <div className="text-[12px] text-muted">Confirmed scope</div>
+                    {nodes.map((n) => (
+                      <div key={n.id} className="flex items-start gap-2 text-[12.5px] text-secondary">
+                        <Check className="w-3.5 h-3.5 text-muted mt-0.5 shrink-0" strokeWidth={1.5} />
+                        <span>
+                          <span className="text-primary font-medium">{n.title}:</span> {n.note}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="text-[13px] text-secondary">
+                  {isFeatureExpansion
+                    ? 'Confirm to append this section to Context and add its milestone tasks onto your existing Tasks board.'
+                    : 'Does this brief match what you want to build? Confirm to break it into milestones for your Tasks board.'}
+                </p>
+
+                <div className="flex justify-between items-center pt-1">
+                  <button
+                    onClick={() => setFinalizeStep('clarify')}
+                    className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
+                  >
+                    Edit answers
+                  </button>
+                  <button
+                    onClick={() => setFinalizeStep('milestones')}
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                  >
+                    Confirm &amp; break into milestones
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {finalizeStep === 'milestones' && (
+              <div className="space-y-4">
+                <p className="text-[13px] text-secondary">
+                  {isFeatureExpansion
+                    ? 'Adds a new Feature Context doc and appends these tasks to your existing board.'
+                    : 'Populates Context documents, generates an interactive Floorplan Blueprint and adds these tasks to your board.'}
+                </p>
+
+                <div className="space-y-3 max-h-[280px] overflow-y-auto">
+                  {groupedByMilestone.map((group) => (
+                    <div key={group.milestone} className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-medium text-primary">{group.milestone}</span>
+                        <span className="text-[12px] font-mono tabular-nums text-muted">
+                          {group.items.length} {group.items.length === 1 ? 'task' : 'tasks'}
+                        </span>
+                      </div>
+                      {group.items.length > 0 ? (
+                        <div className="space-y-1">
+                          {group.items.map((item) => (
+                            <div key={item.id} className="flex items-center gap-2 text-[12.5px] text-secondary">
+                              <Check className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
+                              <span>{item.title}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[12px] text-muted">Open for future tasks</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-between items-center pt-1">
+                  <button
+                    onClick={() => setFinalizeStep('brief')}
+                    className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
+                  >
+                    Back to brief
+                  </button>
+                  <button
+                    onClick={() => {
+                      setFinalizeOpen(false);
+                      onFinalizeToMilestones(
+                        projectNameInput.trim() || project.name,
+                        compiledBrief,
+                        [
+                          { question: 'Real-time collaboration model', answer: q1Answer },
+                          { question: 'Spec & lore conflict handling', answer: q2Answer },
+                        ],
+                        isFeatureExpansion
+                      );
+                    }}
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                  >
+                    {isFeatureExpansion ? 'Append tasks & open board' : 'Create tasks & open board'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

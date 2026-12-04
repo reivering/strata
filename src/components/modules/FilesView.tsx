@@ -1,0 +1,595 @@
+import React, { useState } from 'react';
+import {
+  Folder,
+  FileText,
+  FileCode,
+  Image as ImageIcon,
+  FileSpreadsheet,
+  Upload,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  Cloud,
+  ChevronRight,
+  MessageSquare,
+  X,
+  Link2,
+} from 'lucide-react';
+import { CloudMirrorConfig, DriveFileItem, Project } from '../../types/strata';
+
+interface FilesViewProps {
+  project: Project;
+  files: DriveFileItem[];
+  onUploadFiles: (parentId: string | null, uploaded: { name: string; sizeLabel: string; kind: DriveFileItem['kind']; previewText?: string }[]) => void;
+  onCreateFolder: (parentId: string | null, name: string) => void;
+  onMoveFileToFolder: (fileId: string, folderId: string | null) => void;
+  onUpdateCloudMirror: (config: CloudMirrorConfig) => void;
+  onSyncNow: () => void;
+  onAskAboutFile: (file: DriveFileItem) => void;
+}
+
+function inferKind(name: string): DriveFileItem['kind'] {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'pdf';
+  if (lower.endsWith('.md')) return 'md';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (lower.endsWith('.csv')) return 'csv';
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/.test(lower)) return 'image';
+  return 'txt';
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const FilesView: React.FC<FilesViewProps> = ({
+  project,
+  files,
+  onUploadFiles,
+  onCreateFolder,
+  onMoveFileToFolder,
+  onUpdateCloudMirror,
+  onSyncNow,
+  onAskAboutFile,
+}) => {
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
+
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [folderNameInput, setFolderNameInput] = useState('');
+
+  const [mirrorModalOpen, setMirrorModalOpen] = useState(false);
+  const [mirrorProvider, setMirrorProvider] = useState<CloudMirrorConfig['provider']>(
+    project.cloudMirror.provider === 'none' ? 'google-drive' : project.cloudMirror.provider
+  );
+  const [mirrorUrl, setMirrorUrl] = useState(
+    project.cloudMirror.folderUrl || 'https://drive.google.com/drive/folders/1lzF62nKUa9Z5FPz9ggaFFPeQpkr3nEC_'
+  );
+  const [mirrorFolderName, setMirrorFolderName] = useState(
+    project.cloudMirror.folderName || project.name
+  );
+
+  const visibleItems = files
+    .filter((f) => f.parentId === currentFolderId)
+    .sort((a, b) => {
+      if (a.kind === 'folder' && b.kind !== 'folder') return -1;
+      if (a.kind !== 'folder' && b.kind === 'folder') return 1;
+      return a.name.localeCompare(b.name);
+    });
+
+  const currentFolder = files.find((f) => f.id === currentFolderId) || null;
+  const selectedFile = files.find((f) => f.id === selectedFileId) || null;
+
+  const fileIcon = (kind: DriveFileItem['kind']) => {
+    switch (kind) {
+      case 'folder':
+        return <Folder className="w-4 h-4 text-secondary" strokeWidth={1.5} />;
+      case 'html':
+        return <FileCode className="w-4 h-4 text-muted" strokeWidth={1.5} />;
+      case 'image':
+        return <ImageIcon className="w-4 h-4 text-muted" strokeWidth={1.5} />;
+      case 'csv':
+        return <FileSpreadsheet className="w-4 h-4 text-muted" strokeWidth={1.5} />;
+      default:
+        return <FileText className="w-4 h-4 text-muted" strokeWidth={1.5} />;
+    }
+  };
+
+  const handleNativeDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(false);
+
+    if (draggedItemId) {
+      setDraggedItemId(null);
+      return;
+    }
+
+    const dropped = Array.from(e.dataTransfer.files || []);
+    if (dropped.length > 0) {
+      onUploadFiles(
+        currentFolderId,
+        dropped.map((f) => ({
+          name: f.name,
+          sizeLabel: formatSize(f.size),
+          kind: inferKind(f.name),
+          previewText: `Uploaded file: ${f.name} (${formatSize(f.size)})`,
+        }))
+      );
+    }
+  };
+
+  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    if (picked.length > 0) {
+      onUploadFiles(
+        currentFolderId,
+        picked.map((f) => ({
+          name: f.name,
+          sizeLabel: formatSize(f.size),
+          kind: inferKind(f.name),
+          previewText: `Uploaded file: ${f.name} (${formatSize(f.size)})`,
+        }))
+      );
+    }
+    e.target.value = '';
+  };
+
+  const handleCreateFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderNameInput.trim()) return;
+    onCreateFolder(currentFolderId, folderNameInput.trim());
+    setFolderNameInput('');
+    setNewFolderOpen(false);
+  };
+
+  const handleSaveMirror = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mirrorUrl.trim()) return;
+    onUpdateCloudMirror({
+      provider: mirrorProvider,
+      folderName: mirrorFolderName.trim() || project.name,
+      folderUrl: mirrorUrl.trim(),
+      twoWayEnabled: true,
+      lastSynced: 'Just now',
+    });
+    setMirrorModalOpen(false);
+  };
+
+  const providerLabel =
+    project.cloudMirror.provider === 'google-drive'
+      ? 'Google Drive'
+      : project.cloudMirror.provider === 'sharepoint'
+      ? 'SharePoint'
+      : 'Local only';
+
+  return (
+    <div
+      className="h-full flex flex-col overflow-hidden relative"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!draggedItemId) setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={handleNativeDrop}
+    >
+      {/* Top Drive toolbar */}
+      <div className="h-11 px-6 border-b border-hairline flex items-center justify-between gap-3 shrink-0">
+        {/* Breadcrumbs */}
+        <div className="flex items-center gap-1.5 text-[13px] min-w-0">
+          <button
+            onClick={() => {
+              setCurrentFolderId(null);
+              setSelectedFileId(null);
+            }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.stopPropagation();
+              if (draggedItemId) {
+                onMoveFileToFolder(draggedItemId, null);
+                setDraggedItemId(null);
+              }
+            }}
+            className={`hover:text-primary transition-colors cursor-pointer ${
+              currentFolder ? 'text-muted' : 'text-primary font-medium'
+            }`}
+          >
+            {project.cloudMirror.folderName || project.name}
+          </button>
+          {currentFolder && (
+            <>
+              <ChevronRight className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
+              <span className="text-primary font-medium truncate">{currentFolder.name}</span>
+            </>
+          )}
+        </div>
+
+        {/* Actions */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center bg-subtle p-0.5 rounded-[7px]">
+            <button
+              onClick={() => setLayout('list')}
+              title="List view"
+              className={`w-7 h-7 rounded-[5px] flex items-center justify-center cursor-pointer ${
+                layout === 'list' ? 'bg-surface text-primary' : 'text-muted hover:text-primary'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+            <button
+              onClick={() => setLayout('grid')}
+              title="Grid view"
+              className={`w-7 h-7 rounded-[5px] flex items-center justify-center cursor-pointer ${
+                layout === 'grid' ? 'bg-surface text-primary' : 'text-muted hover:text-primary'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+          </div>
+
+          <button
+            onClick={() => setNewFolderOpen(true)}
+            className="h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
+          >
+            <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>New folder</span>
+          </button>
+
+          <label className="h-8 px-3 rounded-[8px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer">
+            <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>Upload</span>
+            <input type="file" multiple onChange={handleFileInput} className="hidden" />
+          </label>
+        </div>
+      </div>
+
+      {/* Two-way Cloud Mirror strip */}
+      <div className="px-6 py-2.5 border-b border-hairline bg-surface/40 flex items-center justify-between gap-3 flex-wrap text-[12px]">
+        <div className="flex items-center gap-2 min-w-0">
+          <Cloud className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.5} />
+          {project.cloudMirror.provider !== 'none' ? (
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="text-primary font-medium">{providerLabel} mirror</span>
+              <span className="text-muted">·</span>
+              <a
+                href={project.cloudMirror.folderUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-secondary hover:text-primary underline underline-offset-2 truncate max-w-[340px]"
+              >
+                {project.cloudMirror.folderUrl}
+              </a>
+              <span className="text-muted">· Two-way synced {project.cloudMirror.lastSynced}</span>
+            </div>
+          ) : (
+            <span className="text-secondary">
+              Paste a Google Drive or SharePoint folder link to mirror files two ways
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {project.cloudMirror.provider !== 'none' && (
+            <button
+              onClick={onSyncNow}
+              className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Sync now</span>
+            </button>
+          )}
+          <button
+            onClick={() => setMirrorModalOpen(true)}
+            className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.5} />
+            <span>{project.cloudMirror.provider !== 'none' ? 'Change folder' : 'Link Drive or SharePoint'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main File Explorer + Optional Preview Pane */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div className="flex-1 overflow-y-auto p-6">
+          {visibleItems.length === 0 ? (
+            <div className="h-[260px] rounded-[12px] border border-dashed border-strong flex flex-col items-center justify-center text-center gap-2">
+              <Upload className="w-5 h-5 text-muted" strokeWidth={1.5} />
+              <div className="text-[13.5px] text-primary font-medium">Drop files anywhere here</div>
+              <div className="text-[12px] text-muted">
+                PDFs, Markdown, wireframes, CSVs and images sync automatically with your linked cloud folder
+              </div>
+            </div>
+          ) : layout === 'list' ? (
+            <div className="rounded-[12px] bg-surface border border-hairline overflow-hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-hairline text-[12px] text-muted">
+                    <th className="py-2.5 px-4 font-normal">Name</th>
+                    <th className="py-2.5 px-4 font-normal">Owner</th>
+                    <th className="py-2.5 px-4 font-normal">Modified</th>
+                    <th className="py-2.5 px-4 font-normal">Size</th>
+                    <th className="py-2.5 px-4 font-normal text-right">Sync</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline text-[13px]">
+                  {visibleItems.map((item) => {
+                    const selected = selectedFileId === item.id;
+                    return (
+                      <tr
+                        key={item.id}
+                        draggable
+                        onDragStart={() => setDraggedItemId(item.id)}
+                        onDragOver={(e) => {
+                          if (item.kind === 'folder') e.preventDefault();
+                        }}
+                        onDrop={(e) => {
+                          if (item.kind === 'folder' && draggedItemId && draggedItemId !== item.id) {
+                            e.stopPropagation();
+                            onMoveFileToFolder(draggedItemId, item.id);
+                            setDraggedItemId(null);
+                          }
+                        }}
+                        onClick={() => {
+                          if (item.kind === 'folder') {
+                            setCurrentFolderId(item.id);
+                            setSelectedFileId(null);
+                          } else {
+                            setSelectedFileId(item.id);
+                          }
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          selected ? 'bg-selected' : 'hover-surface'
+                        }`}
+                      >
+                        <td className="py-2.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            {fileIcon(item.kind)}
+                            <span className="text-primary font-medium">{item.name}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 text-secondary">{item.updatedBy}</td>
+                        <td className="py-2.5 px-4 text-muted">{item.updatedAt}</td>
+                        <td className="py-2.5 px-4 font-mono text-[12px] tabular-nums text-muted">
+                          {item.sizeLabel}
+                        </td>
+                        <td className="py-2.5 px-4 text-right text-[12px] text-muted capitalize">
+                          {item.syncState}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              {visibleItems.map((item) => {
+                const selected = selectedFileId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    draggable
+                    onDragStart={() => setDraggedItemId(item.id)}
+                    onDragOver={(e) => {
+                      if (item.kind === 'folder') e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      if (item.kind === 'folder' && draggedItemId && draggedItemId !== item.id) {
+                        e.stopPropagation();
+                        onMoveFileToFolder(draggedItemId, item.id);
+                        setDraggedItemId(null);
+                      }
+                    }}
+                    onClick={() => {
+                      if (item.kind === 'folder') {
+                        setCurrentFolderId(item.id);
+                        setSelectedFileId(null);
+                      } else {
+                        setSelectedFileId(item.id);
+                      }
+                    }}
+                    className={`p-4 rounded-[12px] bg-surface border cursor-pointer transition-colors space-y-3 ${
+                      selected ? 'border-strong bg-selected' : 'border-hairline hover:border-strong'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      {fileIcon(item.kind)}
+                      <span className="text-[11px] font-mono text-muted">{item.sizeLabel}</span>
+                    </div>
+                    <div>
+                      <div className="text-[13px] font-medium text-primary truncate">{item.name}</div>
+                      <div className="text-[11.5px] text-muted mt-0.5">
+                        {item.updatedBy} · {item.updatedAt}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="mt-4 text-[12px] text-muted">
+            Tip: drag files from your desktop into this window, or drag items onto a folder to organize.
+          </div>
+        </div>
+
+        {/* File preview drawer */}
+        {selectedFile && selectedFile.kind !== 'folder' && (
+          <aside className="w-[320px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col">
+            <div className="h-11 px-4 border-b border-hairline flex items-center justify-between gap-2">
+              <span className="text-[13px] font-medium text-primary truncate">{selectedFile.name}</span>
+              <button
+                onClick={() => setSelectedFileId(null)}
+                className="text-muted hover:text-primary cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+            <div className="p-4 flex-1 overflow-y-auto space-y-4">
+              <div className="space-y-1 text-[12px] text-muted">
+                <div>Type: <span className="text-secondary uppercase font-mono">{selectedFile.kind}</span></div>
+                <div>Size: <span className="text-secondary font-mono">{selectedFile.sizeLabel}</span></div>
+                <div>Updated: <span className="text-secondary">{selectedFile.updatedAt} by {selectedFile.updatedBy}</span></div>
+                <div>Mirror status: <span className="text-secondary capitalize">{selectedFile.syncState}</span></div>
+              </div>
+
+              {selectedFile.previewText && (
+                <pre className="p-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[11.5px] text-secondary whitespace-pre-wrap leading-relaxed">
+                  {selectedFile.previewText}
+                </pre>
+              )}
+
+              <button
+                onClick={() => onAskAboutFile(selectedFile)}
+                className="w-full h-8 px-3 rounded-[8px] btn-primary flex items-center justify-center gap-1.5 text-[12px] font-medium cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Ask agent about this file</span>
+              </button>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Drag-and-drop overlay */}
+      {dragActive && (
+        <div className="absolute inset-3 z-30 rounded-[14px] bg-elevated/95 border-2 border-dashed border-[var(--accent)] flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <Upload className="w-6 h-6 text-primary" strokeWidth={1.5} />
+          <div className="text-[15px] font-medium text-primary">Drop files to add and sync</div>
+          <div className="text-[12.5px] text-secondary">
+            Files added here mirror automatically to {providerLabel}
+          </div>
+        </div>
+      )}
+
+      {/* New Folder Modal */}
+      {newFolderOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setNewFolderOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateFolder}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
+          >
+            <div className="text-[15px] font-medium text-primary">New folder</div>
+            <input
+              autoFocus
+              value={folderNameInput}
+              onChange={(e) => setFolderNameInput(e.target.value)}
+              placeholder="Folder name"
+              className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNewFolderOpen(false)}
+                className="h-8 px-3 rounded-[8px] text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+              >
+                Create
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Cloud Mirror Config Modal */}
+      {mirrorModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setMirrorModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveMirror}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[480px] rounded-[14px] bg-elevated border border-strong p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-[16px] font-semibold text-primary">Mirror cloud folder</h2>
+                <p className="text-[12.5px] text-secondary mt-1">
+                  Paste a Google Drive or SharePoint folder URL to keep Strata Files synced two ways.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMirrorModalOpen(false)}
+                className="text-muted hover:text-primary cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 bg-subtle p-0.5 rounded-[8px]">
+              {[
+                { id: 'google-drive', label: 'Google Drive' },
+                { id: 'sharepoint', label: 'SharePoint / OneDrive' },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setMirrorProvider(p.id as CloudMirrorConfig['provider'])}
+                  className={`flex-1 h-8 rounded-[6px] text-[12.5px] cursor-pointer ${
+                    mirrorProvider === p.id ? 'bg-surface text-primary font-medium' : 'text-muted hover:text-primary'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-secondary">Folder URL</label>
+              <input
+                value={mirrorUrl}
+                onChange={(e) => setMirrorUrl(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
+                className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-secondary">Display name</label>
+              <input
+                value={mirrorFolderName}
+                onChange={(e) => setMirrorFolderName(e.target.value)}
+                placeholder="Teenyverse"
+                className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setMirrorModalOpen(false)}
+                className="h-8 px-3 rounded-[8px] text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-4 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+              >
+                Enable two-way mirror
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
