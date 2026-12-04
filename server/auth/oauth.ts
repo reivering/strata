@@ -95,6 +95,18 @@ export class AuthService {
     return res;
   }
 
+  private ghLoginCache: { login: string | null; at: number } | undefined;
+
+  /** GitHub username of the signed-in gh CLI, or null when it cannot be read. */
+  async ghLogin(): Promise<string | null> {
+    if (this.config.runnerMode === 'local') return null;
+    if (this.ghLoginCache && Date.now() - this.ghLoginCache.at < 5 * 60_000) return this.ghLoginCache.login;
+    const res = await run('gh', ['api', 'user', '--jq', '.login'], { timeoutMs: 10_000 });
+    const login = res.code === 0 ? res.stdout.trim() || null : null;
+    this.ghLoginCache = { login, at: Date.now() };
+    return login;
+  }
+
   async credential(provider: string): Promise<CredentialRow | undefined> {
     const [row] = await this.store.db.select().from(providerCredentials).where(eq(providerCredentials.provider, provider));
     return row;
@@ -155,9 +167,11 @@ export class AuthService {
       const configured = this.oauthConfigured(key);
       let cliDetected = false;
       let envToken = false;
+      let account = cred?.account ?? null;
       if (key === 'github') {
         envToken = !!this.config.env.GITHUB_TOKEN;
         cliDetected = (await this.cli('gh')).ok;
+        if (cred?.method === 'cli') account = await this.ghLogin();
       }
       out.push({
         key,
@@ -167,7 +181,7 @@ export class AuthService {
         cliDetected,
         oauthConfigured: configured,
         detail: cred
-          ? `Connected${cred.account ? ` as ${cred.account}` : ''}`
+          ? `Connected${account ? ` as ${account}` : ''}${cred.method === 'cli' ? ' through the gh CLI' : ''}`
           : envToken
             ? 'Using GITHUB_TOKEN from the environment'
             : configured
@@ -311,7 +325,8 @@ export function authRoutes(auth: AuthService, store: Store, config: Config) {
     const cliName = key === 'github' ? 'gh' : AI_PROVIDERS[key].cli;
     const cli = await auth.cli(cliName);
     if (!cli.ok) return c.json({ error: `The ${cliName} CLI was not found on this machine` }, 404);
-    await auth.saveCredential(key, { method: 'cli', accessToken: null, refreshToken: null, expiresAt: null, account: cli.version || null });
+    const account = key === 'github' ? await auth.ghLogin() : cli.version || null;
+    await auth.saveCredential(key, { method: 'cli', accessToken: null, refreshToken: null, expiresAt: null, account });
     return c.json({ providers: await auth.status() });
   });
 
