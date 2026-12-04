@@ -4,6 +4,7 @@ import type { CollectionName, WorkspaceSnapshot } from '../../src/types/strata';
 import { members } from '../db/schema';
 import { COLLECTIONS, del, isCollection, upsert } from '../db/store';
 import { commit, type AppContext } from '../context';
+import { refreshNativeConnectors } from './connectors';
 
 const entitySchema = z.looseObject({ id: z.string().min(1).max(200) });
 
@@ -11,6 +12,7 @@ export function workspaceRoutes(ctx: AppContext) {
   const app = new Hono();
 
   app.get('/workspace', async (c) => {
+    await refreshNativeConnectors(ctx).catch((e) => console.error('[strata] connector refresh', e));
     const snapshot: Partial<WorkspaceSnapshot> = {};
     for (const name of COLLECTIONS) {
       (snapshot as Record<CollectionName, unknown>)[name] = await ctx.store.all(name);

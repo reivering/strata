@@ -124,6 +124,8 @@ export interface CloudMirrorConfig {
   driveId?: string;
   deltaToken?: string;
   lastError?: string;
+  /** ISO time of the last completed two-way sync. */
+  lastSyncedAt?: string;
 }
 
 export interface ConnectorItem {

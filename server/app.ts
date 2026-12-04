@@ -13,6 +13,8 @@ import { workspaceRoutes } from './routes/workspace';
 import { canvasRoutes } from './routes/canvas';
 import { projectRoutes } from './routes/projects';
 import { threadRoutes } from './routes/threads';
+import { fileRoutes } from './routes/files';
+import { connectorRoutes } from './routes/connectors';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -75,12 +77,31 @@ export async function createApp(opts: CreateOptions = {}) {
     return c.json({ error: err.message }, 500);
   });
 
+  // Cross-site request guard: browsers send Origin on cross-site writes; only our own UI may write.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') return next();
+    const origin = c.req.header('origin');
+    if (origin) {
+      const host = c.req.header('host');
+      let ok = origin === config.publicUrl;
+      try {
+        ok = ok || new URL(origin).host === host;
+      } catch {
+        ok = false;
+      }
+      if (!ok) return c.json({ error: 'Cross-site request refused' }, 403);
+    }
+    return next();
+  });
+
   app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode }));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));
   app.route('/api', projectRoutes(ctx));
   app.route('/api', threadRoutes(ctx));
+  app.route('/api', fileRoutes(ctx));
+  app.route('/api', connectorRoutes(ctx));
 
   // Runtime-compiled Floorplans and generated canvas assets.
   app.get('/floorplans/*', (c) => {
