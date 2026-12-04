@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { CanvasBoard, Project } from '../../src/types/strata';
+import type { AgentThread, CanvasBoard, Project } from '../../src/types/strata';
 import { brief, clarify, forge, loadBoard } from '../canvas/finalize';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
@@ -14,6 +14,26 @@ const fail = (e: unknown) => ({ error: (e as Error).message, status: ((e as { st
 
 export function projectRoutes(ctx: AppContext) {
   const app = new Hono();
+
+  /** A blank project with one canvas and an agent thread, ready for Finalize design. */
+  app.post('/projects', async (c) => {
+    const body = z.object({ name: z.string().trim().min(1).max(80) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Name the project' }, 400);
+    const slug = body.data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'project';
+    const project: Project = {
+      id: uid(slug),
+      name: body.data.name,
+      summary: '',
+      floorplanSlug: '',
+      milestones: ['Milestone 1: Foundations', 'Milestone 2: Core features', 'Milestone 3: Launch'],
+      isOnboarding: true,
+      cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Never' },
+    };
+    const board: CanvasBoard = { id: uid('brd'), projectId: project.id, name: 'Main canvas', scope: 'initial' };
+    const thread: AgentThread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus', status: 'idle', updatedAt: 'Just now', messages: [] };
+    const changes = await commit(ctx, [upsert('projects', project), upsert('boards', board), upsert('threads', thread)], c.req.header('x-strata-client'));
+    return c.json({ project, board, thread, changes });
+  });
 
   app.post('/projects/:projectId/boards', async (c) => {
     const { name } = (await c.req.json().catch(() => ({}))) as { name?: string };

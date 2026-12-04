@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { INITIAL_CANVAS_EDGES, INITIAL_CANVAS_NODES, MEMBERS } from './data/mockData';
 import type {
   AgentModelId,
   CanvasBoard,
@@ -28,6 +27,7 @@ import { ImportProjectModal } from './components/ImportProjectModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ShareModal } from './components/ShareModal';
 import { accessApi, type AccessSession } from './lib/access';
+import { NewProjectModal } from './components/NewProjectModal';
 import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { ContextView } from './components/modules/ContextView';
@@ -36,6 +36,7 @@ import { TasksView } from './components/modules/TasksView';
 import { FilesView } from './components/modules/FilesView';
 import { FeedbackView } from './components/modules/FeedbackView';
 import { api, post } from './lib/api';
+import { MEMBERS } from './lib/members';
 import { useWorkspace } from './lib/useWorkspace';
 
 const NATIVE_CONNECTORS: Record<string, ProviderKey> = {
@@ -49,7 +50,7 @@ type WithChanges = { changes?: Change[] };
 export default function App({ session, refreshSession }: { session?: AccessSession; refreshSession?: () => Promise<void> } = {}) {
   const signedIn = session?.user ?? null;
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [projectId, setProjectId] = useState<ProjectId>('new-project');
+  const [projectId, setProjectId] = useState<ProjectId>('');
   const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
   const [currentUserId, setCurrentUserId] = useState<MemberId>(signedIn?.memberId ?? 'jaime');
@@ -64,11 +65,12 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [importDriveUrl, setImportDriveUrl] = useState('');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [showGuideStrip, setShowGuideStrip] = useState(true);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [activeBoardId, setActiveBoardId] = useState<string>('brd-onb-main');
-  const [activeThreadId, setActiveThreadId] = useState<string>('th-onb');
+  const [activeBoardId, setActiveBoardId] = useState<string>('');
+  const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [reportingKey, setReportingKey] = useState<string | undefined>(undefined);
 
   const showNotice = useCallback((msg: string) => {
@@ -124,8 +126,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   useEffect(() => {
     if (ws.status === 'offline') {
-      setOnboardingOpen(true);
-      showNotice('Strata API is not running. Showing the sample workspace. Start it with npm run dev.');
+      showNotice('Lost the connection to the Strata server. Start it with npm run dev.');
     }
     if (ws.status !== 'live') return;
     void refreshProviders();
@@ -239,9 +240,23 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (projects.find((p) => p.id === id)?.isOnboarding) setActiveModule('canvas');
   };
 
-  const startOnboardingDemo = () => {
-    selectProject('new-project');
+  // Pick a project once the workspace loads, and again if the open one disappears.
+  useEffect(() => {
+    if (projects.length && !projects.some((p) => p.id === projectId)) selectProject(projects[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects, projectId]);
+
+  const startOnboardingDemo = () => setNewProjectOpen(true);
+
+  const createProject = async (name: string): Promise<ProjectId | undefined> => {
+    const res = await post<{ project: Project; board: CanvasBoard; thread: { id: string } } & WithChanges>('/api/projects', { name });
+    ws.apply(res.changes);
+    setProjectId(res.project.id);
+    setActiveBoardId(res.board.id);
+    setActiveThreadId(res.thread.id);
+    setSelectedItemId(undefined);
     setActiveModule('canvas');
+    return res.project.id;
   };
 
   const nextTaskId = () =>
@@ -368,18 +383,6 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (!activeBoard) return;
     setCanvasNodes((prev) => prev.filter((n) => n.boardId !== activeBoard.id));
     setCanvasEdges((prev) => prev.filter((e) => e.boardId !== activeBoard.id));
-  };
-
-  const handleRestoreSampleCanvas = () => {
-    if (!activeBoard) return;
-    const sampleNodes = INITIAL_CANVAS_NODES.filter((n) => n.boardId === activeBoard.id);
-    const sampleEdges = INITIAL_CANVAS_EDGES.filter((e) => e.boardId === activeBoard.id);
-    if (!sampleNodes.length) {
-      showNotice('This canvas has no example to load');
-      return;
-    }
-    setCanvasNodes((prev) => [...prev.filter((n) => n.boardId !== activeBoard.id), ...sampleNodes]);
-    setCanvasEdges((prev) => [...prev.filter((e) => e.boardId !== activeBoard.id), ...sampleEdges]);
   };
 
   const requireLive = () => {
@@ -745,7 +748,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     post('/api/auth/onboarding', { complete: true }).catch(() => undefined);
   };
 
-  const finishOnboarding = async (path: 'canvas' | 'import' | 'sample', enableGuide: boolean, driveUrl: string) => {
+  const finishOnboarding = async (path: 'canvas' | 'import', enableGuide: boolean, driveUrl: string, projectName: string) => {
     setOnboardingOpen(false);
     setShowGuideStrip(enableGuide);
     markOnboarded();
@@ -754,14 +757,83 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       setImportOpen(true);
       return;
     }
-    const target = path === 'canvas' ? 'new-project' : 'teenyverse';
-    selectProject(target);
-    setActiveModule(path === 'canvas' ? 'canvas' : 'tasks');
-    if (driveUrl && live) await linkMirror(target, driveUrl);
+    try {
+      const id = await createProject(projectName);
+      if (id && driveUrl && live) await linkMirror(id, driveUrl);
+    } catch (e) {
+      showNotice((e as Error).message);
+    }
   };
 
+  const sharedModals = (
+    <>
+      <ImportProjectModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onCompleteImport={handleCompleteImport}
+        loadPrompt={live ? () => api<{ prompt: string }>('/api/import/prompt').then((r) => r.prompt) : undefined}
+        defaultDriveUrl={importDriveUrl}
+      />
+      <OnboardingModal
+        open={onboardingOpen}
+        providers={providers}
+        onConnect={connectProvider}
+        onDisconnect={disconnectProvider}
+        onFinishPath={(path, guide, driveUrl, name) => void finishOnboarding(path, guide, driveUrl, name)}
+        onClose={() => {
+          setOnboardingOpen(false);
+          markOnboarded();
+        }}
+      />
+      {session && (
+        <ShareModal
+          open={shareOpen}
+          session={session}
+          onClose={() => setShareOpen(false)}
+          onChanged={async () => {
+            await refreshSession?.();
+          }}
+        />
+      )}
+      <NewProjectModal open={newProjectOpen} onClose={() => setNewProjectOpen(false)} onCreate={async (name) => void (await createProject(name))} />
+      {notice && (
+        <div role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-32px)] px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">
+          {notice}
+        </div>
+      )}
+    </>
+  );
+
   if (!activeProject) {
-    return <div className="h-screen w-screen bg-canvas text-muted flex items-center justify-center text-[13px]">Loading workspace</div>;
+    if (ws.status === 'loading') return <div className="h-screen w-screen bg-canvas text-muted flex items-center justify-center text-[13px]">Loading workspace</div>;
+    return (
+      <div className="min-h-screen w-full bg-canvas text-primary flex items-center justify-center p-4">
+        <div className="w-full max-w-[440px] space-y-5">
+          <div>
+            <h1 className="text-[20px] font-semibold">Welcome, {currentUser.name}</h1>
+            <p className="text-[13px] text-secondary mt-1 leading-relaxed">There are no projects yet. Start one on a blank canvas, or bring in a codebase you already have.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setNewProjectOpen(true)} className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer">
+              New project
+            </button>
+            <button onClick={() => setImportOpen(true)} className="h-9 px-4 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[13px] text-primary cursor-pointer">
+              Import existing project
+            </button>
+            <button
+              onClick={() => {
+                void refreshProviders();
+                setOnboardingOpen(true);
+              }}
+              className="h-9 px-4 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
+            >
+              Connect AI accounts
+            </button>
+          </div>
+        </div>
+        {sharedModals}
+      </div>
+    );
   }
 
   return (
@@ -810,10 +882,6 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           onOpenCommand={() => setCommandOpen(true)}
           onStartOnboardingDemo={startOnboardingDemo}
           onOpenImportProject={() => setImportOpen(true)}
-          onSwitchToOngoing={() => {
-            selectProject('teenyverse');
-            setActiveModule('tasks');
-          }}
         />
 
         {/* Quiet step-by-step interactive guide strip */}
@@ -888,7 +956,6 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onSaveCardToFiles={handleSaveCardToFiles}
                 onSendRoomMessage={handleSendRoomMessage}
                 onClearCanvas={handleClearCanvas}
-                onRestoreSampleCanvas={handleRestoreSampleCanvas}
                 finalize={finalizeApi}
                 cursors={ws.cursors}
                 onCursorMove={(x, y) => ws.sendCursor(x, y, currentUser.name)}
@@ -1031,42 +1098,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         onRemoveConnector={(id) => void handleRemoveConnector(id)}
       />
 
-      <ImportProjectModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onCompleteImport={handleCompleteImport}
-        loadPrompt={live ? () => api<{ prompt: string }>('/api/import/prompt').then((r) => r.prompt) : undefined}
-        defaultDriveUrl={importDriveUrl}
-      />
-
-      <OnboardingModal
-        open={onboardingOpen}
-        providers={providers}
-        onConnect={connectProvider}
-        onDisconnect={disconnectProvider}
-        onFinishPath={(path, guide, driveUrl) => void finishOnboarding(path, guide, driveUrl)}
-        onClose={() => {
-          setOnboardingOpen(false);
-          markOnboarded();
-        }}
-      />
-
-      {session && (
-        <ShareModal
-          open={shareOpen}
-          session={session}
-          onClose={() => setShareOpen(false)}
-          onChanged={async () => {
-            await refreshSession?.();
-          }}
-        />
-      )}
-
-      {notice && (
-        <div className="fixed bottom-5 left-[260px] z-50 px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">
-          {notice}
-        </div>
-      )}
+      {sharedModals}
     </div>
   );
 }
