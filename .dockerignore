@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.env
+.git
+.claude
+launch-video
+.floorplan-build
+coverage
+*.log
