@@ -15,6 +15,8 @@ import { projectRoutes } from './routes/projects';
 import { threadRoutes } from './routes/threads';
 import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
+import { importRoutes } from './routes/import';
+import { feedbackApi, feedbackRoutes } from './routes/feedback';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -102,6 +104,9 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api', threadRoutes(ctx));
   app.route('/api', fileRoutes(ctx));
   app.route('/api', connectorRoutes(ctx));
+  app.route('/api', importRoutes(ctx));
+  app.route('/api', feedbackRoutes(ctx));
+  app.route('/v2', feedbackApi(ctx));
 
   // Runtime-compiled Floorplans and generated canvas assets.
   app.get('/floorplans/*', (c) => {
