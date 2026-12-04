@@ -10,6 +10,8 @@ import { Hub } from './events';
 import { Orchestrator } from './runners/orchestrator';
 import type { AppContext } from './context';
 import { workspaceRoutes } from './routes/workspace';
+import { canvasRoutes } from './routes/canvas';
+import { projectRoutes } from './routes/projects';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -75,6 +77,8 @@ export async function createApp(opts: CreateOptions = {}) {
   app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode }));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
+  app.route('/api', canvasRoutes(ctx));
+  app.route('/api', projectRoutes(ctx));
 
   // Runtime-compiled Floorplans and generated canvas assets.
   app.get('/floorplans/*', (c) => {
