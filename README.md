@@ -13,7 +13,7 @@ Self-hosted. MIT licensed. Runs on the Claude, Codex and Gemini accounts you alr
 [![Self-hosted](https://img.shields.io/badge/self--hosted-yes-3f3f46?style=flat-square)](#quickstart)
 [![Docker](https://img.shields.io/badge/docker-ready-3f3f46?style=flat-square)](#run-with-docker)
 
-[Quickstart](#quickstart) · [How to use it](#how-to-use-it) · [Modules](#whats-inside) · [Configuration](#configuration) · [FAQ](#faq)
+[Quickstart](#quickstart) · [How to use it](#how-to-use-it) · [Share with your team](#share-with-your-team) · [Deploy](#deploy-on-your-own-server) · [Configuration](#configuration) · [FAQ](#faq)
 
 <br />
 
@@ -34,7 +34,8 @@ Strata puts all of it in one workspace that shares a single source of truth:
 - **Sketch together.** Teammates and models drop notes, wireframes and files on a live Canvas with presence cursors.
 - **Finalize once.** One click turns the Canvas into product docs, an architecture map and a milestone task board.
 - **Build with agents.** Dispatch any task to Claude, Codex or Gemini. Each runs in its own git worktree, asks you questions inline and opens a pull request you can merge from the board.
-- **Keep files where they live.** Two-way mirror to Google Drive or SharePoint / OneDrive.
+- **Keep files where they live.** Two-way mirror with a Google Drive, OneDrive or SharePoint folder, through the desktop apps you already have.
+- **Work as a team.** Invite people with one-time links. Share from your laptop over Wi-Fi, Tailscale or a public link, or deploy to your own server with HTTPS.
 
 No new subscriptions. Strata detects the CLIs you are already signed in to and uses your existing plans.
 
@@ -62,7 +63,7 @@ cp .env.example .env   # optional
 docker compose up --build
 ```
 
-Open **http://localhost:8787**. One container serves the API, live sync and the web app. Data lives in the `strata-data` volume.
+Open **http://localhost:8787**. One container serves the API, live sync and the web app, with sign-in on (Team mode). The container log prints a claim link for creating the owner account. Data lives in the `strata-data` volume.
 
 CLIs on your host are not visible inside the container, so with Docker add API keys to `.env` (see [Configuration](#configuration)).
 
@@ -125,7 +126,7 @@ If a model is close to its usage limit, Strata warns you and offers **Continue w
 
 <img src="docs/screenshots/files.png" alt="Files explorer mirrored to Google Drive" width="720" />
 
-- **Files** is a drag-and-drop explorer. Click **Link Drive or SharePoint**, paste a folder link and the folder stays in sync both ways.
+- **Files** is a drag-and-drop explorer. Click **Link a cloud folder** and pick a folder from Google Drive for desktop or OneDrive on your computer (Strata finds them, no sign-in needed). It stays in sync both ways. Pasting a Drive or SharePoint link with your own OAuth app also works.
 - **Feedback** collects reports from your users through a simple API (below). Strata groups them into themes and turns any report into a task in one click.
 
 <img src="docs/screenshots/feedback.png" alt="Feedback inbox with reports and a create task button" width="720" />
@@ -133,6 +134,35 @@ If a model is close to its usage limit, Strata warns you and offers **Continue w
 ### Already have a codebase?
 
 Click **Import project** in the top bar and point it at a local folder or a GitHub repository. Strata scans it, builds a Blueprint of the existing system and lets you add features through a new Canvas.
+
+## Share with your team
+
+Strata starts in **Just me** mode: no sign-in, and it only opens on your computer. When you want company, open **Share and invite** in the sidebar.
+
+1. Choose **Team** and create your owner account.
+2. Pick how people reach you:
+   - **Same Wi-Fi** for people in the room.
+   - **Tailscale** for a private team network anywhere, with HTTPS.
+   - **Public link** for a temporary https link through Cloudflare, with nothing to install for your teammates.
+3. Click **Create invite link** and send it. Links work once and expire after 7 days.
+
+Everyone who joins has their own name, cursor and sign-in. Shared visitors always reach Strata's own server, never the development server, and every request is checked against their session. While you share from your laptop, the workspace is only reachable while it is on, and agents run on the AI accounts connected there.
+
+## Deploy on your own server
+
+For a team that wants Strata always on, run it on a server with your own domain. Caddy fetches the HTTPS certificate automatically:
+
+```bash
+cp deploy/.env.example deploy/.env      # set DOMAIN and your API keys
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.yml logs strata    # open the claim link
+```
+
+Or deploy in one click:
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/vapourdeus/strata)
+
+The server prints a one-time claim link on first start, so only you can create the owner account. See [docs/deploy.md](docs/deploy.md) for updates, backups and other hosts.
 
 ## What's inside
 
@@ -143,7 +173,7 @@ Click **Import project** in the top bar and point it at a local folder or a GitH
 | **Context** | Product overview and feature docs with tracked suggestions, comments and Markdown export. |
 | **Blueprints** | Interactive system maps by Floorplan, with the Ask bar wired to the project agent, plus Mermaid diagrams. |
 | **Tasks** | Kanban board by default, plus Table and Roadmap. Milestone filters, agent dispatch, pull request status and direct merges. |
-| **Files** | Real uploads, previews and two-way mirroring to Google Drive or SharePoint / OneDrive. |
+| **Files** | Real uploads, previews and two-way mirroring with Google Drive, OneDrive or SharePoint folders. |
 | **Feedback** | Inbox with an authenticated ingest endpoint, themes and one-click task creation. |
 
 ## Configuration
@@ -152,14 +182,16 @@ Everything is optional. Copy `.env.example` to `.env` and fill in only what you 
 
 | Variable | What it is for |
 | --- | --- |
+| `STRATA_MODE` | `local` (Just me), `team` or `public`. Leave unset to choose in the app. Set it on servers. |
+| `STRATA_SHARE_PORT` | Port for Same Wi-Fi sharing, default `8790` |
 | `STRATA_RUNNERS` | `auto` (CLI, then API key, then local) or `local` for no external calls |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Used when the matching CLI is not signed in |
 | `GITHUB_TOKEN` or `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Pull requests, CI checks, merges, private repo import. A signed-in `gh` CLI also works. |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Drive mirror |
-| `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MICROSOFT_TENANT_ID` | SharePoint / OneDrive mirror |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Drive by link, on servers. Not needed with Google Drive for desktop. |
+| `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MICROSOFT_TENANT_ID` | SharePoint / OneDrive by link, on servers. Not needed with the OneDrive app. |
 | `COMPOSIO_API_KEY` | Optional Composio bridge for other SaaS tools |
 | `STRATA_PUBLIC_URL` | The URL people open Strata at. Used for OAuth callbacks. |
-| `DATABASE_URL`, `STRATA_DATA_DIR`, `PORT`, `HOST` | Storage and network. Set `HOST=0.0.0.0` to accept connections from other machines. |
+| `DATABASE_URL`, `STRATA_DATA_DIR`, `PORT`, `HOST` | Storage and network. Servers set `HOST=0.0.0.0`. |
 
 OAuth callback URLs are `<STRATA_PUBLIC_URL>/api/auth/<github|google|microsoft>/callback`.
 
@@ -183,7 +215,13 @@ Only when you ask a model to do something. Prompts go to whichever provider runs
 No. Strata is free and open source. It uses AI subscriptions or API keys you already have.
 
 **Can my team use it together?**
-Yes. Run it on one machine or server with Docker (or `npm run build` then `npm start`), set `HOST=0.0.0.0` and set `STRATA_PUBLIC_URL` to the address your team will open, for example `http://192.168.1.20:8787`. Strata only accepts edits from that address, so it must match. Everyone then sees the same Canvas, cursors and board in real time.
+Yes. Open **Share and invite**, switch to Team and send invite links (see [Share with your team](#share-with-your-team)), or [deploy it on a server](#deploy-on-your-own-server). Everyone sees the same Canvas, cursors and board in real time.
+
+**I forgot my password.**
+Ask the owner to remove you in **Share and invite** and send a new invite. Owners can reset any password on the machine that runs Strata with `npm run reset-password -- you@example.com` (on Docker: `docker compose exec strata npx tsx server/access/reset-password-cli.ts you@example.com`).
+
+**Why Google Drive for desktop instead of signing in with Google?**
+Signing in with Google needs an OAuth app registered by whoever runs the server. The desktop apps already sync a folder on your computer, so Strata mirrors through that folder with no setup. On a server without the desktop apps, register an OAuth app and use the Drive link option.
 
 **Something looks broken. How do I start fresh?**
 `npm run seed -- --reset` restores the sample workspace.
@@ -196,7 +234,8 @@ server/    Hono API on Node, WebSockets for live sync, Drizzle ORM on SQLite / l
   runners/       Claude, Codex and Gemini bridges (CLI first, API fallback) and git worktrees
   canvas/        artifact generation and the finalize flow
   floorplan/     Blueprint compile and repository scans
-  integrations/  Drive, SharePoint, GitHub, MCP and Composio
+  access/        modes, accounts, invites, sessions and sharing routes
+  integrations/  Drive, OneDrive, SharePoint, GitHub, MCP and Composio
 vendor/floorplan   Floorplan by Hayden Smith, used as-is
 launch-video/      the launch film, built with HyperFrames
 ```

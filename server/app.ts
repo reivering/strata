@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { AuthService, authRoutes } from './auth/oauth';
+import { AccessService } from './access/service';
+import { ShareService } from './access/share';
+import { accessGuard, accessRoutes } from './access/routes';
 import { loadConfig, type Config } from './config';
 import { openDb } from './db/client';
 import { seedIfEmpty } from './db/seed';
@@ -17,6 +20,7 @@ import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
 import { importRoutes } from './routes/import';
 import { feedbackApi, feedbackRoutes } from './routes/feedback';
+import { syncRoots } from './integrations/mirror';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -62,12 +66,16 @@ export async function createApp(opts: CreateOptions = {}) {
   const store = new Store(db);
   if (opts.seed !== false) await seedIfEmpty(store);
   const fetchFn = opts.fetch ?? fetch;
-  const auth = new AuthService(store, config, fetchFn, opts.detectCli);
-  const ctx: AppContext = {
+  // eslint-disable-next-line prefer-const
+  let ctx: AppContext;
+  const auth = new AuthService(store, config, fetchFn, opts.detectCli, () => syncRoots(ctx));
+  ctx = {
     config,
     store,
     hub: new Hub(),
     auth,
+    access: new AccessService(store, config),
+    share: new ShareService(config),
     runners: new Orchestrator(auth, config, fetchFn),
     fetch: fetchFn,
     jobs: new Set(),
@@ -96,7 +104,12 @@ export async function createApp(opts: CreateOptions = {}) {
     return next();
   });
 
+  // Sign-in and Just me checks for everything except health, sign-in itself and the bearer-key feedback API.
+  app.use('/api/*', accessGuard(ctx.access));
+  app.use('/floorplans/*', accessGuard(ctx.access));
+
   app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode }));
+  app.route('/api/access', accessRoutes(ctx.access, ctx.share));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));

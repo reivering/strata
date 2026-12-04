@@ -2,16 +2,27 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { attachStatic, createApp } from './app';
+import { authorize, peerOfReq } from './access/routes';
 import { loadDotEnv } from './config';
 import { uid } from './util';
 
 loadDotEnv(process.cwd());
 
 const { app, ctx } = await createApp();
-if (process.env.NODE_ENV === 'production') attachStatic(app, path.resolve('dist'));
+// The built app is served here in production, and in development for people you share with
+// (they never reach the Vite dev server).
+attachStatic(app, path.resolve('dist'));
 
-const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: process.env.HOST ?? '127.0.0.1' }, (info) => {
-  console.log(`[strata] server on http://${info.address}:${info.port} (runners: ${ctx.config.runnerMode}, db: ${ctx.config.dbUrl})`);
+const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: process.env.HOST ?? '127.0.0.1' }, async (info) => {
+  const mode = await ctx.access.mode();
+  console.log(`[strata] server on http://${info.address}:${info.port} (mode: ${mode}, runners: ${ctx.config.runnerMode}, db: ${ctx.config.dbUrl})`);
+  if (mode !== 'local') {
+    const code = await ctx.access.ensureClaimCode();
+    if (code) {
+      console.log('[strata] This workspace has no owner yet. Open this link to create the owner account:');
+      console.log(`[strata]   ${ctx.config.publicUrl}/claim?code=${code}`);
+    }
+  }
 });
 
 /**
@@ -20,10 +31,12 @@ const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: proces
  *   /ws/canvas/:projectId/:boardId   workspace changes plus live cursors for that board
  */
 const wss = new WebSocketServer({ noServer: true });
-server.on('upgrade', (req, socket, head) => {
+server.on('upgrade', async (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const m = url.pathname.match(/^\/ws(?:\/canvas\/([^/]+)\/([^/]+))?\/?$/);
-  if (!m) {
+  const allowed = m && (await authorize(ctx.access, { peer: peerOfReq(req), host: req.headers.host, cookie: req.headers.cookie }).catch(() => ({ ok: false }))).ok;
+  if (!m || !allowed) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
@@ -35,7 +48,8 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-const shutdown = () => {
+const shutdown = async () => {
+  await ctx.share.stopAll().catch(() => undefined);
   wss.close();
   server.close();
   process.exit(0);

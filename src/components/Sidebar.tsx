@@ -15,6 +15,8 @@ import {
   Download,
   Plug,
   Compass,
+  Users,
+  LogOut,
 } from 'lucide-react';
 import { Member, MemberId, ModuleId, Project, ProjectId } from '../types/strata';
 
@@ -39,7 +41,11 @@ interface SidebarProps {
   };
   members: Record<string, Member>;
   currentUser: Member;
-  onSwitchUser: (id: MemberId) => void;
+  /** Sample-member switcher, only in Just me mode where nobody signs in. */
+  onSwitchUser?: (id: MemberId) => void;
+  onOpenShare: () => void;
+  accessMode: 'local' | 'team' | 'public';
+  onSignOut?: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -58,6 +64,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   members,
   currentUser,
   onSwitchUser,
+  onOpenShare,
+  accessMode,
+  onSignOut,
   theme,
   onToggleTheme,
 }) => {
@@ -248,6 +257,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          onClick={onOpenShare}
+          className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-muted" strokeWidth={1.5} />
+            <span>Share and invite</span>
+          </span>
+          <span className="text-[11.5px] text-muted">{accessMode === 'local' ? 'Just me' : accessMode === 'team' ? 'Team' : 'Public'}</span>
+        </button>
+
+        <button
           onClick={onOpenConnectors}
           className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >
@@ -275,11 +295,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {userMenuOpen && (
           <div className="absolute left-3 right-3 bottom-[52px] z-30 bg-elevated border border-strong rounded-[10px] p-1 space-y-0.5">
-            {Object.values(members).map((m) => (
+            {onSwitchUser && Object.values(members).map((m) => (
               <button
                 key={m.id}
                 onClick={() => {
-                  onSwitchUser(m.id);
+                  onSwitchUser?.(m.id);
                   setUserMenuOpen(false);
                 }}
                 className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left cursor-pointer"
@@ -290,6 +310,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {m.id === currentUser.id && <Check className="w-4 h-4 text-secondary" strokeWidth={1.5} />}
               </button>
             ))}
+            {onSwitchUser && <div className="h-px bg-hairline my-1" />}
+            <button
+              onClick={() => {
+                onOpenShare();
+                setUserMenuOpen(false);
+              }}
+              className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-primary cursor-pointer"
+            >
+              <Users className="w-4 h-4 text-muted" strokeWidth={1.5} />
+              <span>Share and invite</span>
+            </button>
+            {onSignOut && (
+              <button
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onSignOut();
+                }}
+                className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-primary cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 text-muted" strokeWidth={1.5} />
+                <span>Sign out</span>
+              </button>
+            )}
           </div>
         )}
       </div>

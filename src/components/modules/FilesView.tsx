@@ -17,6 +17,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { CloudMirrorConfig, DriveFileItem, Project } from '../../types/strata';
+import { SyncFolderPicker } from '../SyncFolderPicker';
 
 interface FilesViewProps {
   project: Project;
@@ -66,10 +67,10 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
   const [mirrorModalOpen, setMirrorModalOpen] = useState(false);
   const [mirrorProvider, setMirrorProvider] = useState<CloudMirrorConfig['provider']>(
-    project.cloudMirror.provider === 'none' ? 'google-drive' : project.cloudMirror.provider
+    project.cloudMirror.provider === 'none' ? 'local-folder' : project.cloudMirror.provider
   );
   const [mirrorUrl, setMirrorUrl] = useState(
-    project.cloudMirror.folderUrl || 'https://drive.google.com/drive/folders/1lzF62nKUa9Z5FPz9ggaFFPeQpkr3nEC_'
+    project.cloudMirror.provider === 'local-folder' ? '' : project.cloudMirror.folderUrl
   );
   const [mirrorFolderName, setMirrorFolderName] = useState(
     project.cloudMirror.folderName || project.name
@@ -136,7 +137,13 @@ export const FilesView: React.FC<FilesViewProps> = ({
   };
 
   const providerLabel =
-    project.cloudMirror.provider === 'google-drive'
+    project.cloudMirror.provider === 'local-folder'
+      ? project.cloudMirror.localSource === 'google-drive'
+        ? 'Google Drive'
+        : project.cloudMirror.localSource === 'sharepoint'
+        ? 'SharePoint'
+        : 'OneDrive'
+      : project.cloudMirror.provider === 'google-drive'
       ? 'Google Drive'
       : project.cloudMirror.provider === 'sharepoint'
       ? 'SharePoint'
@@ -232,14 +239,20 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <span className="text-primary font-medium">{providerLabel} mirror</span>
               <span className="text-muted">·</span>
-              <a
-                href={project.cloudMirror.folderUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono text-secondary hover:text-primary underline underline-offset-2 truncate max-w-[340px]"
-              >
-                {project.cloudMirror.folderUrl}
-              </a>
+              {project.cloudMirror.provider === 'local-folder' ? (
+                <span className="font-mono text-secondary truncate max-w-[340px]" title={project.cloudMirror.folderUrl}>
+                  {project.cloudMirror.folderUrl}
+                </span>
+              ) : (
+                <a
+                  href={project.cloudMirror.folderUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-secondary hover:text-primary underline underline-offset-2 truncate max-w-[340px]"
+                >
+                  {project.cloudMirror.folderUrl}
+                </a>
+              )}
               {project.cloudMirror.lastError ? (
                 <span className="text-secondary">· {project.cloudMirror.lastError}</span>
               ) : (
@@ -250,7 +263,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             </div>
           ) : (
             <span className="text-secondary">
-              Paste a Google Drive or SharePoint folder link to mirror files two ways
+              Mirror a Google Drive, OneDrive or SharePoint folder two ways
             </span>
           )}
         </div>
@@ -270,7 +283,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary cursor-pointer"
           >
             <Link2 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.5} />
-            <span>{project.cloudMirror.provider !== 'none' ? 'Change folder' : 'Link Drive or SharePoint'}</span>
+            <span>{project.cloudMirror.provider !== 'none' ? 'Change folder' : 'Link a cloud folder'}</span>
           </button>
         </div>
       </div>
@@ -523,7 +536,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <div>
                 <h2 className="text-[16px] font-semibold text-primary">Mirror cloud folder</h2>
                 <p className="text-[12.5px] text-secondary mt-1">
-                  Paste a Google Drive or SharePoint folder URL to keep Strata Files synced two ways.
+                  Keep Strata Files synced two ways with a cloud folder.
                 </p>
               </div>
               <button
@@ -537,8 +550,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
             <div className="flex items-center gap-1 bg-subtle p-0.5 rounded-[8px]">
               {[
-                { id: 'google-drive', label: 'Google Drive' },
-                { id: 'sharepoint', label: 'SharePoint / OneDrive' },
+                { id: 'local-folder', label: 'On this computer' },
+                { id: 'google-drive', label: 'Drive link' },
+                { id: 'sharepoint', label: 'SharePoint link' },
               ].map((p) => (
                 <button
                   key={p.id}
@@ -553,6 +567,21 @@ export const FilesView: React.FC<FilesViewProps> = ({
               ))}
             </div>
 
+            {mirrorProvider === 'local-folder' ? (
+              <>
+                <p className="text-[12px] text-muted">
+                  Pick a folder that Google Drive for desktop or OneDrive syncs on this computer. No sign-in or OAuth app needed.
+                </p>
+                <SyncFolderPicker
+                  suggestedName={project.name}
+                  onPick={(p) => {
+                    onUpdateCloudMirror(p);
+                    setMirrorModalOpen(false);
+                  }}
+                />
+              </>
+            ) : (
+            <>
             <div className="space-y-1.5">
               <label className="text-[12px] text-secondary">Folder URL</label>
               <input
@@ -583,6 +612,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 Enable two-way mirror
               </button>
             </div>
+            </>
+            )}
           </form>
         </div>
       )}

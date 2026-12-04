@@ -1,3 +1,5 @@
+# Quick self-hosting on one machine over plain http. For a server with a domain and HTTPS,
+# use deploy/docker-compose.yml instead (see docs/deploy.md).
 services:
   strata:
     build: .
@@ -11,6 +13,8 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8787"
+      # Visitors reach the container over the network, so it runs with sign-in (Team mode).
+      STRATA_MODE: ${STRATA_MODE:-team}
       STRATA_PUBLIC_URL: ${STRATA_PUBLIC_URL:-http://localhost:8787}
     volumes:
       - strata-data:/app/data

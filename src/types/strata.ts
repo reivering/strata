@@ -9,7 +9,8 @@ export type ModuleId =
 
 export type ProjectId = string;
 
-export type MemberId = 'anan' | 'jaime' | 'nuha';
+/** Seeded members are 'anan', 'jaime' and 'nuha'; accounts created in Team mode get generated ids. */
+export type MemberId = string;
 
 export type AgentModelId = 'claude-opus' | 'codex' | 'gemini' | 'fable';
 
@@ -115,7 +116,10 @@ export interface DriveFileItem {
 }
 
 export interface CloudMirrorConfig {
-  provider: 'google-drive' | 'sharepoint' | 'none';
+  /** `local-folder` mirrors a folder that Google Drive for desktop or OneDrive already syncs. */
+  provider: 'google-drive' | 'sharepoint' | 'local-folder' | 'none';
+  /** For local-folder: which desktop app syncs the folder. */
+  localSource?: 'google-drive' | 'onedrive' | 'sharepoint';
   folderName: string;
   folderUrl: string;
   twoWayEnabled: boolean;
@@ -374,6 +378,8 @@ export interface ProviderStatus {
   cliDetected: boolean;
   oauthConfigured: boolean;
   detail: string;
+  /** Google Drive for desktop or OneDrive folder found on this computer (no OAuth app needed). */
+  syncFolder?: string;
 }
 
 export interface ClarifyQuestion {

@@ -1,0 +1,44 @@
+# Strata on your own server with automatic HTTPS.
+#
+#   1. Point a DNS A record for your domain at this server.
+#   2. cp deploy/.env.example deploy/.env and set DOMAIN (plus any API keys).
+#   3. docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+#   4. docker compose -f deploy/docker-compose.yml logs strata   (open the claim link it prints)
+
+services:
+  strata:
+    build: ..
+    image: strata:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8787"
+      STRATA_MODE: public
+      STRATA_PUBLIC_URL: https://${DOMAIN:?Set DOMAIN in deploy/.env}
+    volumes:
+      - strata-data:/app/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - strata
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  strata-data:
+  caddy-data:
+  caddy-config:

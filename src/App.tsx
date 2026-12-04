@@ -26,6 +26,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { ConnectorsModal } from './components/ConnectorsModal';
 import { ImportProjectModal } from './components/ImportProjectModal';
 import { OnboardingModal } from './components/OnboardingModal';
+import { ShareModal } from './components/ShareModal';
+import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { ContextView } from './components/modules/ContextView';
@@ -44,12 +46,18 @@ const NATIVE_CONNECTORS: Record<string, ProviderKey> = {
 
 type WithChanges = { changes?: Change[] };
 
-export default function App() {
+export default function App({ session, refreshSession }: { session?: AccessSession; refreshSession?: () => Promise<void> } = {}) {
+  const signedIn = session?.user ?? null;
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [projectId, setProjectId] = useState<ProjectId>('new-project');
   const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
-  const [currentUserId, setCurrentUserId] = useState<MemberId>('jaime');
+  const [currentUserId, setCurrentUserId] = useState<MemberId>(signedIn?.memberId ?? 'jaime');
+  const [shareOpen, setShareOpen] = useState(false);
+  // Signing in (or creating the owner account) makes that account the current member.
+  useEffect(() => {
+    if (signedIn) setCurrentUserId(signedIn.memberId);
+  }, [signedIn?.memberId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [commandOpen, setCommandOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -135,7 +143,12 @@ export default function App() {
   }, [ws.status]);
 
   const activeProject = projects.find((p) => p.id === projectId) || projects[0];
-  const currentUser = members[currentUserId] ?? MEMBERS[currentUserId] ?? Object.values(members)[0];
+  const currentUser =
+    members[currentUserId] ??
+    MEMBERS[currentUserId] ??
+    (signedIn
+      ? { id: signedIn.memberId, name: signedIn.name, handle: `@${signedIn.name.split(' ')[0]!.toLowerCase()}`, role: signedIn.role === 'owner' ? 'Owner' : 'Member', initials: signedIn.name.slice(0, 2).toUpperCase() }
+      : Object.values(members)[0]);
   const author = { name: currentUser.name, handle: currentUser.handle, memberId: currentUser.id };
 
   useEffect(() => {
@@ -773,7 +786,17 @@ export default function App() {
         counts={counts}
         members={members}
         currentUser={currentUser}
-        onSwitchUser={setCurrentUserId}
+        onSwitchUser={signedIn ? undefined : setCurrentUserId}
+        onOpenShare={() => setShareOpen(true)}
+        accessMode={session?.mode ?? 'local'}
+        onSignOut={
+          signedIn
+            ? async () => {
+                await accessApi.logout().catch(() => undefined);
+                window.location.assign('/');
+              }
+            : undefined
+        }
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -1027,6 +1050,17 @@ export default function App() {
           markOnboarded();
         }}
       />
+
+      {session && (
+        <ShareModal
+          open={shareOpen}
+          session={session}
+          onClose={() => setShareOpen(false)}
+          onChanged={async () => {
+            await refreshSession?.();
+          }}
+        />
+      )}
 
       {notice && (
         <div className="fixed bottom-5 left-[260px] z-50 px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">

@@ -1,0 +1,25 @@
+# One-click deploy: https://render.com/deploy?repo=https://github.com/vapourdeus/strata
+# Strata keeps its database and files on the attached disk, so use a paid instance type.
+services:
+  - type: web
+    name: strata
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: strata-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: STRATA_MODE
+        value: public
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "8787"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

@@ -38,7 +38,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     dataDir,
     dbUrl: overrides.dbUrl ?? env.DATABASE_URL ?? `file:${path.join(dataDir, 'strata.db').replace(/\\/g, '/')}`,
     port,
-    publicUrl: (overrides.publicUrl ?? env.STRATA_PUBLIC_URL ?? (prod ? `http://localhost:${port}` : 'http://localhost:5173')).replace(/\/$/, ''),
+    publicUrl: (overrides.publicUrl ?? env.STRATA_PUBLIC_URL ?? env.RENDER_EXTERNAL_URL ?? (prod ? `http://localhost:${port}` : 'http://localhost:5173')).replace(/\/$/, ''),
     runnerMode: overrides.runnerMode ?? (env.STRATA_RUNNERS === 'local' ? 'local' : 'auto'),
     env,
   };

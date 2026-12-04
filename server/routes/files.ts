@@ -6,7 +6,8 @@ import { mimeFor } from '../app';
 import { commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
 import { kindFor, previewFor, removeStoredFile, storedFilePath, writeStoredFile } from '../files/storage';
-import { linkMirror, mirrorAfterLocalChange, syncProject, trashRemote } from '../integrations/mirror';
+import { linkMirror, mirrorAfterLocalChange, syncProject, syncRoots, trashRemote } from '../integrations/mirror';
+import { browseFolder, createSyncFolder } from '../integrations/localFolder';
 import { sizeLabel, uid } from '../util';
 
 const MAX_UPLOAD = 100 * 1024 * 1024;
@@ -132,6 +133,27 @@ export function fileRoutes(ctx: AppContext) {
     if (!abs) return new Response(file.previewText ?? '', { headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
     // The type comes from the extension, never from the uploader's claimed MIME type.
     return new Response(fs.readFileSync(abs), { headers: { ...headers, 'content-type': mimeFor(file.name) } });
+  });
+
+  /** Google Drive for desktop and OneDrive folders on this computer, for one-click mirroring. */
+  app.get('/sync-folders', (c) => c.json({ roots: syncRoots(ctx) }));
+
+  app.get('/sync-folders/browse', (c) => {
+    try {
+      return c.json(browseFolder(c.req.query('path') ?? '', syncRoots(ctx)));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  });
+
+  app.post('/sync-folders/create', async (c) => {
+    const { parent, name } = (await c.req.json().catch(() => ({}))) as { parent?: string; name?: string };
+    try {
+      const created = createSyncFolder(parent ?? '', name ?? 'Strata', syncRoots(ctx));
+      return c.json(browseFolder(created, syncRoots(ctx)));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
   });
 
   app.post('/projects/:projectId/mirror', async (c) => {

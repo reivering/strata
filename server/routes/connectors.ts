@@ -24,7 +24,9 @@ export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
     const native = NATIVE[row.id];
     if (native) {
       const s = status.find((p) => p.key === native.provider)!;
-      next = { ...row, kind: 'native', status: s.connected ? 'connected' : 'available', detail: s.connected ? `${native.detail}. ${s.detail}.` : `${native.detail}. ${s.detail}` };
+      // A Google Drive or OneDrive folder on this computer works without signing in.
+      const ready = s.connected || !!s.syncFolder;
+      next = { ...row, kind: 'native', status: ready ? 'connected' : 'available', detail: s.syncFolder && !s.connected ? s.detail : s.connected ? `${native.detail}. ${s.detail}.` : `${native.detail}. ${s.detail}` };
     } else if (row.id === 'conn-composio') {
       const on = !!ctx.config.env.COMPOSIO_API_KEY;
       next = { ...row, kind: 'composio', status: on ? 'connected' : 'available', detail: on ? 'Composio bridge active via COMPOSIO_API_KEY' : 'Optional: set COMPOSIO_API_KEY in .env for 1-click OAuth to 250+ SaaS apps' };

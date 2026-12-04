@@ -60,7 +60,21 @@ const ProviderRow: React.FC<{
           <div className="text-[13.5px] font-medium text-primary">{name}</div>
           <div className="text-[12px] text-muted mt-0.5">{status?.detail || SUBTITLES[providerKey]}</div>
         </div>
-        {connected ? (
+        {!connected && status?.syncFolder ? (
+          <span className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 bg-subtle text-primary border border-hairline">
+            <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>Ready</span>
+          </span>
+        ) : !connected && needsSecret && secretOnly ? (
+          <a
+            href={providerKey === 'google' ? 'https://www.google.com/drive/download/' : 'https://www.microsoft.com/microsoft-365/onedrive/download'}
+            target="_blank"
+            rel="noreferrer"
+            className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 bg-subtle text-primary border border-hairline hover:border-strong"
+          >
+            {providerKey === 'google' ? 'Get Drive for desktop' : 'Get OneDrive'}
+          </a>
+        ) : connected ? (
           <button
             onClick={() => void act(() => onDisconnect(providerKey))}
             disabled={busy}

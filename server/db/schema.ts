@@ -273,3 +273,33 @@ export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: json<unknown>('value'),
 });
+
+/** Workspace accounts. Only used in Team and Public modes; Just me mode needs no sign-in. */
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  memberId: text('member_id').notNull(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+/** Signed-in browser sessions. `id` is the SHA-256 of the cookie token, never the token itself. */
+export const sessions = sqliteTable('sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  createdAt: integer('created_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+});
+
+/** One-time invite links. `id` is the SHA-256 of the link token. */
+export const invites = sqliteTable('invites', {
+  id: text('id').primaryKey(),
+  role: text('role').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: integer('created_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  usedAt: integer('used_at'),
+  usedBy: text('used_by'),
+});

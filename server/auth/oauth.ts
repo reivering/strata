@@ -83,7 +83,9 @@ export class AuthService {
     private config: Config,
     private fetchFn: FetchFn = fetch,
     /** Overridable for tests. */
-    readonly detectCli: (cli: string) => Promise<{ ok: boolean; version: string }> = defaultDetectCli
+    readonly detectCli: (cli: string) => Promise<{ ok: boolean; version: string }> = defaultDetectCli,
+    /** Google Drive for desktop and OneDrive folders found on this computer. */
+    private syncRoots: () => { source: string; label: string; path: string }[] = () => []
   ) {}
 
   async cli(cli: string): Promise<{ ok: boolean; version: string }> {
@@ -173,9 +175,11 @@ export class AuthService {
         cliDetected = (await this.cli('gh')).ok;
         if (cred?.method === 'cli') account = await this.ghLogin();
       }
+      const sync = key === 'google' ? this.syncRoots().find((r) => r.source === 'google-drive') : key === 'microsoft' ? this.syncRoots().find((r) => r.source !== 'google-drive') : undefined;
       out.push({
         key,
         name: p.name,
+        syncFolder: sync?.path,
         connected: !!cred || envToken,
         method: (cred?.method as ProviderStatus['method']) ?? (envToken ? 'api-key' : 'none'),
         cliDetected,
@@ -184,9 +188,13 @@ export class AuthService {
           ? `Connected${account ? ` as ${account}` : ''}${cred.method === 'cli' ? ' through the gh CLI' : ''}`
           : envToken
             ? 'Using GITHUB_TOKEN from the environment'
-            : configured
+            : sync
+              ? `Found ${sync.label} on this computer. Pick a folder in Files to mirror, no sign-in needed.`
+              : configured
               ? 'Ready for one-click OAuth'
-              : `Local only. Add ${p.clientIdEnv} and ${p.clientSecretEnv} to .env to enable OAuth.`,
+              : key === 'github'
+                ? `Local only. Add ${p.clientIdEnv} and ${p.clientSecretEnv} to .env to enable OAuth.`
+                : `Install ${key === 'google' ? 'Google Drive for desktop' : 'OneDrive'} and Strata mirrors through it, no setup. Or add ${p.clientIdEnv} and ${p.clientSecretEnv} to .env.`,
       });
     }
     return out;

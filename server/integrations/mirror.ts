@@ -12,6 +12,7 @@ import { sizeLabel, uid } from '../util';
 import { GoogleDriveAdapter, parseDriveFolderId } from './gdrive';
 import type { MirrorAdapter, RemoteItem } from './remote';
 import { isSharePointUrl, SharePointAdapter } from './sharepoint';
+import { detectSyncRoots, LocalFolderAdapter, rootFor, type SyncRoot } from './localFolder';
 
 export type AdapterFactory = (provider: 'google-drive' | 'sharepoint', token: string, driveId?: string) => MirrorAdapter;
 
@@ -21,6 +22,24 @@ export function setAdapterFactory(ctx: AppContext, f: AdapterFactory) {
   factories.set(ctx, f);
 }
 
+const rootOverrides = new WeakMap<AppContext, SyncRoot[]>();
+let rootCache: { roots: SyncRoot[]; at: number } | undefined;
+/** Tests point this at temporary folders instead of the real Drive and OneDrive folders. */
+export function setSyncRoots(ctx: AppContext, roots: SyncRoot[]) {
+  rootOverrides.set(ctx, roots);
+}
+/** Google Drive for desktop and OneDrive folders on this computer (cached for a minute). */
+export function syncRoots(ctx: AppContext): SyncRoot[] {
+  const o = rootOverrides.get(ctx);
+  if (o) return o;
+  if (!rootCache || Date.now() - rootCache.at > 60_000) rootCache = { roots: detectSyncRoots(), at: Date.now() };
+  return rootCache.roots;
+}
+
+const SOURCE_LABEL = { 'google-drive': 'Google Drive', onedrive: 'OneDrive', sharepoint: 'SharePoint' } as const;
+export const mirrorLabel = (cfg: CloudMirrorConfig) =>
+  cfg.provider === 'local-folder' ? SOURCE_LABEL[cfg.localSource ?? 'onedrive'] : cfg.provider === 'google-drive' ? 'Google Drive' : 'SharePoint';
+
 export function providerForUrl(url: string): CloudMirrorConfig['provider'] | null {
   if (/drive\.google\.com|docs\.google\.com/i.test(url) || parseDriveFolderId(url)) return 'google-drive';
   if (isSharePointUrl(url)) return 'sharepoint';
@@ -29,6 +48,13 @@ export function providerForUrl(url: string): CloudMirrorConfig['provider'] | nul
 
 async function adapterFor(ctx: AppContext, cfg: CloudMirrorConfig): Promise<MirrorAdapter | { error: string }> {
   if (cfg.provider === 'none') return { error: 'No cloud folder linked' };
+  if (cfg.provider === 'local-folder') {
+    try {
+      return new LocalFolderAdapter(cfg.folderUrl, syncRoots(ctx));
+    } catch (e) {
+      return { error: `${(e as Error).message}. Open Google Drive or OneDrive on this computer, then sync again.` };
+    }
+  }
   const key = cfg.provider === 'google-drive' ? 'google' : 'microsoft';
   const token = await ctx.auth.accessToken(key);
   if (!token) {
@@ -47,8 +73,26 @@ async function adapterFor(ctx: AppContext, cfg: CloudMirrorConfig): Promise<Mirr
 /** Link a project to a cloud folder (resolving its id and name) and run the first sync. */
 export async function linkMirror(ctx: AppContext, projectId: string, folderUrl: string): Promise<{ project: Project; error?: string }> {
   const project = (await ctx.store.get('projects', projectId)) as Project;
+  const local = rootFor(folderUrl, syncRoots(ctx));
+  if (local) {
+    const adapter = new LocalFolderAdapter(folderUrl, syncRoots(ctx));
+    const r = await adapter.resolve();
+    const cfg: CloudMirrorConfig = {
+      provider: 'local-folder',
+      localSource: local.source,
+      folderName: r.name,
+      folderUrl: fs.realpathSync(folderUrl),
+      folderId: r.folderId,
+      twoWayEnabled: true,
+      lastSynced: 'Not synced yet',
+    };
+    const updated = { ...project, cloudMirror: cfg };
+    await commit(ctx, [upsert('projects', updated)]);
+    queueSync(ctx, projectId, 0);
+    return { project: updated };
+  }
   const provider = providerForUrl(folderUrl);
-  if (!provider) throw Object.assign(new Error('Paste a Google Drive or SharePoint / OneDrive folder link'), { status: 400 });
+  if (!provider) throw Object.assign(new Error('Paste a Google Drive or SharePoint / OneDrive folder link, or pick a folder on this computer'), { status: 400 });
   let cfg: CloudMirrorConfig = {
     provider,
     folderName: provider === 'google-drive' ? 'Google Drive folder' : 'SharePoint folder',
@@ -167,7 +211,7 @@ async function doSync(ctx: AppContext, projectId: string): Promise<SyncReport> {
         kind: kindFor(name),
         sizeLabel: sizeLabel(data.length),
         updatedAt: 'Just now',
-        updatedBy: cfg.provider === 'google-drive' ? 'Google Drive' : 'SharePoint',
+        updatedBy: mirrorLabel(cfg),
         syncState: 'synced',
         previewText: previewFor(name, data),
         size: data.length,

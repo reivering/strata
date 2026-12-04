@@ -1,4 +1,6 @@
 import type { Change } from '../src/types/strata';
+import type { AccessService } from './access/service';
+import type { ShareService } from './access/share';
 import type { AuthService } from './auth/oauth';
 import type { Config } from './config';
 import type { Store } from './db/store';
@@ -10,6 +12,8 @@ export interface AppContext {
   store: Store;
   hub: Hub;
   auth: AuthService;
+  access: AccessService;
+  share: ShareService;
   runners: Orchestrator;
   fetch: typeof fetch;
   /** Background jobs (generation, agent runs, syncs) so tests can await them. */

@@ -41,6 +41,8 @@ export async function api<T = Record<string, unknown>>(path: string, init: Init 
   } catch {
     data = { error: text.slice(0, 200) };
   }
+  // The session ended (signed out elsewhere or removed): reload to show the sign-in page.
+  if (res.status === 401 && data.code === 'signin' && !path.startsWith('/api/access/')) window.location.reload();
   if (!res.ok) throw new ApiError(String(data.error ?? `Request failed (${res.status})`), res.status, data);
   return data as T;
 }
