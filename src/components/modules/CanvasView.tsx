@@ -26,6 +26,8 @@ import {
   CanvasNode,
   CanvasNodeKind,
   CanvasRoomMessage,
+  ClarifyQuestion,
+  FinalizeBrief,
   GeneratedFileFormat,
   Member,
   Project,
@@ -58,13 +60,37 @@ interface CanvasViewProps {
   onSendRoomMessage: (text: string, askModel?: AgentModelId, generateKind?: CanvasNodeKind) => void;
   onClearCanvas: () => void;
   onRestoreSampleCanvas: () => void;
-  onFinalizeToMilestones: (
-    projectName: string,
-    briefSummary: string,
-    clarifications: { question: string; answer: string }[],
-    isFeatureExpansion: boolean
-  ) => void;
+  finalize: FinalizeApi;
+  cursors?: { clientId: string; name: string; x: number; y: number }[];
+  onCursorMove?: (x: number, y: number) => void;
 }
+
+export type FinalizeAnswer = { question: string; answer: string };
+export interface FinalizeApi {
+  clarify: (modelId: AgentModelId) => Promise<{ questions: ClarifyQuestion[]; isFeatureExpansion: boolean }>;
+  brief: (modelId: AgentModelId, projectName: string, answers: FinalizeAnswer[]) => Promise<FinalizeBrief>;
+  forge: (modelId: AgentModelId, projectName: string, answers: FinalizeAnswer[], brief: FinalizeBrief) => Promise<void>;
+}
+
+const AssetFrame: React.FC<{ url: string; title: string }> = ({ url, title }) => (
+  <div className="rounded-[8px] bg-canvas border border-hairline overflow-hidden h-[132px] relative select-none">
+    <iframe
+      title={title}
+      src={url}
+      loading="lazy"
+      className="absolute top-0 left-0 w-[400%] h-[400%] origin-top-left scale-[0.25] pointer-events-none border-0"
+    />
+  </div>
+);
+
+const GeneratingPreview: React.FC<{ label: string }> = ({ label }) => (
+  <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none animate-pulse">
+    <div className="text-[10px] font-mono text-muted">{label}</div>
+    <div className="h-1.5 w-3/4 rounded bg-subtle" />
+    <div className="h-1.5 w-full rounded bg-subtle/70" />
+    <div className="h-1.5 w-2/3 rounded bg-subtle/70" />
+  </div>
+);
 
 const WireframePreview: React.FC<{ variant?: CanvasNode['wireframeVariant']; title: string }> = ({
   variant,
@@ -180,8 +206,9 @@ const VisualPreview: React.FC<{ title: string }> = ({ title }) => (
 
 const FileCardPreview: React.FC<{
   meta: NonNullable<CanvasNode['fileMeta']>;
+  assetUrl?: string;
   onSave: () => void;
-}> = ({ meta, onSave }) => (
+}> = ({ meta, assetUrl, onSave }) => (
   <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
     <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono">
       <span className="text-primary truncate">{meta.filename}</span>
@@ -190,6 +217,17 @@ const FileCardPreview: React.FC<{
       </span>
     </div>
     <p className="text-[11px] text-muted leading-relaxed line-clamp-2">{meta.excerpt}</p>
+    {assetUrl && (
+      <a
+        href={assetUrl}
+        target="_blank"
+        rel="noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="block text-[11px] text-secondary hover:text-primary underline underline-offset-2"
+      >
+        Open {meta.filename}
+      </a>
+    )}
     <button
       onClick={(e) => {
         e.stopPropagation();
@@ -234,7 +272,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onSendRoomMessage,
   onClearCanvas,
   onRestoreSampleCanvas,
-  onFinalizeToMilestones,
+  finalize,
+  cursors = [],
+  onCursorMove,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
@@ -265,8 +305,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [projectNameInput, setProjectNameInput] = useState(
     project.isOnboarding ? 'OpenWorlds Studio' : project.name
   );
-  const [q1Answer, setQ1Answer] = useState('Live multi-user sync via WebSockets with conflict-free edits');
-  const [q2Answer, setQ2Answer] = useState('Flag conflicts as inline suggestions for teammates to approve');
+  const [questions, setQuestions] = useState<ClarifyQuestion[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [brief, setBrief] = useState<FinalizeBrief | null>(null);
+  const [finalizeBusy, setFinalizeBusy] = useState<string | null>(null);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
+  const [serverFeature, setServerFeature] = useState<boolean | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -276,7 +321,28 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
   const selectedNode = nodes.find((n) => n.id === selectedId) || null;
-  const isFeatureExpansion = activeBoard.scope === 'feature' && !project.isOnboarding;
+  const isFeatureExpansion = serverFeature ?? (activeBoard.scope === 'feature' && !project.isOnboarding);
+  const answerList = questions.map((q) => ({ question: q.question, answer: answers[q.id] ?? q.options[0] ?? '' }));
+
+  const runFinalize = async (label: string, fn: () => Promise<void>) => {
+    setFinalizeBusy(label);
+    setFinalizeError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setFinalizeError((e as Error).message);
+    } finally {
+      setFinalizeBusy(null);
+    }
+  };
+
+  const loadQuestions = (modelId: AgentModelId) =>
+    runFinalize(`${runners[modelId]?.name ?? 'The model'} is reading the canvas`, async () => {
+      const res = await finalize.clarify(modelId);
+      setQuestions(res.questions);
+      setServerFeature(res.isFeatureExpansion);
+      setAnswers(Object.fromEntries(res.questions.map((q) => [q.id, q.options[0] ?? ''])));
+    });
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -315,6 +381,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (onCursorMove && surfaceRef.current) {
+      const rect = surfaceRef.current.getBoundingClientRect();
+      onCursorMove((e.clientX - rect.left - pan.x) / zoom, (e.clientY - rect.top - pan.y) / zoom);
+    }
     if (dragRef.current) {
       const dx = (e.clientX - dragRef.current.startX) / zoom;
       const dy = (e.clientY - dragRef.current.startY) / zoom;
@@ -399,22 +469,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const openFinalizeFlow = () => {
     setProjectNameInput(project.isOnboarding ? 'OpenWorlds Studio' : project.name);
     setFinalizeStep('clarify');
+    setBrief(null);
+    setQuestions([]);
+    setServerFeature(null);
     setFinalizeOpen(true);
+    void loadQuestions(frontierModel);
   };
 
   const groupedByMilestone = project.milestones.map((ms) => ({
     milestone: ms,
     items: nodes.filter((n) => n.milestone === ms),
   }));
-
-  const compiledBrief = isFeatureExpansion
-    ? `New section "${activeBoard.name}" extends ${project.name} with ${nodes
-        .map((n) => n.title.toLowerCase())
-        .join(', ')}. Integrates with existing Context and Blueprints while appending new milestone tasks.`
-    : `${projectNameInput} brings ${nodes
-        .map((n) => n.title.toLowerCase())
-        .slice(0, 4)
-        .join(', ')} into one shared workspace. Collaboration uses "${q1Answer.toLowerCase()}", and conflicts are handled via "${q2Answer.toLowerCase()}".`;
 
   const starterPrompts = [
     { label: 'Wireframe a trading post UI', kind: 'wireframe' as CanvasNodeKind },
@@ -426,6 +491,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     <div className="h-full w-full flex overflow-hidden">
       {/* Main spatial dot-grid canvas (Obsidian-style pan & zoom) */}
       <div
+        ref={surfaceRef}
         className={`flex-1 h-full relative overflow-hidden canvas-dots select-none ${
           isPanning ? 'cursor-grabbing' : 'cursor-grab'
         }`}
@@ -646,17 +712,36 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
               <div className="text-[13.5px] font-medium text-primary leading-snug">{node.title}</div>
 
-              {node.kind === 'wireframe' && (
-                <WireframePreview variant={node.wireframeVariant} title={node.title} />
+              {node.status === 'generating' && node.kind !== 'note' && (
+                <GeneratingPreview label={`Drafting ${node.kind === 'file' ? 'file' : node.kind}`} />
               )}
 
-              {node.kind === 'visual' && <VisualPreview title={node.title} />}
+              {node.status !== 'generating' && node.kind === 'wireframe' &&
+                (node.assetUrl ? (
+                  <AssetFrame url={node.assetUrl} title={node.title} />
+                ) : (
+                  <WireframePreview variant={node.wireframeVariant} title={node.title} />
+                ))}
 
-              {node.kind === 'file' && node.fileMeta && (
-                <FileCardPreview meta={node.fileMeta} onSave={() => onSaveCardToFiles(node)} />
+              {node.status !== 'generating' && node.kind === 'visual' &&
+                (node.assetUrl ? (
+                  <img
+                    src={node.assetUrl}
+                    alt={node.title}
+                    draggable={false}
+                    className="w-full h-[132px] object-contain rounded-[8px] bg-canvas border border-hairline select-none"
+                  />
+                ) : (
+                  <VisualPreview title={node.title} />
+                ))}
+
+              {node.status !== 'generating' && node.kind === 'file' && node.fileMeta && (
+                <FileCardPreview meta={node.fileMeta} assetUrl={node.assetUrl} onSave={() => onSaveCardToFiles(node)} />
               )}
 
-              <p className="text-[12px] text-secondary leading-relaxed line-clamp-3">{node.note}</p>
+              <p className="text-[12px] text-secondary leading-relaxed line-clamp-3">
+                {node.status === 'generating' && node.kind === 'note' ? 'Drafting note' : node.note}
+              </p>
 
               <div className="flex items-center justify-between pt-2 border-t border-hairline text-[12px] text-muted">
                 <div className="flex items-center gap-3">
@@ -687,6 +772,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </div>
           );
         })}
+
+        {/* Teammate cursors */}
+        {cursors.map((c) => (
+          <div
+            key={c.clientId}
+            className="absolute top-0 left-0 pointer-events-none z-10 transition-transform duration-75"
+            style={{ transform: `translate(${c.x}px, ${c.y}px)` }}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" className="block">
+              <path d="M1 1 L1 12 L4.5 8.5 L7 13 L9 12 L6.5 7.5 L11 7.5 Z" fill="var(--text-primary)" stroke="var(--bg-canvas)" strokeWidth="1" />
+            </svg>
+            <div className="ml-3 -mt-0.5 px-1.5 py-0.5 rounded-[4px] bg-elevated border border-strong text-[10.5px] text-primary whitespace-nowrap">
+              {c.name}
+            </div>
+          </div>
+        ))}
         </div>
 
         {/* Quiet Obsidian-style Zoom / Pan Reset Controls */}
@@ -1042,7 +1143,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       {finalizeOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setFinalizeOpen(false)}
+          onClick={() => !finalizeBusy && setFinalizeOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1056,7 +1157,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <span>
                     {isFeatureExpansion
                       ? `Extending ${project.name} from ${nodes.length} cards`
-                      : `Synthesizing ${nodes.length} canvas cards & ${roomMessages.length} messages`}
+                      : `Synthesizing ${nodes.length} canvas cards and ${roomMessages.length} messages`}
                   </span>
                 </div>
                 <h2 className="text-[18px] font-semibold text-primary">
@@ -1069,24 +1170,44 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <div className="flex items-center gap-2">
                 <select
                   value={frontierModel}
-                  onChange={(e) => setFrontierModel(e.target.value as AgentModelId)}
+                  disabled={!!finalizeBusy}
+                  onChange={(e) => {
+                    const m = e.target.value as AgentModelId;
+                    setFrontierModel(m);
+                    if (finalizeStep === 'clarify') void loadQuestions(m);
+                  }}
                   className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-primary outline-none cursor-pointer"
                 >
-                  <option value="claude-opus">Claude Opus 4.6</option>
-                  <option value="fable">Fable</option>
-                  <option value="gemini">Gemini 4</option>
-                  <option value="codex">Codex</option>
+                  {Object.values(runners).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
                 </select>
-                <button onClick={() => setFinalizeOpen(false)} className="text-muted hover:text-primary cursor-pointer">
+                <button
+                  onClick={() => !finalizeBusy && setFinalizeOpen(false)}
+                  className="text-muted hover:text-primary cursor-pointer"
+                >
                   <X className="w-4 h-4" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
 
+            {finalizeBusy && (
+              <div className="p-3 rounded-[8px] bg-surface border border-hairline text-[12.5px] text-secondary animate-pulse">
+                {finalizeBusy}
+              </div>
+            )}
+            {finalizeError && (
+              <div className="p-3 rounded-[8px] bg-surface border border-strong text-[12.5px] text-primary">
+                {finalizeError}
+              </div>
+            )}
+
             {finalizeStep === 'clarify' && (
               <div className="space-y-4">
                 <p className="text-[13px] text-secondary leading-relaxed">
-                  {runners[frontierModel]?.name} reviewed your canvas cards, generated files and room chat. Confirm these details before drafting the brief.
+                  {runners[frontierModel]?.name} reviews your canvas cards, generated files and room chat. Confirm these details before drafting the brief.
                 </p>
 
                 {!isFeatureExpansion && (
@@ -1100,55 +1221,29 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </div>
                 )}
 
-                <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
-                  <div className="text-[13px] font-medium text-primary">
-                    1. How should teammates stay synced while editing together?
+                {questions.map((q, qi) => (
+                  <div key={q.id} className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
+                    <div className="text-[13px] font-medium text-primary">
+                      {qi + 1}. {q.question}
+                    </div>
+                    <div className="space-y-1.5">
+                      {q.options.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setAnswers((a) => ({ ...a, [q.id]: opt }))}
+                          className={`w-full text-left px-3 py-2 rounded-[8px] border text-[12.5px] cursor-pointer transition-colors ${
+                            answers[q.id] === opt
+                              ? 'bg-selected border-strong text-primary font-medium'
+                              : 'bg-canvas border-hairline text-secondary hover:text-primary'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    {[
-                      'Live multi-user sync via WebSockets with conflict-free edits',
-                      'Async branch snapshots merged on save',
-                    ].map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setQ1Answer(opt)}
-                        className={`w-full text-left px-3 py-2 rounded-[8px] border text-[12.5px] cursor-pointer transition-colors ${
-                          q1Answer === opt
-                            ? 'bg-selected border-strong text-primary font-medium'
-                            : 'bg-canvas border-hairline text-secondary hover:text-primary'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
-                  <div className="text-[13px] font-medium text-primary">
-                    2. When an agent spots a lore or spec conflict, how should it respond?
-                  </div>
-                  <div className="space-y-1.5">
-                    {[
-                      'Flag conflicts as inline suggestions for teammates to approve',
-                      'Pause the task and ask in the Agents thread before continuing',
-                    ].map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setQ2Answer(opt)}
-                        className={`w-full text-left px-3 py-2 rounded-[8px] border text-[12.5px] cursor-pointer transition-colors ${
-                          q2Answer === opt
-                            ? 'bg-selected border-strong text-primary font-medium'
-                            : 'bg-canvas border-hairline text-secondary hover:text-primary'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                ))}
 
                 <div className="flex justify-end gap-2 pt-1">
                   <button
@@ -1158,8 +1253,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     Back to canvas
                   </button>
                   <button
-                    onClick={() => setFinalizeStep('brief')}
-                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                    disabled={!!finalizeBusy}
+                    onClick={() =>
+                      void runFinalize(`${runners[frontierModel]?.name ?? 'The model'} is drafting the brief`, async () => {
+                        setBrief(await finalize.brief(frontierModel, projectNameInput.trim() || project.name, answerList));
+                        setFinalizeStep('brief');
+                      })
+                    }
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
                   >
                     Generate brief
                   </button>
@@ -1167,22 +1268,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </div>
             )}
 
-            {finalizeStep === 'brief' && (
+            {finalizeStep === 'brief' && brief && (
               <div className="space-y-4">
                 <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
                   <div className="flex items-center justify-between text-[12px] text-muted">
                     <span>Brief drafted by {runners[frontierModel]?.name}</span>
-                    <span>{nodes.length} cards included</span>
+                    <span className="tabular-nums">{nodes.length} cards included</span>
                   </div>
-                  <div className="text-[16px] font-medium text-primary">
-                    {isFeatureExpansion ? `${project.name}: ${activeBoard.name}` : projectNameInput}
-                  </div>
-                  <p className="text-[13.5px] text-secondary leading-relaxed">{compiledBrief}</p>
+                  <div className="text-[16px] font-medium text-primary">{brief.title}</div>
+                  <p className="text-[13.5px] text-secondary leading-relaxed whitespace-pre-line">{brief.summary}</p>
 
                   <div className="pt-2 border-t border-hairline space-y-1.5">
                     <div className="text-[12px] text-muted">Confirmed scope</div>
-                    {nodes.map((n) => (
-                      <div key={n.id} className="flex items-start gap-2 text-[12.5px] text-secondary">
+                    {brief.scope.map((n) => (
+                      <div key={n.title} className="flex items-start gap-2 text-[12.5px] text-secondary">
                         <Check className="w-3.5 h-3.5 text-muted mt-0.5 shrink-0" strokeWidth={1.5} />
                         <span>
                           <span className="text-primary font-medium">{n.title}:</span> {n.note}
@@ -1209,18 +1308,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     onClick={() => setFinalizeStep('milestones')}
                     className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
                   >
-                    Confirm &amp; break into milestones
+                    Confirm and break into milestones
                   </button>
                 </div>
               </div>
             )}
 
-            {finalizeStep === 'milestones' && (
+            {finalizeStep === 'milestones' && brief && (
               <div className="space-y-4">
                 <p className="text-[13px] text-secondary">
                   {isFeatureExpansion
                     ? 'Adds a new Feature Context doc and appends these tasks to your existing board.'
-                    : 'Populates Context documents, generates an interactive Floorplan Blueprint and adds these tasks to your board.'}
+                    : 'Populates Context documents, compiles an interactive Floorplan Blueprint and adds these tasks to your board.'}
                 </p>
 
                 <div className="space-y-3 max-h-[280px] overflow-y-auto">
@@ -1256,21 +1355,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     Back to brief
                   </button>
                   <button
-                    onClick={() => {
-                      setFinalizeOpen(false);
-                      onFinalizeToMilestones(
-                        projectNameInput.trim() || project.name,
-                        compiledBrief,
-                        [
-                          { question: 'Real-time collaboration model', answer: q1Answer },
-                          { question: 'Spec & lore conflict handling', answer: q2Answer },
-                        ],
-                        isFeatureExpansion
-                      );
-                    }}
-                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                    disabled={!!finalizeBusy}
+                    onClick={() =>
+                      void runFinalize('Writing Context, Blueprints and Tasks', async () => {
+                        await finalize.forge(frontierModel, projectNameInput.trim() || project.name, answerList, brief);
+                        setFinalizeOpen(false);
+                      })
+                    }
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
                   >
-                    {isFeatureExpansion ? 'Append tasks & open board' : 'Create tasks & open board'}
+                    {isFeatureExpansion ? 'Append tasks and open board' : 'Create tasks and open board'}
                   </button>
                 </div>
               </div>

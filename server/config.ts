@@ -29,7 +29,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const root = overrides.root ?? process.cwd();
   const env = overrides.env ?? process.env;
   const dataDir = path.resolve(root, overrides.dataDir ?? env.STRATA_DATA_DIR ?? 'data');
-  const port = overrides.port ?? Number(env.PORT ?? 8787);
+  // `--api-port` wins so `npm run dev` keeps the API on 8787 even when a host exports PORT for the web server.
+  const flag = process.argv.find((a) => a.startsWith('--api-port='))?.split('=')[1];
+  const port = overrides.port ?? Number(flag ?? env.STRATA_API_PORT ?? env.PORT ?? 8787);
   const prod = env.NODE_ENV === 'production';
   return {
     root,

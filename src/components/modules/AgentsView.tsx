@@ -16,6 +16,7 @@ import {
   Member,
   ModuleId,
 } from '../../types/strata';
+import { RichText } from '../RichText';
 
 interface AgentChatPaneProps {
   thread: AgentThread;
@@ -100,13 +101,14 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                 </div>
 
                 <div
-                  className={`text-[14px] leading-relaxed ${
+                  className={`text-[14px] leading-relaxed break-words ${
                     isHuman
-                      ? 'p-3.5 rounded-[12px] bg-surface border border-hairline text-primary'
+                      ? 'p-3.5 rounded-[12px] bg-surface border border-hairline text-primary whitespace-pre-wrap'
                       : 'text-secondary'
                   }`}
                 >
-                  {msg.text}
+                  {msg.text ? isHuman ? msg.text : <RichText text={msg.text} /> : msg.streaming ? <span className="text-muted animate-pulse">Working</span> : null}
+                  {msg.streaming && msg.text && <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[var(--text-muted)] animate-pulse" />}
                 </div>
 
                 {/* Files touched */}

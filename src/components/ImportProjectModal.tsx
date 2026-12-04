@@ -1,36 +1,81 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Copy, Check, GitBranch, MessageSquare } from 'lucide-react';
 
 interface ImportProjectModalProps {
   open: boolean;
   onClose: () => void;
-  onCompleteImport: (repoUrl: string, migratedSummary: string) => void;
+  onCompleteImport: (input: { source: string; driveUrl: string; bundle: string }) => Promise<void>;
+  loadPrompt?: () => Promise<string>;
+  defaultDriveUrl?: string;
 }
 
-const MIGRATION_PROMPT = `Export a Strata Migration Bundle in JSON for our current project so we can move into Strata without losing any context. Include:
-1. project_name & short product summary
-2. confirmed_decisions (list of binding rulings & rationale)
-3. open_questions (any unresolved questions and who owns them)
-4. active_tasks (in-progress branches, WIP status, blockers)
-5. conventions (coding rules, test commands, pitfalls to avoid)`;
+const FALLBACK_PROMPT = `Export a Strata Migration Bundle as JSON for our current project so we can move into Strata without losing context. Use exactly these keys:
+{
+  "project_name": "...",
+  "summary": "one paragraph product summary",
+  "confirmed_decisions": [{ "title": "binding ruling", "rationale": "why" }],
+  "open_questions": [{ "question": "...", "owner": "who decides" }],
+  "active_tasks": [{ "title": "...", "branch": "git branch", "status": "in progress | blocked | review", "blocker": "optional" }],
+  "conventions": ["coding rules, test commands, pitfalls to avoid"]
+}`;
+
+const SAMPLE_BUNDLE = `{
+  "project_name": "Teenyverse",
+  "summary": "A deterministic multiplayer sandbox where small factions trade, scout and fight on a shared tick loop.",
+  "confirmed_decisions": [
+    { "title": "Deterministic tick loop", "rationale": "Replays and tests must match byte for byte" },
+    { "title": "Isolated Postgres per worktree in tests", "rationale": "Parallel agents never share state" }
+  ],
+  "open_questions": [{ "question": "Is a strike at 0 HP lethal or a stun", "owner": "Design" }],
+  "active_tasks": [{ "title": "Migrate off the deprecated model before Dec 11", "branch": "feat/model-migration", "status": "review" }],
+  "conventions": ["Run npm test before every push", "No floating point in simulation code"]
+}`;
 
 export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
   open,
   onClose,
   onCompleteImport,
+  loadPrompt,
+  defaultDriveUrl,
 }) => {
   const [step, setStep] = useState<'repo' | 'chat'>('repo');
-  const [repoInput, setRepoInput] = useState('https://github.com/team/teenyverse');
-  const [driveInput, setDriveInput] = useState(
-    'https://drive.google.com/drive/folders/1lzF62nKUa9Z5FPz9ggaFFPeQpkr3nEC_'
-  );
+  const [repoInput, setRepoInput] = useState('');
+  const [driveInput, setDriveInput] = useState('');
   const [bundleInput, setBundleInput] = useState('');
   const [copied, setCopied] = useState(false);
+  const [prompt, setPrompt] = useState(FALLBACK_PROMPT);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open && defaultDriveUrl) setDriveInput((cur) => cur || defaultDriveUrl);
+  }, [open, defaultDriveUrl]);
+
+  useEffect(() => {
+    if (open && loadPrompt) loadPrompt().then(setPrompt).catch(() => undefined);
+  }, [open, loadPrompt]);
 
   if (!open) return null;
 
+  const handleImport = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onCompleteImport({ source: repoInput.trim(), driveUrl: driveInput.trim(), bundle: bundleInput.trim() });
+      setStep('repo');
+      setRepoInput('');
+      setDriveInput('');
+      setBundleInput('');
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCopyPrompt = () => {
-    navigator.clipboard?.writeText(MIGRATION_PROMPT).catch(() => {});
+    navigator.clipboard?.writeText(prompt).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
@@ -70,6 +115,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
               <input
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
+                placeholder="https://github.com/owner/repo or C:\\code\\my-app"
                 className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
               />
             </div>
@@ -79,6 +125,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
               <input
                 value={driveInput}
                 onChange={(e) => setDriveInput(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
                 className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
               />
             </div>
@@ -92,7 +139,8 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
               </button>
               <button
                 onClick={() => setStep('chat')}
-                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                disabled={!repoInput.trim()}
+                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
               >
                 Next: migrate chat context
               </button>
@@ -116,7 +164,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
                 </button>
               </div>
               <pre className="p-3.5 font-mono text-[11.5px] text-secondary whitespace-pre-wrap leading-relaxed">
-                {MIGRATION_PROMPT}
+                {prompt}
               </pre>
             </div>
 
@@ -128,11 +176,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() =>
-                    setBundleInput(
-                      'Migrated Teenyverse rulings: deterministic tick loop, isolated worktree Postgres tests, Dec 11 model deprecation migration (PR #74), and open 0 HP strike lethality call.'
-                    )
-                  }
+                  onClick={() => setBundleInput(SAMPLE_BUNDLE)}
                   className="text-[11.5px] text-secondary hover:text-primary underline underline-offset-2 cursor-pointer"
                 >
                   Use sample bundle
@@ -141,11 +185,19 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
               <textarea
                 value={bundleInput}
                 onChange={(e) => setBundleInput(e.target.value)}
-                rows={4}
+                rows={6}
                 placeholder="Paste the JSON or Markdown output from your existing Claude or Codex chat..."
-                className="w-full p-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none focus:border-strong resize-none"
+                className="w-full p-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong resize-none"
               />
+              <p className="text-[11.5px] text-muted">Optional. Without a bundle Strata imports the codebase only.</p>
             </div>
+
+            {busy && (
+              <div className="p-3 rounded-[8px] bg-surface border border-hairline text-[12.5px] text-secondary animate-pulse">
+                Cloning and scanning {repoInput.trim()}. Floorplan keeps mapping the codebase in the background.
+              </div>
+            )}
+            {error && <div className="p-3 rounded-[8px] bg-surface border border-strong text-[12.5px] text-primary">{error}</div>}
 
             <div className="flex justify-between items-center pt-1">
               <button
@@ -155,14 +207,9 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
                 Back
               </button>
               <button
-                onClick={() => {
-                  onCompleteImport(
-                    repoInput.trim(),
-                    bundleInput.trim() || 'Scanned repository structure and imported active project context.'
-                  );
-                  onClose();
-                }}
-                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                onClick={() => void handleImport()}
+                disabled={busy}
+                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
               >
                 Import into Strata
               </button>

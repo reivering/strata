@@ -9,6 +9,7 @@ interface FeedbackViewProps {
   onCreateTaskFromFeedback: (item: FeedbackItem) => void;
   onAddFeedback: (reporter: string, content: string) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
+  reportingKey?: string;
 }
 
 export const FeedbackView: React.FC<FeedbackViewProps> = ({
@@ -18,6 +19,7 @@ export const FeedbackView: React.FC<FeedbackViewProps> = ({
   onCreateTaskFromFeedback,
   onAddFeedback,
   onNavigate,
+  reportingKey,
 }) => {
   const [tab, setTab] = useState<'inbox' | 'themes' | 'connect'>('inbox');
   const [adding, setAdding] = useState(false);
@@ -25,14 +27,11 @@ export const FeedbackView: React.FC<FeedbackViewProps> = ({
   const [body, setBody] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const endpointSnippet = `POST /v2/reporting-api/feedback
-X-API-Key: sf-rpt-local-dev-key
-Content-Type: application/json
-
-{
-  "end_user_email": "customer@example.com",
-  "content": "Feedback text in Markdown"
-}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const endpointSnippet = `curl -X POST ${origin}/v2/reporting-api/feedback \
+  -H "Authorization: Bearer ${reportingKey ?? '<reporting key>'}" \
+  -H "Content-Type: application/json" \
+  -d '{"reporter": "customer@example.com", "content": "Feedback text in Markdown"}'`;
 
   const handleLog = (e: React.FormEvent) => {
     e.preventDefault();

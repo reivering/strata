@@ -7,6 +7,7 @@ interface ContextViewProps {
   selectedId?: string;
   onResolveSuggestion: (docId: string, suggestionId: string, action: 'accepted' | 'rejected') => void;
   onAddComment: (docId: string, body: string) => void;
+  exportHref?: (docId: string) => string;
 }
 
 export const ContextView: React.FC<ContextViewProps> = ({
@@ -14,6 +15,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
   selectedId,
   onResolveSuggestion,
   onAddComment,
+  exportHref,
 }) => {
   const [activeId, setActiveId] = useState(selectedId || docs[0]?.id || '');
   const [mode, setMode] = useState<'Editing' | 'Suggesting' | 'Viewing'>('Suggesting');
@@ -40,6 +42,10 @@ export const ContextView: React.FC<ContextViewProps> = ({
 
   const handleExport = () => {
     if (!active) return;
+    if (exportHref) {
+      window.location.href = exportHref(active.id);
+      return;
+    }
     const md = `# ${active.title}\n\n${active.summary}\n\n${active.blocks
       .map((b) => `## ${b.heading}\n${b.body}`)
       .join('\n\n')}`;
@@ -165,7 +171,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
                   className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
                 >
                   {copied ? <Check className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Download className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                  <span>{copied ? 'Copied' : 'Export'}</span>
+                  <span>{copied ? 'Copied' : exportHref ? 'Export' : 'Copy'}</span>
                 </button>
               </div>
             </div>

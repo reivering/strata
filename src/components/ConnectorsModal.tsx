@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Check, Plug } from 'lucide-react';
+import { X, Check, Plug, RotateCcw, Trash2 } from 'lucide-react';
 import { ConnectorItem } from '../types/strata';
 
 interface ConnectorsModalProps {
@@ -7,7 +7,9 @@ interface ConnectorsModalProps {
   onClose: () => void;
   connectors: ConnectorItem[];
   onToggleConnector: (id: string) => void;
-  onAddMcpUrl: (url: string) => void;
+  onAddMcpUrl: (url: string, token?: string) => void;
+  onRefreshConnector?: (id: string) => void;
+  onRemoveConnector?: (id: string) => void;
 }
 
 export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
@@ -16,16 +18,20 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   connectors,
   onToggleConnector,
   onAddMcpUrl,
+  onRefreshConnector,
+  onRemoveConnector,
 }) => {
   const [mcpUrl, setMcpUrl] = useState('');
+  const [mcpToken, setMcpToken] = useState('');
 
   if (!open) return null;
 
   const handleAddMcp = (e: React.FormEvent) => {
     e.preventDefault();
     if (!mcpUrl.trim()) return;
-    onAddMcpUrl(mcpUrl.trim());
+    onAddMcpUrl(mcpUrl.trim(), mcpToken.trim() || undefined);
     setMcpUrl('');
+    setMcpToken('');
   };
 
   return (
@@ -60,7 +66,29 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                     <span className="text-[11px] font-mono text-muted">{c.category}</span>
                   </div>
                   <div className="text-[12px] text-secondary mt-0.5">{c.detail}</div>
+                  {c.kind === 'mcp' && c.tools && c.tools.length > 0 && (
+                    <div className="text-[11px] font-mono text-muted mt-1 truncate">{c.tools.slice(0, 8).join(', ')}</div>
+                  )}
                 </div>
+                <div className="flex items-center gap-1 shrink-0">
+                {c.kind === 'mcp' && onRefreshConnector && (
+                  <button
+                    onClick={() => onRefreshConnector(c.id)}
+                    title="Reconnect and list tools"
+                    className="w-8 h-8 rounded-[8px] text-muted hover:text-primary hover-surface flex items-center justify-center cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                )}
+                {c.kind === 'mcp' && onRemoveConnector && (
+                  <button
+                    onClick={() => onRemoveConnector(c.id)}
+                    title="Remove connector"
+                    className="w-8 h-8 rounded-[8px] text-muted hover:text-primary hover-surface flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                )}
                 <button
                   onClick={() => onToggleConnector(c.id)}
                   className={`h-8 px-3 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer transition-colors ${
@@ -72,6 +100,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                   {connected && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
                   <span>{connected ? 'Connected' : 'Connect'}</span>
                 </button>
+                </div>
               </div>
             );
           })}
@@ -86,7 +115,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
             <input
               value={mcpUrl}
               onChange={(e) => setMcpUrl(e.target.value)}
-              placeholder="https://mcp.example.com/sse or stdio command"
+              placeholder="https://mcp.example.com/mcp"
               className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
             />
             <button
@@ -97,6 +126,15 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
               Add
             </button>
           </div>
+          <input
+            value={mcpToken}
+            onChange={(e) => setMcpToken(e.target.value)}
+            type="password"
+            autoComplete="off"
+            placeholder="Bearer token (optional)"
+            className="w-full h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+          />
+          <p className="text-[11.5px] text-muted">Streamable HTTP MCP servers. Strata runs the handshake and lists the tools agents can call.</p>
         </form>
       </div>
     </div>

@@ -126,10 +126,12 @@ export function fileRoutes(ctx: AppContext) {
     if (!file || file.kind === 'folder') return c.notFound();
     const abs = file.storagePath ? storedFilePath(ctx.config.dataDir, file.projectId, file.storagePath) : null;
     const disposition = `${c.req.query('download') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`;
-    const headers: Record<string, string> = { 'content-disposition': disposition, 'cache-control': 'no-cache' };
-    if (/\.(html?|svg)$/i.test(file.name)) headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+    const headers: Record<string, string> = { 'content-disposition': disposition, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' };
+    // Everything except PDFs (which need the browser viewer) renders as a sandboxed, script-free document.
+    if (!/\.pdf$/i.test(file.name)) headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:";
     if (!abs) return new Response(file.previewText ?? '', { headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
-    return new Response(fs.readFileSync(abs), { headers: { ...headers, 'content-type': file.mimeType ?? mimeFor(file.name) } });
+    // The type comes from the extension, never from the uploader's claimed MIME type.
+    return new Response(fs.readFileSync(abs), { headers: { ...headers, 'content-type': mimeFor(file.name) } });
   });
 
   app.post('/projects/:projectId/mirror', async (c) => {

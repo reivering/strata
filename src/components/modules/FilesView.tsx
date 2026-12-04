@@ -21,10 +21,10 @@ import { CloudMirrorConfig, DriveFileItem, Project } from '../../types/strata';
 interface FilesViewProps {
   project: Project;
   files: DriveFileItem[];
-  onUploadFiles: (parentId: string | null, uploaded: { name: string; sizeLabel: string; kind: DriveFileItem['kind']; previewText?: string }[]) => void;
+  onUploadFiles: (parentId: string | null, files: File[]) => void;
   onCreateFolder: (parentId: string | null, name: string) => void;
   onMoveFileToFolder: (fileId: string, folderId: string | null) => void;
-  onUpdateCloudMirror: (config: CloudMirrorConfig) => void;
+  onUpdateCloudMirror: (folderUrl: string) => void;
   onSyncNow: () => void;
   onAskAboutFile: (file: DriveFileItem) => void;
 }
@@ -111,32 +111,12 @@ export const FilesView: React.FC<FilesViewProps> = ({
     }
 
     const dropped = Array.from(e.dataTransfer.files || []);
-    if (dropped.length > 0) {
-      onUploadFiles(
-        currentFolderId,
-        dropped.map((f) => ({
-          name: f.name,
-          sizeLabel: formatSize(f.size),
-          kind: inferKind(f.name),
-          previewText: `Uploaded file: ${f.name} (${formatSize(f.size)})`,
-        }))
-      );
-    }
+    if (dropped.length > 0) onUploadFiles(currentFolderId, dropped);
   };
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files || []);
-    if (picked.length > 0) {
-      onUploadFiles(
-        currentFolderId,
-        picked.map((f) => ({
-          name: f.name,
-          sizeLabel: formatSize(f.size),
-          kind: inferKind(f.name),
-          previewText: `Uploaded file: ${f.name} (${formatSize(f.size)})`,
-        }))
-      );
-    }
+    if (picked.length > 0) onUploadFiles(currentFolderId, picked);
     e.target.value = '';
   };
 
@@ -151,13 +131,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const handleSaveMirror = (e: React.FormEvent) => {
     e.preventDefault();
     if (!mirrorUrl.trim()) return;
-    onUpdateCloudMirror({
-      provider: mirrorProvider,
-      folderName: mirrorFolderName.trim() || project.name,
-      folderUrl: mirrorUrl.trim(),
-      twoWayEnabled: true,
-      lastSynced: 'Just now',
-    });
+    onUpdateCloudMirror(mirrorUrl.trim());
     setMirrorModalOpen(false);
   };
 
@@ -266,7 +240,13 @@ export const FilesView: React.FC<FilesViewProps> = ({
               >
                 {project.cloudMirror.folderUrl}
               </a>
-              <span className="text-muted">· Two-way synced {project.cloudMirror.lastSynced}</span>
+              {project.cloudMirror.lastError ? (
+                <span className="text-secondary">· {project.cloudMirror.lastError}</span>
+              ) : (
+                <span className="text-muted">
+                  · {project.cloudMirror.folderName ? `${project.cloudMirror.folderName}, ` : ''}two-way synced {project.cloudMirror.lastSynced.toLowerCase()}
+                </span>
+              )}
             </div>
           ) : (
             <span className="text-secondary">
@@ -440,11 +420,32 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 <div>Mirror status: <span className="text-secondary capitalize">{selectedFile.syncState}</span></div>
               </div>
 
-              {selectedFile.previewText && (
+              {selectedFile.kind === 'image' && (
+                <img
+                  src={`/api/files/${selectedFile.id}/content`}
+                  alt={selectedFile.name}
+                  className="w-full rounded-[8px] border border-hairline bg-canvas"
+                />
+              )}
+              {(selectedFile.kind === 'pdf' || selectedFile.kind === 'html') && selectedFile.storagePath && (
+                <iframe
+                  title={selectedFile.name}
+                  src={`/api/files/${selectedFile.id}/content`}
+                  className="w-full h-[260px] rounded-[8px] border border-hairline bg-canvas"
+                />
+              )}
+              {selectedFile.previewText && selectedFile.kind !== 'image' && (
                 <pre className="p-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[11.5px] text-secondary whitespace-pre-wrap leading-relaxed">
                   {selectedFile.previewText}
                 </pre>
               )}
+
+              <a
+                href={`/api/files/${selectedFile.id}/content?download=1`}
+                className="w-full h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center justify-center gap-1.5 text-[12px] text-primary cursor-pointer"
+              >
+                <span>Download</span>
+              </a>
 
               <button
                 onClick={() => onAskAboutFile(selectedFile)}
@@ -557,20 +558,15 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <input
                 value={mirrorUrl}
                 onChange={(e) => setMirrorUrl(e.target.value)}
-                placeholder="https://drive.google.com/drive/folders/..."
+                placeholder={mirrorProvider === 'sharepoint' ? 'https://contoso.sharepoint.com/:f:/s/team/...' : 'https://drive.google.com/drive/folders/...'}
                 className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[12px] text-secondary">Display name</label>
-              <input
-                value={mirrorFolderName}
-                onChange={(e) => setMirrorFolderName(e.target.value)}
-                placeholder="Teenyverse"
-                className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
-              />
-            </div>
+            <p className="text-[12px] text-muted">
+              Strata reads the folder name from {mirrorProvider === 'sharepoint' ? 'Microsoft Graph' : 'Google Drive'} once the
+              {mirrorProvider === 'sharepoint' ? ' SharePoint / OneDrive' : ' Google Drive'} connector is signed in. Until then files stay local.
+            </p>
 
             <div className="flex justify-end gap-2 pt-1">
               <button

@@ -7,7 +7,7 @@ interface BlueprintsViewProps {
   blueprints: BlueprintDoc[];
   selectedId?: string;
   theme: 'dark' | 'light';
-  onAskAboutBlueprint: (question: string) => void;
+  onAskAboutBlueprint: (question: string, focus?: string) => void;
 }
 
 export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
@@ -43,7 +43,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
     } catch {
       // Ignore pre-load timing
     }
-  }, [theme, tab, project.floorplanSlug]);
+  }, [theme, tab, project.floorplanSlug, project.floorplanUrl]);
 
   // Listen for Floorplan #ask=host postMessage so right-click "Ask about this" focuses that part in the Floorplan Ask bar
   useEffect(() => {
@@ -76,8 +76,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
   const handleFloorplanAsk = (e: React.FormEvent) => {
     e.preventDefault();
     if (!askInput.trim()) return;
-    const prefix = focusedComponent ? `[${focusedComponent}] ` : '';
-    onAskAboutBlueprint(`${prefix}${askInput.trim()}`);
+    onAskAboutBlueprint(askInput.trim(), focusedComponent ?? undefined);
     setAskInput('');
   };
 
@@ -125,7 +124,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
           <iframe
             ref={iframeRef}
             title={`${project.name} Floorplan`}
-            src={`/floorplan/${project.floorplanSlug}/index.html#tour=0&ask=host`}
+            src={`${project.floorplanUrl ?? `/floorplan/${project.floorplanSlug}/index.html`}#tour=0&ask=host`}
             onLoad={() => {
               try {
                 const win = iframeRef.current?.contentWindow as (Window & {

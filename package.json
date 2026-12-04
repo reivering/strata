@@ -6,9 +6,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n web,api -c gray,gray \"vite --port 5173 --strictPort\" \"tsx watch --clear-screen=false server/index.ts\"",
+    "dev": "concurrently -k -n web,api -c gray,gray \"vite --port 5173 --strictPort\" \"tsx watch --clear-screen=false server/index.ts --api-port=8787\"",
     "dev:web": "vite --port 5173",
-    "dev:api": "tsx watch server/index.ts",
+    "dev:api": "tsx watch server/index.ts --api-port=8787",
     "start": "node --import tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173",
