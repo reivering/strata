@@ -323,6 +323,8 @@ export interface Project {
 
 export interface AgentRunnerStatus extends AgentRunner {
   available: boolean;
+  /** The specific model this runner uses, chosen per provider in the model picker. */
+  model?: string;
   backend: 'claude-cli' | 'codex-cli' | 'gemini-cli' | 'anthropic-api' | 'openai-api' | 'gemini-api' | 'local';
 }
 

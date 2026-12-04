@@ -1,3 +1,4 @@
+import { ModelMenu } from '../ModelMenu';
 import React, { useRef, useState } from 'react';
 import {
   Plus,
@@ -289,7 +290,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [genKind, setGenKind] = useState<CanvasNodeKind>('wireframe');
   const [fileFormat, setFileFormat] = useState<GeneratedFileFormat>('pdf');
   const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [listening, setListening] = useState(false);
 
   // Node feedback comment & manual add modal
@@ -303,7 +303,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [finalizeStep, setFinalizeStep] = useState<'clarify' | 'brief' | 'milestones'>('clarify');
   const [frontierModel, setFrontierModel] = useState<AgentModelId>('claude-opus');
   const [projectNameInput, setProjectNameInput] = useState(
-    project.isOnboarding ? 'OpenWorlds Studio' : project.name
+    project.name
   );
   const [questions, setQuestions] = useState<ClarifyQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -346,7 +346,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    setModelMenuOpen(false);
     setBoardMenuOpen(false);
     setIsPanning(true);
     panRef.current = {
@@ -467,7 +466,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const openFinalizeFlow = () => {
-    setProjectNameInput(project.isOnboarding ? 'OpenWorlds Studio' : project.name);
+    setProjectNameInput(project.name);
     setFinalizeStep('clarify');
     setBrief(null);
     setQuestions([]);
@@ -482,9 +481,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }));
 
   const starterPrompts = [
-    { label: 'Wireframe a trading post UI', kind: 'wireframe' as CanvasNodeKind },
-    { label: 'Generate a PDF game design spec', kind: 'file' as CanvasNodeKind },
-    { label: 'Sketch system sync diagram', kind: 'visual' as CanvasNodeKind },
+    { label: 'Write down what I want to build and who it is for', kind: 'note' as CanvasNodeKind },
+    { label: 'Wireframe the main screen of my app', kind: 'wireframe' as CanvasNodeKind },
+    { label: 'Draft a one-page product brief', kind: 'file' as CanvasNodeKind },
   ];
 
   return (
@@ -568,6 +567,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </div>
 
             <button
+              data-guide="add-note"
               onClick={() => setAddingCard(true)}
               className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary transition-colors cursor-pointer"
             >
@@ -605,6 +605,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
           <div className="flex items-center gap-2 pointer-events-auto shrink-0">
             <button
+              data-guide="room"
               onClick={() => setRoomOpen((v) => !v)}
               className={`h-9 px-3 rounded-[8px] border flex items-center gap-1.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
                 roomOpen
@@ -618,6 +619,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </button>
 
             <button
+              data-guide="finalize"
               onClick={openFinalizeFlow}
               disabled={nodes.length === 0}
               className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40"
@@ -634,11 +636,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="max-w-[480px] text-center space-y-3 pointer-events-auto">
-              <h2 className="text-[20px] font-medium text-primary">Open creative canvas</h2>
+              <h2 className="text-[20px] font-medium text-primary">Start with your idea</h2>
               <p className="text-[14px] text-secondary leading-relaxed">
-                Drop notes with your team, or ask any model below to draft wireframes, visuals, PDFs, or text files directly onto the board.
+                Type what you want to build in the bar below, or pick a starter. The AI drafts it as a card you can move, edit and discuss. Press the question mark at the bottom of the sidebar any time for a guided walkthrough.
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2" data-guide="starters">
                 {starterPrompts.map((sp) => (
                   <button
                     key={sp.label}
@@ -696,6 +698,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           return (
             <div
               key={node.id}
+              data-guide="card"
               style={{ transform: `translate(${node.x}px, ${node.y}px)` }}
               onPointerDown={(e) => handlePointerDown(e, node)}
               onClick={(e) => e.stopPropagation()}
@@ -884,6 +887,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           className="absolute bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[660px] px-4 z-20"
         >
           <form
+            data-guide="prompt"
             onSubmit={handlePromptSubmit}
             className="rounded-[14px] bg-elevated border border-strong p-2.5 space-y-2"
           >
@@ -923,7 +927,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between pt-1.5 border-t border-hairline relative flex-wrap gap-2">
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" data-guide="kinds">
                 {[
                   { id: 'note', label: 'Note', icon: <StickyNote className="w-3.5 h-3.5" strokeWidth={1.5} /> },
                   { id: 'wireframe', label: 'Wireframe', icon: <Layout className="w-3.5 h-3.5" strokeWidth={1.5} /> },
@@ -960,33 +964,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setModelMenuOpen((v) => !v)}
-                className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
-              >
-                <span>{runners[genModel]?.name}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
-              </button>
-
-              {modelMenuOpen && (
-                <div className="absolute right-0 bottom-9 z-30 w-52 rounded-[10px] bg-elevated border border-strong p-1 space-y-0.5">
-                  {Object.values(runners).map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => {
-                        setGenModel(r.id);
-                        setModelMenuOpen(false);
-                      }}
-                      className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12px] cursor-pointer"
-                    >
-                      <span className="text-primary">{r.name}</span>
-                      {genModel === r.id && <Check className="w-3.5 h-3.5 text-secondary" strokeWidth={1.5} />}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <ModelMenu value={genModel} onChange={setGenModel} runners={runners} dataGuide="model" />
             </div>
           </form>
         </div>
@@ -1031,7 +1009,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             ))}
           </div>
 
-          <form onSubmit={handleRoomSubmit} className="p-3 border-t border-hairline space-y-2">
+          <form data-guide="room-input" onSubmit={handleRoomSubmit} className="p-3 border-t border-hairline space-y-2">
             <div className="flex items-center gap-1.5">
               <input
                 value={roomInput}
@@ -1147,6 +1125,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
+            data-guide="finalize-modal"
             className="w-full max-w-[640px] rounded-[14px] bg-elevated border border-strong p-6 space-y-5 max-h-[88vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-3">
@@ -1168,22 +1147,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <select
+                <ModelMenu
                   value={frontierModel}
                   disabled={!!finalizeBusy}
-                  onChange={(e) => {
-                    const m = e.target.value as AgentModelId;
+                  placement="down"
+                  onChange={(m) => {
                     setFrontierModel(m);
                     if (finalizeStep === 'clarify') void loadQuestions(m);
                   }}
-                  className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-primary outline-none cursor-pointer"
-                >
-                  {Object.values(runners).map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  runners={runners}
+                />
                 <button
                   onClick={() => !finalizeBusy && setFinalizeOpen(false)}
                   className="text-muted hover:text-primary cursor-pointer"

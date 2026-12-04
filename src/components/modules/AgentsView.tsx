@@ -1,3 +1,4 @@
+import { ModelMenu } from '../ModelMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -41,7 +42,6 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
 }) => {
   const [input, setInput] = useState('');
   const [dispatchMode, setDispatchMode] = useState(false);
-  const [runnerMenuOpen, setRunnerMenuOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const currentRunner = runners[thread.runnerId] || runners['claude-opus'];
@@ -200,6 +200,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
           className={`${compact ? 'max-w-full' : 'max-w-[700px]'} mx-auto rounded-[14px] bg-surface border border-strong p-3 space-y-2.5`}
         >
           <textarea
+            data-guide="agent-input"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -215,34 +216,13 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
 
           <div className="flex items-center justify-between gap-2 relative">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setRunnerMenuOpen((v) => !v)}
-                className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline flex items-center gap-1.5 text-[12px] text-primary cursor-pointer"
-              >
-                <span>{currentRunner.name}</span>
-                <span className="text-muted font-mono tabular-nums">{currentRunner.quotaRemaining}%</span>
-                <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
-              </button>
-
-              {runnerMenuOpen && (
-                <div className="absolute left-0 bottom-9 z-30 w-56 rounded-[10px] bg-elevated border border-strong p-1 space-y-0.5">
-                  {Object.values(runners).map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeThreadRunner(thread.id, r.id);
-                        setRunnerMenuOpen(false);
-                      }}
-                      className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12px] cursor-pointer"
-                    >
-                      <span className="text-primary">{r.name}</span>
-                      <span className="font-mono tabular-nums text-muted">{r.quotaRemaining}% left</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              <ModelMenu
+                value={thread.runnerId}
+                align="left"
+                showQuota
+                runners={runners}
+                onChange={(m) => m !== thread.runnerId && onChangeThreadRunner(thread.id, m)}
+              />
 
               <button
                 type="button"

@@ -279,6 +279,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             </button>
           )}
           <button
+            data-guide="mirror"
             onClick={() => setMirrorModalOpen(true)}
             className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary cursor-pointer"
           >
@@ -524,6 +525,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       {/* Cloud Mirror Config Modal */}
       {mirrorModalOpen && (
         <div
+          data-guide="mirror-modal"
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
           onClick={() => setMirrorModalOpen(false)}
         >

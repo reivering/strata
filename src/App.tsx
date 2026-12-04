@@ -27,6 +27,7 @@ import { ConnectorsModal } from './components/ConnectorsModal';
 import { ImportProjectModal } from './components/ImportProjectModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ShareModal } from './components/ShareModal';
+import { Guide } from './components/guide/Guide';
 import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
@@ -49,7 +50,11 @@ type WithChanges = { changes?: Change[] };
 export default function App({ session, refreshSession }: { session?: AccessSession; refreshSession?: () => Promise<void> } = {}) {
   const signedIn = session?.user ?? null;
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [projectId, setProjectId] = useState<ProjectId>('new-project');
+  // Reopen the project you were in after a reload instead of the example canvas.
+  const [projectId, setProjectId] = useState<ProjectId>(() => localStorage.getItem('strata.project') || 'new-project');
+  useEffect(() => {
+    localStorage.setItem('strata.project', projectId);
+  }, [projectId]);
   const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
   const [currentUserId, setCurrentUserId] = useState<MemberId>(signedIn?.memberId ?? 'jaime');
@@ -63,7 +68,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [importOpen, setImportOpen] = useState(false);
   const [importDriveUrl, setImportDriveUrl] = useState('');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [showGuideStrip, setShowGuideStrip] = useState(true);
+  const [guideAutoStart, setGuideAutoStart] = useState<string | null>(null);
+  const clearGuideAutoStart = useCallback(() => setGuideAutoStart(null), []);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -143,6 +149,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   }, [ws.status]);
 
   const activeProject = projects.find((p) => p.id === projectId) || projects[0];
+  useEffect(() => {
+    if (ws.status !== 'loading' && projects.length && !projects.some((p) => p.id === projectId)) setProjectId(projects[0].id);
+  }, [ws.status, projects, projectId]);
   const currentUser =
     members[currentUserId] ??
     MEMBERS[currentUserId] ??
@@ -239,9 +248,22 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (projects.find((p) => p.id === id)?.isOnboarding) setActiveModule('canvas');
   };
 
-  const startOnboardingDemo = () => {
-    selectProject('new-project');
+  /** Start a blank project on an empty canvas. Offline, fall back to the example canvas. */
+  const startOnboardingDemo = async (): Promise<ProjectId> => {
+    const res = await call(() =>
+      post<WithChanges & { project: { id: ProjectId }; board: { id: string }; thread: { id: string } }>('/api/projects', {})
+    );
+    if (!res) {
+      selectProject('new-project');
+      setActiveModule('canvas');
+      return 'new-project';
+    }
+    setProjectId(res.project.id);
+    setSelectedItemId(undefined);
+    setActiveBoardId(res.board.id);
+    setActiveThreadId(res.thread.id);
     setActiveModule('canvas');
+    return res.project.id;
   };
 
   const nextTaskId = () =>
@@ -278,7 +300,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const handleAddNode = (title: string, note: string, kind: CanvasNodeKind = 'note') => {
     if (!activeBoard) return;
     const count = projNodes.length;
-    const milestone = activeProject.milestones[Math.min(count % 3, activeProject.milestones.length - 1)];
+    const milestone = activeProject.milestones[Math.min(count % 3, activeProject.milestones.length - 1)] ?? '';
     const spot = findOpenCanvasSpot(projNodes);
     setCanvasNodes((prev) => [
       ...prev,
@@ -747,16 +769,19 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   const finishOnboarding = async (path: 'canvas' | 'import' | 'sample', enableGuide: boolean, driveUrl: string) => {
     setOnboardingOpen(false);
-    setShowGuideStrip(enableGuide);
     markOnboarded();
     if (path === 'import') {
       setImportDriveUrl(driveUrl);
       setImportOpen(true);
       return;
     }
-    const target = path === 'canvas' ? 'new-project' : 'teenyverse';
-    selectProject(target);
-    setActiveModule(path === 'canvas' ? 'canvas' : 'tasks');
+    let target: ProjectId = 'teenyverse';
+    if (path === 'canvas') target = await startOnboardingDemo();
+    else {
+      selectProject(target);
+      setActiveModule('tasks');
+    }
+    if (enableGuide) setGuideAutoStart(path === 'canvas' ? 'canvas' : 'tasks');
     if (driveUrl && live) await linkMirror(target, driveUrl);
   };
 
@@ -816,53 +841,6 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           }}
         />
 
-        {/* Quiet step-by-step interactive guide strip */}
-        {showGuideStrip && !onboardingOpen && (
-          <div className="h-9 px-6 border-b border-hairline bg-surface/60 flex items-center justify-between gap-4 text-[12px] shrink-0">
-            <div className="flex items-center gap-4 overflow-x-auto whitespace-nowrap">
-              <span className="text-muted">Quick guide:</span>
-              <button
-                onClick={() => setActiveModule('canvas')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'canvas' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                1. Shape ideas &amp; drafts on Canvas
-              </button>
-              <button
-                onClick={() => setActiveModule('blueprints')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'blueprints' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                2. Inspect architecture in Blueprints
-              </button>
-              <button
-                onClick={() => setActiveModule('tasks')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'tasks' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                3. Dispatch agents on Tasks board
-              </button>
-              <button
-                onClick={() => setActiveModule('agents')}
-                className={`cursor-pointer transition-colors ${
-                  activeModule === 'agents' ? 'text-primary font-medium' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                4. Chat &amp; switch models in Agents
-              </button>
-            </div>
-            <button
-              onClick={() => setShowGuideStrip(false)}
-              className="text-muted hover:text-primary shrink-0 cursor-pointer"
-              title="Dismiss guide"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <main className="flex-1 min-w-0 overflow-hidden">
@@ -1066,6 +1044,21 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         <div className="fixed bottom-5 left-[260px] z-50 px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">
           {notice}
         </div>
+      )}
+
+      {!onboardingOpen && (
+        <Guide
+          signals={{
+            module: activeModule,
+            nodes: projNodes.length,
+            room: projRoomMessages.length,
+            tasks: projTasks.length,
+            agentMessages: projThreads.reduce((n, t) => n + t.messages.length, 0),
+          }}
+          onGoTo={(mod) => setActiveModule(mod)}
+          autoStart={guideAutoStart}
+          onAutoStarted={clearGuideAutoStart}
+        />
       )}
     </div>
   );

@@ -45,7 +45,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, input:
   const board = (await ctx.store.get('boards', input.boardId)) as CanvasBoard | undefined;
   if (!project || !board || board.projectId !== projectId) throw Object.assign(new Error('Board not found'), { status: 404 });
   const nodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === board.id);
-  const runner = RUNNERS[input.modelId];
+  const runner = await ctx.runners.runner(input.modelId);
   const prompt = input.prompt.replace(/^@ai\s*/i, '').trim();
   const title = prompt.length > 42 ? `${prompt.slice(0, 42).trim()}...` : prompt;
   const spot = openSpot(nodes);
@@ -63,7 +63,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, input:
     x: spot.x,
     y: spot.y,
     votes: 1,
-    milestone: project.milestones[Math.min(1, project.milestones.length - 1)],
+    milestone: project.milestones[Math.min(1, project.milestones.length - 1)] ?? '',
     comments: [],
   };
   const changes: Change[] = [upsert('nodes', node)];
@@ -198,7 +198,7 @@ export function canvasRoutes(ctx: AppContext) {
       kind: kindFor(node.fileMeta.filename),
       sizeLabel: node.fileMeta.sizeLabel,
       updatedAt: 'Just now',
-      updatedBy: RUNNERS[node.generatedByModel ?? 'claude-opus']?.name ?? updatedBy ?? 'Agent',
+      updatedBy: (await ctx.runners.runner(node.generatedByModel ?? 'claude-opus')).name ?? updatedBy ?? 'Agent',
       syncState: mirrored ? 'syncing' : 'local',
       previewText: previewFor(node.fileMeta.filename, data) ?? `${node.title}\n\n${node.fileMeta.excerpt}`,
       size: data.length,

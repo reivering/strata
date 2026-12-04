@@ -50,14 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span>Import project</span>
         </button>
 
-        {project.isOnboarding ? (
-          <button
-            onClick={onSwitchToOngoing}
-            className="h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
-          >
-            View ongoing project
-          </button>
-        ) : (
+        {(
           <button
             onClick={onStartOnboardingDemo}
             className="h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"

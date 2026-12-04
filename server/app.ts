@@ -76,7 +76,7 @@ export async function createApp(opts: CreateOptions = {}) {
     auth,
     access: new AccessService(store, config),
     share: new ShareService(config),
-    runners: new Orchestrator(auth, config, fetchFn),
+    runners: new Orchestrator(auth, config, fetchFn, async () => (await store.getSetting<Record<string, string>>('modelPrefs')) ?? {}),
     fetch: fetchFn,
     jobs: new Set(),
   };

@@ -98,7 +98,7 @@ export function bundleChanges(projectId: string, bundle: MigrationBundle, author
         {
           id: uid('m'),
           role: 'agent',
-          senderName: 'Claude Opus 4.6',
+          senderName: 'Claude Opus 5.5',
           runnerId: 'claude-opus',
           timestamp: 'Just now',
           text: [

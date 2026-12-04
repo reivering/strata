@@ -63,7 +63,7 @@ export function feedbackRoutes(ctx: AppContext) {
       id: await nextId(ctx, 'tasks', 'T', 100),
       projectId: item.projectId,
       title: (item.quote || item.content).slice(0, 80),
-      milestone: project.milestones[1] ?? project.milestones[0],
+      milestone: project.milestones[1] ?? project.milestones[0] ?? '',
       status: 'Ready',
       assigneeId: (assigneeId ?? 'jaime') as TaskItem['assigneeId'],
       dueDate: isoDate(10),

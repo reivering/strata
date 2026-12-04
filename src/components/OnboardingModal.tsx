@@ -264,7 +264,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <div>
                 <h2 className="text-[18px] font-semibold text-primary">How do you want to start?</h2>
                 <p className="text-[13px] text-secondary mt-1 leading-relaxed">
-                  Pick a starting point. Strata walks you through each layer as you go.
+                  Pick a starting point. The question mark at the bottom of the sidebar opens a guided walkthrough any time.
                 </p>
               </div>
 
@@ -272,8 +272,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 {[
                   {
                     id: 'canvas' as const,
-                    title: 'Design a new project on Canvas',
-                    desc: 'Open a shared spatial canvas with your team and AI to draft notes, wireframes and files, then finalize into milestones.',
+                    title: 'Start a blank project on Canvas',
+                    desc: 'An empty canvas for your idea. The guide shows you where to click and builds the first cards with you, then turns them into tasks.',
                     icon: <Workflow className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
                   },
                   {
@@ -319,7 +319,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     onChange={(e) => setGuideEnabled(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  <span>Show step-by-step walkthrough tips while I explore</span>
+                  <span>Walk me through it step by step</span>
                 </label>
 
                 <button

@@ -1,5 +1,6 @@
 import type { AgentModelId, AgentRunnerStatus } from '../../src/types/strata';
 import { RUNNERS } from '../../src/data/mockData';
+import { MODEL_CATALOG, modelLabel } from '../../src/lib/models';
 import type { AuthService } from '../auth/oauth';
 import type { Config } from '../config';
 import { streamLines, tidyCopy } from '../util';
@@ -29,10 +30,10 @@ export interface RunResult {
 type FetchFn = typeof fetch;
 
 const MODEL_ENV: Record<AgentModelId, { env: string; cli: string; api: string }> = {
-  'claude-opus': { env: 'STRATA_CLAUDE_MODEL', cli: 'opus', api: 'claude-opus-5-5' },
+  'claude-opus': { env: 'STRATA_CLAUDE_MODEL', cli: 'claude-opus-5-5', api: 'claude-opus-5-5' },
   fable: { env: 'STRATA_FABLE_MODEL', cli: 'claude-fable-5-2', api: 'claude-fable-5-2' },
-  codex: { env: 'STRATA_CODEX_MODEL', cli: '', api: 'gpt-5-codex' },
-  gemini: { env: 'STRATA_GEMINI_MODEL', cli: '', api: 'gemini-2.5-pro' },
+  codex: { env: 'STRATA_CODEX_MODEL', cli: '', api: 'gpt-6.2-sol' },
+  gemini: { env: 'STRATA_GEMINI_MODEL', cli: '', api: 'gemini-3.1-pro-preview' },
 };
 
 /** Parse one line of `claude -p --output-format stream-json` output. */
@@ -99,11 +100,71 @@ export class Orchestrator {
   constructor(
     private auth: AuthService,
     private config: Config,
-    private fetchFn: FetchFn = fetch
+    private fetchFn: FetchFn = fetch,
+    /** Models picked per provider in the model picker, keyed by runner id. */
+    private prefs: () => Promise<Partial<Record<AgentModelId, string>>> = async () => ({})
   ) {}
 
-  private model(id: AgentModelId, kind: 'cli' | 'api') {
+  /** The picked model wins, then the env override, then the built-in default. Empty means the CLI default. */
+  private async model(id: AgentModelId, kind: 'cli' | 'api') {
+    if (id !== 'fable') {
+      const picked = (await this.prefs())[id];
+      if (picked) return picked;
+    }
     return this.config.env[MODEL_ENV[id].env] || MODEL_ENV[id][kind];
+  }
+
+  private liveCache = new Map<AgentModelId, { at: number; ids: string[] }>();
+
+  /** Ask the provider which models this key can use. Cached for ten minutes; empty without a key. */
+  async liveModels(id: AgentModelId): Promise<string[]> {
+    const hit = this.liveCache.get(id);
+    if (hit && Date.now() - hit.at < 600_000) return hit.ids;
+    if (this.config.runnerMode === 'local') return [];
+    const provider = id === 'codex' ? 'codex' : id === 'gemini' ? 'gemini' : 'claude';
+    const key = await this.auth.apiKey(provider).catch(() => undefined);
+    if (!key) return [];
+    let ids: string[] = [];
+    try {
+      const signal = AbortSignal.timeout(6000);
+      if (provider === 'claude') {
+        const r = await this.fetchFn('https://api.anthropic.com/v1/models?limit=100', { signal, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
+        if (r.ok) ids = ((await r.json()).data ?? []).map((m: { id: string }) => m.id);
+      } else if (provider === 'codex') {
+        const r = await this.fetchFn('https://api.openai.com/v1/models', { signal, headers: { authorization: `Bearer ${key}` } });
+        if (r.ok)
+          ids = ((await r.json()).data ?? [])
+            .map((m: { id: string }) => m.id)
+            .filter((m: string) => /^(gpt-|o\d|codex)/.test(m) && !/(audio|realtime|tts|transcribe|image|search|embedding|moderation)/.test(m))
+            .sort()
+            .reverse();
+      } else {
+        const r = await this.fetchFn('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { signal, headers: { 'x-goog-api-key': key } });
+        if (r.ok)
+          ids = ((await r.json()).models ?? [])
+            .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes('generateContent'))
+            .map((m: { name: string }) => m.name.replace(/^models\//, ''))
+            .filter((m: string) => m.startsWith('gemini') && !/(embedding|tts|image|audio|live)/.test(m));
+      }
+    } catch {
+      ids = [];
+    }
+    this.liveCache.set(id, { at: Date.now(), ids });
+    return ids;
+  }
+
+  /** Every provider with its models (live list merged into the curated one) and the picked model. */
+  async catalog() {
+    return Promise.all(
+      MODEL_CATALOG.map(async (p) => {
+        const live = await this.liveModels(p.runnerId);
+        const known = new Set(p.models.map((m) => m.id));
+        const extra = live.filter((id) => !known.has(id)).map((id) => ({ id, label: modelLabel(id) }));
+        const selected = (await this.model(p.runnerId, 'api')) || p.defaultModel;
+        const custom = known.has(selected) || live.includes(selected) ? [] : [{ id: selected, label: modelLabel(selected), note: 'Custom' }];
+        return { ...p, models: [...p.models, ...extra, ...custom], live: live.length > 0, selected };
+      })
+    );
   }
 
   async backendFor(id: AgentModelId): Promise<Backend> {
@@ -125,11 +186,18 @@ export class Orchestrator {
     return 'local';
   }
 
+  /** The runner as people see it: its static details named after the model it uses now. */
+  async runner(id: AgentModelId) {
+    const model = await this.model(id, 'api');
+    return { ...RUNNERS[id], name: model ? modelLabel(model) : RUNNERS[id].name };
+  }
+
   async runners(): Promise<AgentRunnerStatus[]> {
     return Promise.all(
       Object.values(RUNNERS).map(async (r) => {
         const backend = await this.backendFor(r.id);
-        return { ...r, backend, available: backend !== 'local' };
+        const model = (await this.model(r.id, 'api')) || undefined;
+        return { ...r, name: model ? modelLabel(model) : r.name, model, backend, available: backend !== 'local' };
       })
     );
   }
@@ -186,7 +254,7 @@ export class Orchestrator {
   }
 
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void) {
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', this.model(req.runnerId, 'cli')];
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli')];
     args.push('--permission-mode', req.mode === 'task' ? 'acceptEdits' : 'plan');
     let final: string | undefined;
     let error: string | undefined;
@@ -207,7 +275,7 @@ export class Orchestrator {
 
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void) {
     const args = ['exec', '--json', '--skip-git-repo-check', '-s', req.mode === 'task' ? 'workspace-write' : 'read-only'];
-    const model = this.config.env.STRATA_CODEX_MODEL;
+    const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
     args.push('-');
@@ -229,7 +297,8 @@ export class Orchestrator {
   }
 
   private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void) {
-    const out = await streamLines('gemini', ['-p', '-'], { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
+    const geminiModel = (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
+    const out = await streamLines('gemini', [...(geminiModel ? ['-m', geminiModel] : []), '-p', '-'], { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
     return out.code === 0 ? {} : { error: out.stderr.slice(0, 300) || 'gemini failed' };
   }
 
@@ -240,7 +309,7 @@ export class Orchestrator {
       signal: req.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key ?? '', 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: this.model(req.runnerId, 'api'),
+        model: await this.model(req.runnerId, 'api'),
         max_tokens: 4096,
         stream: true,
         system: req.system,
@@ -265,7 +334,7 @@ export class Orchestrator {
       method: 'POST',
       signal: req.signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: this.model(req.runnerId, 'api'), instructions: req.system, input: req.prompt, stream: true }),
+      body: JSON.stringify({ model: await this.model(req.runnerId, 'api'), instructions: req.system, input: req.prompt, stream: true }),
     });
     if (!res.ok) return { error: `OpenAI API ${res.status}: ${(await res.text()).slice(0, 200)}` };
     for await (const data of sse(res)) {
@@ -281,7 +350,7 @@ export class Orchestrator {
 
   private async geminiApi(req: RunRequest, push: (d: string) => void) {
     const key = await this.auth.apiKey('gemini');
-    const model = this.model(req.runnerId, 'api');
+    const model = await this.model(req.runnerId, 'api');
     const res = await this.fetchFn(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {

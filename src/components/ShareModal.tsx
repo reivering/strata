@@ -142,7 +142,7 @@ export function ShareModal({ open, session, onClose, onChanged }: Props) {
     });
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div data-guide="share-modal" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="w-full max-w-[640px] max-h-[90vh] rounded-[16px] bg-elevated border border-strong overflow-hidden flex flex-col">
         <div className="px-6 py-4 border-b border-hairline flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">

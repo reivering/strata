@@ -130,6 +130,16 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
     void load();
   }, [load]);
 
+  // A model picked in any ModelMenu updates every runner label at once.
+  useEffect(() => {
+    const onRunners = (e: Event) => {
+      const list = (e as CustomEvent<AgentRunnerStatus[]>).detail;
+      if (list?.length) setRunners(Object.fromEntries(list.map((r) => [r.id, r])) as Record<AgentModelId, AgentRunnerStatus>);
+    };
+    window.addEventListener('strata:runners', onRunners);
+    return () => window.removeEventListener('strata:runners', onRunners);
+  }, []);
+
   // One socket per tab; it moves to the active canvas board so presence stays scoped.
   useEffect(() => {
     if (status !== 'live') return;

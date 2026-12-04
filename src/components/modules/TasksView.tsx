@@ -1,3 +1,4 @@
+import { ModelMenu } from '../ModelMenu';
 import React, { useEffect, useState } from 'react';
 import {
   Kanban,
@@ -102,6 +103,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   );
 
   const activeTask = tasks.find((w) => w.id === openId) || null;
+  const activeRunner = activeTask?.runnerId;
+  useEffect(() => {
+    if (activeRunner) setChosenRunner(activeRunner);
+  }, [openId, activeRunner]);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,7 +184,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* 1. Trello-style Kanban Board (Default) */}
       {view === 'board' && (
         <div className="flex-1 overflow-x-auto p-5">
-          <div className="flex gap-3 h-full min-h-[480px]">
+          <div className="flex gap-3 h-full min-h-[480px]" data-guide="task-board">
             {COLUMNS.map((col) => {
               const cards = filtered.filter((w) => w.status === col);
               return (
@@ -514,23 +519,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </div>
 
             {/* Agent Dispatch Row */}
-            <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center justify-between gap-2 flex-wrap" data-guide="task-dispatch">
               <span className="text-[12.5px] text-secondary">{activeTask.description}</span>
               <div className="flex items-center gap-2 shrink-0">
-                <select
-                  value={activeTask.runnerId || chosenRunner}
-                  onChange={(e) => setChosenRunner(e.target.value as AgentModelId)}
-                  className="h-8 px-2.5 rounded-[6px] bg-surface border border-hairline text-[12px] text-primary outline-none"
-                >
-                  {Object.values(runners).map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} ({r.quotaRemaining}%)
-                    </option>
-                  ))}
-                </select>
+                <ModelMenu value={chosenRunner} onChange={setChosenRunner} runners={runners} showQuota />
                 <button
                   onClick={() => {
-                    onDispatchInChat(activeTask, activeTask.runnerId || chosenRunner);
+                    onDispatchInChat(activeTask, chosenRunner);
                     setOpenId(null);
                   }}
                   className="h-8 px-3 rounded-[6px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer"

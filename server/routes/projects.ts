@@ -15,6 +15,25 @@ const fail = (e: unknown) => ({ error: (e as Error).message, status: ((e as { st
 export function projectRoutes(ctx: AppContext) {
   const app = new Hono();
 
+  /** A blank project: one empty canvas and one empty agent chat, nothing else. */
+  app.post('/projects', async (c) => {
+    const body = z.object({ name: z.string().trim().max(80).optional() }).safeParse(await c.req.json().catch(() => ({})));
+    const name = (body.success && body.data.name) || 'Untitled project';
+    const project: Project = {
+      id: uid('prj'),
+      name,
+      summary: 'A blank canvas. Add notes, sketches and files, then finalize into milestones.',
+      floorplanSlug: 'canvas-forge',
+      milestones: [],
+      isOnboarding: true,
+      cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Not linked' },
+    };
+    const board: CanvasBoard = { id: uid('brd'), projectId: project.id, name: 'Main canvas', scope: 'initial' };
+    const thread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus' as const, status: 'idle' as const, updatedAt: 'Just now', messages: [] };
+    const changes = await commit(ctx, [upsert('projects', project), upsert('boards', board), upsert('threads', thread)], c.req.header('x-strata-client'));
+    return c.json({ project, board, thread, changes });
+  });
+
   app.post('/projects/:projectId/boards', async (c) => {
     const { name } = (await c.req.json().catch(() => ({}))) as { name?: string };
     const projectId = c.req.param('projectId');

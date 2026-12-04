@@ -25,6 +25,20 @@ export function workspaceRoutes(ctx: AppContext) {
 
   app.get('/runners', async (c) => c.json(await ctx.runners.runners()));
 
+  /** Providers with their models, live from each provider when a key is set. */
+  app.get('/models', async (c) => c.json({ providers: await ctx.runners.catalog() }));
+
+  /** Pick the model a provider uses. Any id the provider accepts works, so new models need no update. */
+  app.put('/models', async (c) => {
+    const body = z
+      .object({ runnerId: z.enum(['claude-opus', 'codex', 'gemini']), model: z.string().trim().min(1).max(120).regex(/^[\w.:/-]+$/) })
+      .safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: 'Pick a provider and a model id' }, 400);
+    const prefs = (await ctx.store.getSetting<Record<string, string>>('modelPrefs')) ?? {};
+    await ctx.store.setSetting('modelPrefs', { ...prefs, [body.data.runnerId]: body.data.model });
+    return c.json({ runners: await ctx.runners.runners() });
+  });
+
   /** Generic upsert used for simple edits (moving cards, checklists, comments, statuses). */
   app.put('/collections/:collection/:id', async (c) => {
     const name = c.req.param('collection');

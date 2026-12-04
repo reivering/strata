@@ -17,7 +17,7 @@ import {
 } from '../../src/data/mockData';
 import type { CollectionMap, CollectionName } from '../../src/types/strata';
 import { members, apiKeys, projects } from './schema';
-import type { Store } from './store';
+import { upsert, type Store } from './store';
 
 const SEED: { [K in CollectionName]: CollectionMap[K][] } = {
   projects: INITIAL_PROJECTS,
@@ -40,7 +40,12 @@ const PREPEND = new Set<CollectionName>(['files', 'threads', 'tasks', 'feedback'
 
 export async function seedIfEmpty(store: Store): Promise<boolean> {
   const existing = await store.db.select({ id: projects.id }).from(projects).limit(1);
-  if (existing.length) return false;
+  if (existing.length) {
+    // Older workspaces named the sample canvas like a real project. It is an example to explore.
+    const sample = await store.get('projects', 'new-project');
+    if (sample && sample.name === 'Untitled studio project') await store.apply([upsert('projects', { ...sample, name: 'Example canvas' })]);
+    return false;
+  }
   await seed(store);
   return true;
 }

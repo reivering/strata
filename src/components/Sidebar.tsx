@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GUIDE_TOGGLE } from './guide/Guide';
 import {
   Workflow,
   MessageSquare,
@@ -224,6 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <button
               key={item.id}
+              data-guide={`nav-${item.id}`}
               onClick={() => onSelectModule(item.id)}
               className={`w-full h-[34px] px-2.5 rounded-[8px] flex items-center justify-between text-[13px] transition-colors cursor-pointer ${
                 active ? 'bg-selected text-primary font-medium' : 'text-secondary hover:text-primary hover-surface'
@@ -246,17 +248,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom Setup Guide + Connectors + Member Switcher */}
       <div className="p-3 border-t border-hairline space-y-1 relative">
-        <button
-          onClick={onOpenSetupGuide}
-          className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2">
-            <Compass className="w-4 h-4 text-muted" strokeWidth={1.5} />
-            <span>Setup guide</span>
-          </span>
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onOpenSetupGuide}
+            className="flex-1 h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Compass className="w-4 h-4 text-muted" strokeWidth={1.5} />
+              <span>Setup guide</span>
+            </span>
+          </button>
+          <button
+            data-guide="help"
+            onClick={() => window.dispatchEvent(new Event(GUIDE_TOGGLE))}
+            title="Guided walkthroughs"
+            aria-label="Guided walkthroughs"
+            className="w-8 h-8 rounded-full border border-strong bg-surface flex items-center justify-center text-[13px] font-medium text-secondary hover:text-primary cursor-pointer shrink-0"
+          >
+            ?
+          </button>
+        </div>
 
         <button
+          data-guide="share"
           onClick={onOpenShare}
           className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >

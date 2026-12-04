@@ -152,7 +152,7 @@ export function threadRoutes(ctx: AppContext) {
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     const project = (await ctx.store.get('projects', body.data.projectId)) as Project | undefined;
     if (!project) return c.json({ error: 'Project not found' }, 404);
-    const runner = RUNNERS[body.data.runnerId];
+    const runner = await ctx.runners.runner(body.data.runnerId);
     const thread: AgentThread = {
       id: uid('th'),
       projectId: project.id,
@@ -213,7 +213,7 @@ export function threadRoutes(ctx: AppContext) {
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: RUNNERS[runner].name,
+      senderName: (await ctx.runners.runner(runner)).name,
       runnerId: runner,
       timestamp: 'Just now',
       text: '',
@@ -267,7 +267,7 @@ export function threadRoutes(ctx: AppContext) {
     const ack: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: RUNNERS[thread.runnerId].name,
+      senderName: (await ctx.runners.runner(thread.runnerId)).name,
       runnerId: thread.runnerId,
       timestamp: 'Just now',
       text: '',
@@ -304,7 +304,7 @@ export function threadRoutes(ctx: AppContext) {
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: RUNNERS[next].name,
+      senderName: (await ctx.runners.runner(next)).name,
       runnerId: next,
       timestamp: 'Just now',
       text: '',
@@ -322,7 +322,7 @@ export function threadRoutes(ctx: AppContext) {
             runnerId: next,
             handoffNote: task.handoffNote
               ? { ...task.handoffNote, switchedTo: next }
-              : { fromRunner: prev, quotaRemaining: RUNNERS[prev].quotaRemaining, summary: `Handed off from ${RUNNERS[prev].name} to ${RUNNERS[next].name}.`, switchedTo: next },
+              : { fromRunner: prev, quotaRemaining: RUNNERS[prev].quotaRemaining, summary: `Handed off from ${(await ctx.runners.runner(prev)).name} to ${(await ctx.runners.runner(next)).name}.`, switchedTo: next },
           })
         );
       }
@@ -334,7 +334,7 @@ export function threadRoutes(ctx: AppContext) {
       runner: next,
       mode: thread.worktreePath ? 'task' : 'chat',
       taskId: thread.linkedTaskId,
-      prompt: `You are taking over this thread from ${RUNNERS[prev].name}${thread.branch ? ` on branch ${thread.branch}` : ''}. Here is the conversation so far:\n${transcript(thread, 20)}\n\nPick up exactly where it stopped. Start with one sentence confirming what you are continuing.`,
+      prompt: `You are taking over this thread from ${(await ctx.runners.runner(prev)).name}${thread.branch ? ` on branch ${thread.branch}` : ''}. Here is the conversation so far:\n${transcript(thread, 20)}\n\nPick up exactly where it stopped. Start with one sentence confirming what you are continuing.`,
     });
     return c.json({ changes });
   });
@@ -365,7 +365,7 @@ export function threadRoutes(ctx: AppContext) {
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: RUNNERS[runner].name,
+      senderName: (await ctx.runners.runner(runner)).name,
       runnerId: runner,
       timestamp: 'Just now',
       text: `Started working on ${task.id}: "${task.title}". Reading linked Context and Blueprints now.`,
@@ -403,7 +403,7 @@ export function threadRoutes(ctx: AppContext) {
     }
     const text = body.data.focus ? `About ${body.data.focus}: ${body.data.question}` : body.data.question;
     const human: ChatMessage = { id: uid('m'), role: 'human', senderName: body.data.author.name, senderHandle: body.data.author.handle, timestamp: 'Just now', text };
-    const agent: ChatMessage = { id: uid('m'), role: 'agent', senderName: RUNNERS[thread.runnerId].name, runnerId: thread.runnerId, timestamp: 'Just now', text: '', streaming: true };
+    const agent: ChatMessage = { id: uid('m'), role: 'agent', senderName: (await ctx.runners.runner(thread.runnerId)).name, runnerId: thread.runnerId, timestamp: 'Just now', text: '', streaming: true };
     changes.push(...(await appendMessages(ctx, thread.id, [human, agent], {}, origin)));
     streamReply(ctx, {
       threadId: thread.id,

@@ -154,7 +154,7 @@ describe('agent threads', () => {
     const th = snap.threads.find((x: { id: string }) => x.id === 'th-2');
     expect(th.runnerId).toBe('codex');
     expect(th.messages.find((m: { quotaWarning?: unknown }) => m.quotaWarning).quotaWarning.handedOffTo).toBe('codex');
-    expect(th.messages.at(-1)).toMatchObject({ runnerId: 'codex', senderName: 'Codex', streaming: false });
+    expect(th.messages.at(-1)).toMatchObject({ runnerId: 'codex', senderName: 'GPT-6.2 Sol', streaming: false });
     const task = snap.tasks.find((x: { id: string }) => x.id === 'T-41');
     expect(task.runnerId).toBe('codex');
     expect(task.handoffNote.switchedTo).toBe('codex');
