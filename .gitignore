@@ -2,6 +2,7 @@ node_modules/
 dist/
 data/
 .floorplan-build/
+launch-video/node_modules/
 .env
 .env.local
 *.db
@@ -9,3 +10,4 @@ data/
 *.db-shm
 .DS_Store
 Thumbs.db
+*.tsbuildinfo

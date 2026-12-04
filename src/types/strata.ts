@@ -7,7 +7,7 @@ export type ModuleId =
   | 'files'
   | 'feedback';
 
-export type ProjectId = 'teenyverse' | 'new-project';
+export type ProjectId = string;
 
 export type MemberId = 'anan' | 'jaime' | 'nuha';
 
@@ -63,6 +63,9 @@ export interface CanvasNode {
     excerpt: string;
     savedToFiles?: boolean;
   };
+  /** Served URL of the generated asset (HTML wireframe, SVG visual or file). */
+  assetUrl?: string;
+  status?: 'generating' | 'ready' | 'error';
   x: number;
   y: number;
   votes: number;
@@ -101,6 +104,14 @@ export interface DriveFileItem {
   updatedBy: string;
   syncState: 'synced' | 'syncing' | 'local';
   previewText?: string;
+  /** Bytes on disk for real uploads. */
+  size?: number;
+  mimeType?: string;
+  /** Path relative to the project's file store. */
+  storagePath?: string;
+  remoteId?: string;
+  remoteModified?: string;
+  localModified?: string;
 }
 
 export interface CloudMirrorConfig {
@@ -109,6 +120,10 @@ export interface CloudMirrorConfig {
   folderUrl: string;
   twoWayEnabled: boolean;
   lastSynced: string;
+  folderId?: string;
+  driveId?: string;
+  deltaToken?: string;
+  lastError?: string;
 }
 
 export interface ConnectorItem {
@@ -117,6 +132,9 @@ export interface ConnectorItem {
   category: 'Core' | 'Storage' | 'MCP' | 'Bridge';
   status: 'connected' | 'available';
   detail: string;
+  kind?: 'native' | 'mcp' | 'composio';
+  url?: string;
+  tools?: string[];
 }
 
 export interface ChatQuestionOption {
@@ -144,6 +162,7 @@ export interface ChatMessage {
     targetContextId?: string;
     unblocksTaskId?: string;
   };
+  streaming?: boolean;
   quotaWarning?: {
     remainingPercent: number;
     branch: string;
@@ -286,8 +305,83 @@ export interface Project {
   id: ProjectId;
   name: string;
   summary: string;
-  floorplanSlug: 'teenyverse' | 'canvas-forge';
+  floorplanSlug: string;
+  /** Set when the Floorplan was compiled at runtime (served by the Strata server). */
+  floorplanUrl?: string;
+  repoUrl?: string;
+  repoPath?: string;
   milestones: string[];
   isOnboarding: boolean;
   cloudMirror: CloudMirrorConfig;
+}
+
+export interface AgentRunnerStatus extends AgentRunner {
+  available: boolean;
+  backend: 'claude-cli' | 'codex-cli' | 'gemini-cli' | 'anthropic-api' | 'openai-api' | 'gemini-api' | 'local';
+}
+
+export type CollectionName =
+  | 'projects'
+  | 'boards'
+  | 'nodes'
+  | 'edges'
+  | 'roomMessages'
+  | 'files'
+  | 'connectors'
+  | 'threads'
+  | 'contextDocs'
+  | 'blueprints'
+  | 'tasks'
+  | 'feedback'
+  | 'themes';
+
+export interface CollectionMap {
+  projects: Project;
+  boards: CanvasBoard;
+  nodes: CanvasNode;
+  edges: CanvasEdge;
+  roomMessages: CanvasRoomMessage;
+  files: DriveFileItem;
+  connectors: ConnectorItem;
+  threads: AgentThread;
+  contextDocs: ContextDoc;
+  blueprints: BlueprintDoc;
+  tasks: TaskItem;
+  feedback: FeedbackItem;
+  themes: FeedbackTheme;
+}
+
+export type Change =
+  | { collection: CollectionName; op: 'upsert'; item: { id: string } }
+  | { collection: CollectionName; op: 'delete'; id: string };
+
+export type WorkspaceSnapshot = { [K in CollectionName]: CollectionMap[K][] } & {
+  members: Member[];
+  runners: AgentRunnerStatus[];
+  onboardingComplete: boolean;
+};
+
+export type ProviderKey = 'claude' | 'codex' | 'gemini' | 'github' | 'google' | 'microsoft';
+
+export interface ProviderStatus {
+  key: ProviderKey;
+  name: string;
+  connected: boolean;
+  /** How the connection is made: a detected CLI session, OAuth, or an API key. */
+  method: 'cli' | 'oauth' | 'api-key' | 'none';
+  cliDetected: boolean;
+  oauthConfigured: boolean;
+  detail: string;
+}
+
+export interface ClarifyQuestion {
+  id: string;
+  question: string;
+  options: string[];
+}
+
+export interface FinalizeBrief {
+  title: string;
+  summary: string;
+  scope: { title: string; note: string }[];
 }

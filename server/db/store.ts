@@ -1,0 +1,371 @@
+/* Repository layer: maps the frontend entity shapes in src/types/strata.ts onto SQLite rows. */
+import { asc, eq, inArray } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { Change, CollectionMap, CollectionName } from '../../src/types/strata';
+import type { Db } from './client';
+import * as s from './schema';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Row = Record<string, any>;
+
+/** Drop null/undefined values and internal columns so entities match the frontend types. */
+export function clean<T>(row: Row, drop: string[] = []): T {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v === null || v === undefined || k === 'sortOrder' || drop.includes(k)) continue;
+    out[k] = v;
+  }
+  return out as T;
+}
+
+interface ChildDesc {
+  table: SQLiteTable & Row;
+  fk: string;
+  key: string;
+  toRow: (child: Row, parentId: string, idx: number) => Row;
+  fromRow: (row: Row) => Row;
+}
+
+interface CollectionDesc {
+  table: SQLiteTable & Row;
+  /** New items sort before existing ones (boards that show newest first). */
+  prepend?: boolean;
+  toRow: (item: Row) => Row;
+  fromRow: (row: Row) => Row;
+  children?: ChildDesc[];
+  extraDrop?: string[];
+}
+
+const pick = (item: Row, keys: string[]) => {
+  const out: Row = {};
+  for (const k of keys) out[k] = item[k] ?? null;
+  return out;
+};
+
+const suggestionChild = (): ChildDesc => ({
+  table: s.docSuggestions as any,
+  fk: 'docId',
+  key: 'suggestions',
+  toRow: (c, docId, idx) => ({
+    ...pick(c, ['id', 'author', 'createdAt', 'beforeText', 'afterText', 'reason', 'status']),
+    docId,
+    sortOrder: idx,
+  }),
+  fromRow: (r) => clean(r, ['docId']),
+});
+
+const DESCS: Record<CollectionName, CollectionDesc> = {
+  projects: {
+    table: s.projects as any,
+    toRow: (p) =>
+      pick(p, [
+        'id',
+        'name',
+        'summary',
+        'floorplanSlug',
+        'floorplanUrl',
+        'repoUrl',
+        'repoPath',
+        'milestones',
+        'isOnboarding',
+        'cloudMirror',
+      ]),
+    fromRow: (r) => clean(r),
+  },
+  boards: {
+    table: s.canvasBoards as any,
+    toRow: (b) => pick(b, ['id', 'projectId', 'name', 'scope']),
+    fromRow: (r) => clean(r),
+  },
+  nodes: {
+    table: s.canvasNodes as any,
+    toRow: (n) =>
+      pick(n, [
+        'id',
+        'projectId',
+        'boardId',
+        'title',
+        'note',
+        'kind',
+        'authorId',
+        'generatedByModel',
+        'wireframeVariant',
+        'fileMeta',
+        'assetUrl',
+        'status',
+        'x',
+        'y',
+        'votes',
+        'milestone',
+      ]),
+    fromRow: (r) => clean(r),
+    children: [
+      {
+        table: s.canvasComments as any,
+        fk: 'nodeId',
+        key: 'comments',
+        toRow: (c, nodeId, idx) => ({ ...pick(c, ['id', 'authorId', 'authorName', 'text']), nodeId, sortOrder: idx }),
+        fromRow: (r) => clean(r, ['nodeId']),
+      },
+    ],
+  },
+  edges: {
+    table: s.canvasEdges as any,
+    toRow: (e) => ({ id: e.id, projectId: e.projectId, boardId: e.boardId, fromId: e.from, toId: e.to }),
+    fromRow: (r) => ({ id: r.id, projectId: r.projectId, boardId: r.boardId, from: r.fromId, to: r.toId }),
+  },
+  roomMessages: {
+    table: s.canvasRoomMessages as any,
+    toRow: (m) =>
+      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'createdNodeId']),
+    fromRow: (r) => clean(r),
+  },
+  files: {
+    table: s.driveFiles as any,
+    prepend: true,
+    toRow: (f) =>
+      pick(f, [
+        'id',
+        'projectId',
+        'parentId',
+        'name',
+        'kind',
+        'sizeLabel',
+        'updatedAt',
+        'updatedBy',
+        'syncState',
+        'previewText',
+        'size',
+        'mimeType',
+        'storagePath',
+        'remoteId',
+        'remoteModified',
+        'localModified',
+      ]),
+    // parentId null is meaningful (root folder), so restore it after clean().
+    fromRow: (r) => ({ ...clean<Row>(r), parentId: r.parentId ?? null }),
+  },
+  connectors: {
+    table: s.connectors as any,
+    toRow: (c) => pick(c, ['id', 'name', 'category', 'status', 'detail', 'kind', 'url', 'tools']),
+    fromRow: (r) => clean(r),
+  },
+  threads: {
+    table: s.agentThreads as any,
+    prepend: true,
+    toRow: (t) =>
+      pick(t, ['id', 'projectId', 'title', 'runnerId', 'linkedTaskId', 'branch', 'worktreePath', 'status', 'updatedAt']),
+    fromRow: (r) => clean(r),
+    children: [
+      {
+        table: s.chatMessages as any,
+        fk: 'threadId',
+        key: 'messages',
+        toRow: (m, threadId, idx) => ({
+          ...pick(m, [
+            'id',
+            'role',
+            'senderName',
+            'senderHandle',
+            'runnerId',
+            'timestamp',
+            'text',
+            'linkedTaskId',
+            'filesTouched',
+            'question',
+            'quotaWarning',
+            'streaming',
+          ]),
+          threadId,
+          sortOrder: idx,
+        }),
+        fromRow: (r) => clean(r, ['threadId']),
+      },
+    ],
+  },
+  contextDocs: {
+    table: s.contextDocs as any,
+    toRow: (d) => pick(d, ['id', 'projectId', 'section', 'title', 'updatedAt', 'updatedBy', 'summary', 'blocks']),
+    fromRow: (r) => clean(r),
+    children: [
+      suggestionChild(),
+      {
+        table: s.docComments as any,
+        fk: 'docId',
+        key: 'comments',
+        toRow: (c, docId, idx) => ({
+          ...pick(c, ['id', 'author', 'timestamp', 'quote', 'body', 'resolved']),
+          resolved: !!c.resolved,
+          docId,
+          sortOrder: idx,
+        }),
+        fromRow: (r) => clean(r, ['docId']),
+      },
+    ],
+  },
+  blueprints: {
+    table: s.blueprints as any,
+    toRow: (b) =>
+      pick(b, ['id', 'projectId', 'category', 'title', 'updatedAt', 'summary', 'files', 'body', 'mermaidDiagram']),
+    fromRow: (r) => clean(r),
+    children: [suggestionChild()],
+  },
+  tasks: {
+    table: s.tasks as any,
+    prepend: true,
+    toRow: (t) =>
+      pick(t, [
+        'id',
+        'projectId',
+        'title',
+        'milestone',
+        'status',
+        'assigneeId',
+        'dueDate',
+        'runnerId',
+        'description',
+        'checklist',
+        'comments',
+        'linkedContextId',
+        'linkedBlueprintId',
+        'blockedQuestion',
+        'branch',
+        'pr',
+        'handoffNote',
+        'startWeek',
+        'durationWeeks',
+      ]),
+    fromRow: (r) => clean(r),
+  },
+  feedback: {
+    table: s.feedbackItems as any,
+    prepend: true,
+    toRow: (f) =>
+      pick(f, ['id', 'projectId', 'reporter', 'createdAt', 'status', 'content', 'quote', 'themeId', 'linkedTaskId']),
+    fromRow: (r) => clean(r),
+  },
+  themes: {
+    table: s.feedbackThemes as any,
+    toRow: (t) => pick(t, ['id', 'projectId', 'title', 'brief', 'status', 'quotes', 'linkedTaskId']),
+    fromRow: (r) => clean(r),
+  },
+};
+
+export const COLLECTIONS = Object.keys(DESCS) as CollectionName[];
+export const isCollection = (name: string): name is CollectionName => name in DESCS;
+
+/** Fields that live only on the server and are never sent to browsers. */
+const SERVER_ONLY: Partial<Record<CollectionName, string[]>> = { threads: ['worktreePath'] };
+
+let orderCounter = 0;
+const nextOrder = () => Date.now() * 10 + (orderCounter++ % 10);
+
+export class Store {
+  constructor(readonly db: Db) {}
+
+  private async loadRows(name: CollectionName, ids?: string[]): Promise<Row[]> {
+    const d = DESCS[name];
+    const q = this.db.select().from(d.table as any);
+    const rows: Row[] = ids
+      ? await q.where(inArray((d.table as any).id, ids)).orderBy(asc((d.table as any).sortOrder))
+      : await q.orderBy(asc((d.table as any).sortOrder));
+    if (!rows.length) return [];
+    const items = rows.map((r) => d.fromRow(r));
+    for (const child of d.children ?? []) {
+      const parentIds = rows.map((r) => r.id as string);
+      const childRows: Row[] = await this.db
+        .select()
+        .from(child.table as any)
+        .where(inArray(child.table[child.fk], parentIds))
+        .orderBy(asc(child.table.sortOrder));
+      const grouped = new Map<string, Row[]>();
+      for (const cr of childRows) {
+        const list = grouped.get(cr[child.fk]) ?? [];
+        list.push(child.fromRow(cr));
+        grouped.set(cr[child.fk], list);
+      }
+      items.forEach((it) => (it[child.key] = grouped.get(it.id) ?? []));
+    }
+    return items;
+  }
+
+  /** Load a collection as sent to browsers. */
+  async all<K extends CollectionName>(name: K): Promise<CollectionMap[K][]> {
+    const drop = SERVER_ONLY[name] ?? [];
+    const rows = await this.loadRows(name);
+    return rows.map((r) => (drop.length ? clean(r, drop) : r)) as CollectionMap[K][];
+  }
+
+  /** Load one entity, including server-only fields. */
+  async get<K extends CollectionName>(name: K, id: string): Promise<(CollectionMap[K] & Row) | undefined> {
+    const [row] = await this.loadRows(name, [id]);
+    return row as (CollectionMap[K] & Row) | undefined;
+  }
+
+  async save<K extends CollectionName>(name: K, item: CollectionMap[K] | Row): Promise<void> {
+    const d = DESCS[name];
+    const entity = item as Row;
+    const row = d.toRow(entity);
+    // Keep server-only columns when a browser sends the entity back without them.
+    for (const k of SERVER_ONLY[name] ?? []) if (row[k] === null) delete row[k];
+    const { id: _id, ...updateSet } = row;
+    const stmts: any[] = [
+      this.db
+        .insert(d.table as any)
+        .values({ ...row, sortOrder: d.prepend ? -nextOrder() : nextOrder() })
+        .onConflictDoUpdate({ target: (d.table as any).id, set: updateSet }),
+    ];
+    for (const child of d.children ?? []) {
+      const list: Row[] = Array.isArray(entity[child.key]) ? entity[child.key] : [];
+      stmts.push(this.db.delete(child.table as any).where(eq(child.table[child.fk], entity.id)));
+      list.forEach((c, idx) => {
+        stmts.push(this.db.insert(child.table as any).values(child.toRow(c, entity.id, idx)));
+      });
+    }
+    await this.db.batch(stmts as [any, ...any[]]);
+  }
+
+  async remove(name: CollectionName, id: string): Promise<void> {
+    const d = DESCS[name];
+    const stmts: any[] = [this.db.delete(d.table as any).where(eq((d.table as any).id, id))];
+    for (const child of d.children ?? []) {
+      stmts.push(this.db.delete(child.table as any).where(eq(child.table[child.fk], id)));
+    }
+    await this.db.batch(stmts as [any, ...any[]]);
+  }
+
+  /** Apply a list of changes in order and return them with server-only fields stripped. */
+  async apply(changes: Change[]): Promise<Change[]> {
+    const out: Change[] = [];
+    for (const ch of changes) {
+      if (ch.op === 'upsert') {
+        await this.save(ch.collection, ch.item as Row);
+        const drop = SERVER_ONLY[ch.collection] ?? [];
+        out.push(drop.length ? { ...ch, item: clean(ch.item as Row, drop) } : ch);
+      } else {
+        await this.remove(ch.collection, ch.id);
+        out.push(ch);
+      }
+    }
+    return out;
+  }
+
+  async getSetting<T>(key: string): Promise<T | undefined> {
+    const [row] = await this.db.select().from(s.settings).where(eq(s.settings.key, key));
+    return row ? (row.value as T) : undefined;
+  }
+
+  async setSetting(key: string, value: unknown): Promise<void> {
+    await this.db
+      .insert(s.settings)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: s.settings.key, set: { value } });
+  }
+}
+
+export const upsert = <K extends CollectionName>(collection: K, item: CollectionMap[K] | Row): Change => ({
+  collection,
+  op: 'upsert',
+  item: item as { id: string },
+});
+export const del = (collection: CollectionName, id: string): Change => ({ collection, op: 'delete', id });
