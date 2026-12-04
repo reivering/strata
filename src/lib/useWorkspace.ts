@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MEMBERS } from './members';
 import { RUNNERS } from './runners';
 import type {
   AgentModelId,
@@ -72,7 +71,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
   const colsRef = useRef(cols);
   const [status, setStatus] = useState<SyncStatus>('loading');
   const statusRef = useRef<SyncStatus>('loading');
-  const [members, setMembers] = useState<Record<MemberId, Member>>(MEMBERS);
+  const [members, setMembers] = useState<Record<MemberId, Member>>({});
   const [runners, setRunners] = useState<Record<AgentModelId, AgentRunner & Partial<AgentRunnerStatus>>>(RUNNERS);
   const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(null);
   const [cursors, setCursors] = useState<Cursor[]>([]);
@@ -96,7 +95,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
       const next = {} as Record<CollectionName, unknown[]>;
       for (const k of Object.keys(EMPTY) as CollectionName[]) next[k] = snap[k] ?? [];
       replace(next as Collections);
-      if (snap.members?.length) setMembers(Object.fromEntries(snap.members.map((m) => [m.id, m])) as Record<MemberId, Member>);
+      setMembers(Object.fromEntries((snap.members ?? []).map((m) => [m.id, m])));
       if (snap.runners?.length) setRunners(Object.fromEntries(snap.runners.map((r) => [r.id, r])) as Record<AgentModelId, AgentRunnerStatus>);
       setOnboardingComplete(!!snap.onboardingComplete);
       statusRef.current = 'live';
@@ -131,7 +130,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
         attempts = 0;
       };
       ws.onmessage = (ev) => {
-        let msg: { type: string; changes?: Change[]; origin?: string; cursors?: Cursor[]; boardId?: string; text?: string };
+        let msg: { type: string; changes?: Change[]; origin?: string; cursors?: Cursor[]; boardId?: string; text?: string; members?: Member[] };
         try {
           msg = JSON.parse(String(ev.data));
         } catch {
@@ -140,6 +139,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
         if (msg.type === 'changes' && msg.origin !== clientId) apply(msg.changes);
         else if (msg.type === 'presence' && msg.boardId === boardId) setCursors((msg.cursors ?? []).filter((c) => c.clientId !== clientId));
         else if (msg.type === 'notice' && msg.text) noticeRef.current(msg.text);
+        else if (msg.type === 'members' && msg.members) setMembers(Object.fromEntries(msg.members.map((m) => [m.id, m])));
       };
       ws.onclose = () => {
         if (socketRef.current === ws) socketRef.current = null;

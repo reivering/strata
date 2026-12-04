@@ -9,7 +9,7 @@ export type ModuleId =
 
 export type ProjectId = string;
 
-export type MemberId = 'anan' | 'jaime' | 'nuha';
+export type MemberId = string;
 
 export type AgentModelId = 'claude-opus' | 'codex' | 'gemini' | 'fable';
 
@@ -19,6 +19,7 @@ export interface Member {
   handle: string;
   role: string;
   initials: string;
+  isOwner?: boolean;
 }
 
 export interface AgentRunner {

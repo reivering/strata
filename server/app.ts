@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Hono } from 'hono';
+import { Hono, type Context, type Next } from 'hono';
 import { AuthService, authRoutes } from './auth/oauth';
 import { loadConfig, type Config } from './config';
 import { openDb } from './db/client';
@@ -17,6 +17,7 @@ import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
 import { importRoutes } from './routes/import';
 import { feedbackApi, feedbackRoutes } from './routes/feedback';
+import { currentMember, memberRoutes, publicMemberRoutes } from './routes/members';
 
 export interface CreateOptions {
   config?: Partial<Config>;
@@ -96,6 +97,17 @@ export async function createApp(opts: CreateOptions = {}) {
   });
 
   app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode }));
+  app.route('/api', publicMemberRoutes(ctx));
+
+  // Everything else needs a signed-in member. OAuth callbacks are top-level same-site
+  // navigations, so the Lax session cookie still arrives with them.
+  const requireMember = async (c: Context, next: Next) => {
+    if (!(await currentMember(ctx, c))) return c.json({ error: 'Sign in to this workspace first' }, 401);
+    return next();
+  };
+  app.use('/api/*', requireMember);
+  app.use('/floorplans/*', requireMember);
+  app.route('/api', memberRoutes(ctx));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));

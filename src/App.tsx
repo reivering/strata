@@ -10,6 +10,7 @@ import type {
   FeedbackItem,
   FinalizeBrief,
   GeneratedFileFormat,
+  Member,
   MemberId,
   ModuleId,
   Project,
@@ -25,6 +26,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ConnectorsModal } from './components/ConnectorsModal';
 import { ImportProjectModal } from './components/ImportProjectModal';
 import { OnboardingModal } from './components/OnboardingModal';
+import { PeopleModal } from './components/PeopleModal';
 import { NewProjectModal } from './components/NewProjectModal';
 import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
@@ -34,7 +36,6 @@ import { TasksView } from './components/modules/TasksView';
 import { FilesView } from './components/modules/FilesView';
 import { FeedbackView } from './components/modules/FeedbackView';
 import { api, post } from './lib/api';
-import { MEMBERS } from './lib/members';
 import { useWorkspace } from './lib/useWorkspace';
 
 const NATIVE_CONNECTORS: Record<string, ProviderKey> = {
@@ -45,18 +46,18 @@ const NATIVE_CONNECTORS: Record<string, ProviderKey> = {
 
 type WithChanges = { changes?: Change[] };
 
-export default function App() {
+export default function App({ me, onSignOut }: { me: Member; onSignOut: () => Promise<void> }) {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [projectId, setProjectId] = useState<ProjectId>('');
   const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
-  const [currentUserId, setCurrentUserId] = useState<MemberId>('jaime');
   const [commandOpen, setCommandOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importDriveUrl, setImportDriveUrl] = useState('');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [showGuideStrip, setShowGuideStrip] = useState(true);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
@@ -136,7 +137,7 @@ export default function App() {
   }, [ws.status]);
 
   const activeProject = projects.find((p) => p.id === projectId) || projects[0];
-  const currentUser = members[currentUserId] ?? MEMBERS[currentUserId] ?? Object.values(members)[0];
+  const currentUser = members[me.id] ?? me;
   const author = { name: currentUser.name, handle: currentUser.handle, memberId: currentUser.id };
 
   useEffect(() => {
@@ -291,7 +292,7 @@ export default function App() {
         title,
         note,
         kind,
-        authorId: currentUserId,
+        authorId: currentUser.id,
         x: spot.x,
         y: spot.y,
         votes: 1,
@@ -309,7 +310,7 @@ export default function App() {
     setCanvasNodes((prev) =>
       prev.map((n) =>
         n.id === nodeId
-          ? { ...n, comments: [...n.comments, { id: `cm-${Date.now()}`, authorId: currentUserId, authorName: currentUser.name, text }] }
+          ? { ...n, comments: [...n.comments, { id: `cm-${Date.now()}`, authorId: currentUser.id, authorName: currentUser.name, text }] }
           : n
       )
     );
@@ -403,7 +404,7 @@ export default function App() {
         answers,
         brief,
         author: currentUser.name,
-        assigneeId: currentUserId,
+        assigneeId: currentUser.id,
       });
       ws.apply(res.changes);
       setActiveModule('tasks');
@@ -643,7 +644,7 @@ export default function App() {
     setTasks((prev) =>
       prev.map((w) =>
         w.id === taskId
-          ? { ...w, comments: [...w.comments, { id: `tc-${Date.now()}`, authorId: currentUserId, timestamp: 'Just now', body }] }
+          ? { ...w, comments: [...w.comments, { id: `tc-${Date.now()}`, authorId: currentUser.id, timestamp: 'Just now', body }] }
           : w
       )
     );
@@ -701,8 +702,8 @@ export default function App() {
   const handleApprovePr = (taskId: string) => {
     setTasks((prev) =>
       prev.map((w) =>
-        w.id === taskId && w.pr && !w.pr.approvedBy.includes(currentUserId)
-          ? { ...w, pr: { ...w.pr, approvedBy: [...w.pr.approvedBy, currentUserId] } }
+        w.id === taskId && w.pr && !w.pr.approvedBy.includes(currentUser.id)
+          ? { ...w, pr: { ...w.pr, approvedBy: [...w.pr.approvedBy, currentUser.id] } }
           : w
       )
     );
@@ -720,7 +721,7 @@ export default function App() {
 
   const handleCreateTaskFromFeedback = async (item: FeedbackItem) => {
     const res = await call(() =>
-      post<{ taskId: string } & WithChanges>(`/api/feedback/${encodeURIComponent(item.id)}/create-task`, { assigneeId: currentUserId })
+      post<{ taskId: string } & WithChanges>(`/api/feedback/${encodeURIComponent(item.id)}/create-task`, { assigneeId: currentUser.id })
     );
     if (res) showNotice(`Created ${res.taskId} on the Tasks board`);
   };
@@ -773,6 +774,7 @@ export default function App() {
         }}
       />
       <NewProjectModal open={newProjectOpen} onClose={() => setNewProjectOpen(false)} onCreate={async (name) => void (await createProject(name))} />
+      <PeopleModal open={peopleOpen} onClose={() => setPeopleOpen(false)} me={currentUser} members={members} onSignOut={onSignOut} />
       {notice && (
         <div role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-32px)] px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">
           {notice}
@@ -833,9 +835,9 @@ export default function App() {
           if (mod === 'agents' || mod === 'canvas') setAgentDrawerOpen(false);
         }}
         counts={counts}
-        members={members}
         currentUser={currentUser}
-        onSwitchUser={setCurrentUserId}
+        onOpenPeople={() => setPeopleOpen(true)}
+        onSignOut={() => void onSignOut()}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />

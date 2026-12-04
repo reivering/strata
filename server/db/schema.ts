@@ -22,6 +22,25 @@ export const members = sqliteTable('members', {
   handle: text('handle').notNull(),
   role: text('role').notNull(),
   initials: text('initials').notNull(),
+  isOwner: integer('is_owner', { mode: 'boolean' }).notNull().default(false),
+});
+
+/** Browser sessions. Only the SHA-256 of the cookie value is stored. */
+export const sessions = sqliteTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  memberId: text('member_id').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+/** Invite links. Email invites are single use; plain link invites work until revoked. */
+export const invites = sqliteTable('invites', {
+  id: text('id').primaryKey(),
+  tokenHash: text('token_hash').notNull().unique(),
+  email: text('email'),
+  createdBy: text('created_by').notNull(),
+  createdAt: text('created_at').notNull(),
+  usedBy: text('used_by'),
+  revoked: integer('revoked', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const canvasBoards = sqliteTable('canvas_boards', {

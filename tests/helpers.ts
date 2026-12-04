@@ -20,9 +20,16 @@ export async function makeApp(opts: CreateOptions & { sample?: boolean } = {}) {
     },
     detectCli: opts.detectCli ?? (async () => ({ ok: false, version: '' })),
   });
-  if (opts.sample !== false) await loadSample(ctx.store, 'jaime');
+  // Sign in as the workspace owner, then load the fixture projects owned by that member.
+  const setup = await app.request('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Jaime', role: 'Product designer' }) });
+  const cookie = setup.headers.get('set-cookie')!.split(';')[0];
+  const owner = ((await setup.json()) as { member: { id: string } }).member;
+  if (opts.sample !== false) await loadSample(ctx.store, owner.id);
+  const signedIn = {
+    request: (input: string, init: RequestInit = {}) => app.request(input, { ...init, headers: { cookie, ...(init.headers as Record<string, string>) } }),
+  };
   const json = async (method: string, url: string, body?: unknown) => {
-    const res = await app.request(url, {
+    const res = await signedIn.request(url, {
       method,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -37,7 +44,10 @@ export async function makeApp(opts: CreateOptions & { sample?: boolean } = {}) {
     return { status: res.status, data, res };
   };
   return {
-    app,
+    app: signedIn,
+    raw: app,
+    owner,
+    cookie,
     ctx,
     dir,
     get: (url: string) => json('GET', url),

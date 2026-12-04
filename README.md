@@ -49,7 +49,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. Strata starts empty, with no premade projects. Setup then helps you connect your AI accounts and create your first project.
+Open **http://localhost:5173**. The first person to open a fresh Strata becomes its owner: enter your name and you are in. Strata starts empty, with no premade projects. Setup then helps you connect your AI accounts and create your first project.
 
 > **Windows:** if PowerShell says "running scripts is disabled on this system", type `npm.cmd` instead of `npm` (for example `npm.cmd install` and `npm.cmd run dev`). It is the same command without the blocked script wrapper.
 
@@ -75,6 +75,10 @@ A first session takes about ten minutes. The app shows the same four steps as a 
 <img src="docs/screenshots/setup.png" alt="Setup dialog detecting signed-in Claude and Codex CLIs" width="720" />
 
 On first launch Strata looks for the `claude`, `codex`, `gemini` and `gh` CLIs on your machine. Click **Use CLI session** for each one you are signed in to. No CLI? Paste an API key instead, or skip and use the local runner.
+
+### Invite your team
+
+Open your name at the bottom left, then **People and invites**. Create a link anyone can use until you revoke it, or enter an email address for a single-use invite. The owner can remove people. An email invite opens a ready-to-send draft in your own mail app.
 
 ### 2. Shape the idea on Canvas
 
@@ -186,7 +190,10 @@ No. Strata is free and open source. It uses AI subscriptions or API keys you alr
 Yes. Run it on one machine or server with Docker (or `npm run build` then `npm start`), set `HOST=0.0.0.0` and set `STRATA_PUBLIC_URL` to the address your team will open, for example `http://192.168.1.20:8787`. Strata only accepts edits from that address, so it must match. Everyone then sees the same Canvas, cursors and board in real time.
 
 **Something looks broken. How do I start fresh?**
-`npm run seed -- --reset` wipes the database and starts fresh.
+`npm run seed -- --reset` wipes the database. The next visit sets up a new owner.
+
+**I cleared my cookies and lost access.**
+There are no passwords, so your browser session is your sign-in. Run `npm run seed -- --invite` on the server to print a one-time invite link.
 
 ## Architecture
 

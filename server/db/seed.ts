@@ -1,6 +1,4 @@
-import { MEMBERS } from '../../src/lib/members';
 import type { ConnectorItem } from '../../src/types/strata';
-import { members } from './schema';
 import type { Store } from './store';
 
 const CONNECTORS: ConnectorItem[] = [
@@ -10,9 +8,8 @@ const CONNECTORS: ConnectorItem[] = [
   { id: 'conn-composio', name: 'Composio', category: 'Bridge', status: 'available', kind: 'composio', detail: 'Optional bridge to other SaaS tools. Set COMPOSIO_API_KEY to enable.' },
 ];
 
-/** Native connectors and the placeholder team exist on every install. Nothing else is premade. */
+/** Native connectors exist on every install. Nothing else is premade. */
 export async function ensureConnectors(store: Store): Promise<void> {
   const have = new Set((await store.all('connectors')).map((c) => c.id));
   for (const c of CONNECTORS) if (!have.has(c.id)) await store.save('connectors', c);
-  for (const m of Object.values(MEMBERS)) await store.db.insert(members).values(m).onConflictDoNothing();
 }

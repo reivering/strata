@@ -3,6 +3,7 @@ import { serve } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { attachStatic, createApp } from './app';
 import { loadDotEnv } from './config';
+import { memberForToken, tokenFromCookieHeader } from './auth/session';
 import { uid } from './util';
 
 loadDotEnv(process.cwd());
@@ -20,10 +21,11 @@ const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: proces
  *   /ws/canvas/:projectId/:boardId   workspace changes plus live cursors for that board
  */
 const wss = new WebSocketServer({ noServer: true });
-server.on('upgrade', (req, socket, head) => {
+server.on('upgrade', async (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const m = url.pathname.match(/^\/ws(?:\/canvas\/([^/]+)\/([^/]+))?\/?$/);
-  if (!m) {
+  // Live sync carries the whole workspace, so it needs a signed-in member like the API does.
+  if (!m || !(await memberForToken(ctx.store, tokenFromCookieHeader(req.headers.cookie)).catch(() => undefined))) {
     socket.destroy();
     return;
   }

@@ -1,4 +1,4 @@
-import type { Change } from '../src/types/strata';
+import type { Change, Member } from '../src/types/strata';
 
 export interface Socket {
   send(data: string): void;
@@ -25,7 +25,8 @@ export type ServerEvent =
   | { type: 'changes'; changes: Change[]; origin?: string }
   | { type: 'presence'; boardId: string; cursors: Presence[] }
   | { type: 'hello'; clientId: string }
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  | { type: 'members'; members: Member[] };
 
 /**
  * Broadcast hub. Every socket receives workspace changes; cursor presence only goes to
@@ -72,6 +73,10 @@ export class Hub {
     this.log.push(event);
     if (this.log.length > 200) this.log.shift();
     for (const c of this.clients) this.sendTo(c, event);
+  }
+
+  members(members: Member[]): void {
+    for (const c of this.clients) this.sendTo(c, { type: 'members', members });
   }
 
   notice(text: string): void {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, ArrowRight, X, Workflow, Download } from 'lucide-react';
 import type { ProviderKey, ProviderStatus } from '../types/strata';
+import { StrataMark } from './Welcome';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -131,27 +132,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         {/* Top bar with Strata mark + step dots */}
         <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-6 h-6 rounded-[6px] bg-accent flex items-center justify-center">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white" />
-                <path
-                  d="M2 8L8 10.5L14 8"
-                  stroke="white"
-                  strokeOpacity="0.8"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M2 11.2L8 13.7L14 11.2"
-                  stroke="white"
-                  strokeOpacity="0.55"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
+            <StrataMark />
             <span className="text-[14px] font-semibold text-primary">Strata setup</span>
             <span className="text-[12px] text-muted">· Step {step} of 3</span>
           </div>

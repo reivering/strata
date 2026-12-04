@@ -15,8 +15,11 @@ import {
   Download,
   Plug,
   Compass,
+  Users,
+  LogOut,
 } from 'lucide-react';
-import { Member, MemberId, ModuleId, Project, ProjectId } from '../types/strata';
+import { Member, ModuleId, Project, ProjectId } from '../types/strata';
+import { StrataMark } from './Welcome';
 
 interface SidebarProps {
   projects: Project[];
@@ -37,9 +40,9 @@ interface SidebarProps {
     unprocessedFeedback: number;
     connectedCount: number;
   };
-  members: Record<string, Member>;
   currentUser: Member;
-  onSwitchUser: (id: MemberId) => void;
+  onOpenPeople: () => void;
+  onSignOut: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -55,9 +58,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeModule,
   onSelectModule,
   counts,
-  members,
   currentUser,
-  onSwitchUser,
+  onOpenPeople,
+  onSignOut,
   theme,
   onToggleTheme,
 }) => {
@@ -121,27 +124,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-4 pb-3 relative">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-6 h-6 rounded-[6px] bg-accent flex items-center justify-center">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white" />
-                <path
-                  d="M2 8L8 10.5L14 8"
-                  stroke="white"
-                  strokeOpacity="0.8"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M2 11.2L8 13.7L14 11.2"
-                  stroke="white"
-                  strokeOpacity="0.55"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
+            <StrataMark />
             <span className="text-[14px] font-semibold text-primary">Strata</span>
           </div>
 
@@ -270,24 +253,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-[13px] text-primary truncate">{currentUser.name}</div>
             </div>
           </div>
-          <span className="text-[12px] text-muted">{currentUser.role}</span>
+          <span className="text-[12px] text-muted truncate ml-2">{currentUser.role}</span>
         </button>
 
         {userMenuOpen && (
           <div className="absolute left-3 right-3 bottom-[52px] z-30 bg-elevated border border-strong rounded-[10px] p-1 space-y-0.5">
-            {Object.values(members).map((m) => (
+            {(
+              [
+                [onOpenPeople, <Users key="i" className="w-4 h-4" strokeWidth={1.5} />, 'People and invites'],
+                [onSignOut, <LogOut key="i" className="w-4 h-4" strokeWidth={1.5} />, 'Sign out'],
+              ] as const
+            ).map(([run, icon, label]) => (
               <button
-                key={m.id}
+                key={label}
                 onClick={() => {
-                  onSwitchUser(m.id);
                   setUserMenuOpen(false);
+                  run();
                 }}
-                className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left cursor-pointer"
+                className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-secondary hover:text-primary cursor-pointer"
               >
-                <span className="text-[13px] text-primary">
-                  {m.name} <span className="text-muted">{m.handle}</span>
-                </span>
-                {m.id === currentUser.id && <Check className="w-4 h-4 text-secondary" strokeWidth={1.5} />}
+                {icon}
+                <span>{label}</span>
               </button>
             ))}
           </div>

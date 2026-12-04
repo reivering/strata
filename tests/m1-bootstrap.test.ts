@@ -9,7 +9,7 @@ describe('database, seed and workspace sync', () => {
     const { status, data } = await t.get('/api/workspace');
     expect(status).toBe(200);
     expect(data.projects.map((p: { id: string }) => p.id)).toEqual(['teenyverse', 'new-project']);
-    expect(data.members).toHaveLength(3);
+    expect(data.members).toMatchObject([{ name: 'Jaime', isOwner: true }]);
     expect(data.tasks.length).toBeGreaterThanOrEqual(5);
     expect(data.threads[0].messages.length).toBeGreaterThan(0);
     expect(data.contextDocs.some((d: { suggestions: unknown[] }) => d.suggestions.length > 0)).toBe(true);

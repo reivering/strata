@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-
-const inputClass =
-  'w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary placeholder:text-muted outline-none focus:border-strong';
+import { inputClass } from './Welcome';
 
 export const NewProjectModal: React.FC<{ open: boolean; onClose: () => void; onCreate: (name: string) => Promise<void> }> = ({ open, onClose, onCreate }) => {
   const [name, setName] = useState('');
