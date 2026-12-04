@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { runnerState } from '../../lib/runners';
 import {
   Plus,
   ArrowUp,
@@ -163,7 +164,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                   <div className="mt-3 p-3.5 rounded-[12px] bg-surface border border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="text-[13px] text-primary font-medium">
-                        {msg.quotaWarning.remainingPercent}% usage remaining on Claude Opus
+                        Usage limit reached on {(msg.runnerId && runners[msg.runnerId]?.name) || 'this model'}
                       </div>
                       <div className="text-[12px] text-muted">
                         {msg.quotaWarning.testsStatus} on <span className="font-mono">{msg.quotaWarning.branch}</span>
@@ -221,7 +222,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                 className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline flex items-center gap-1.5 text-[12px] text-primary cursor-pointer"
               >
                 <span>{currentRunner.name}</span>
-                <span className="text-muted font-mono tabular-nums">{currentRunner.quotaRemaining}%</span>
+                <span className="text-muted hidden sm:inline">{runnerState(currentRunner)}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
               </button>
 
@@ -238,7 +239,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                       className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12px] cursor-pointer"
                     >
                       <span className="text-primary">{r.name}</span>
-                      <span className="font-mono tabular-nums text-muted">{r.quotaRemaining}% left</span>
+                      <span className="text-muted">{runnerState(r)}</span>
                     </button>
                   ))}
                 </div>

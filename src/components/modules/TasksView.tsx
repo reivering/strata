@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { runnerState } from '../../lib/runners';
 import {
   Kanban,
   Table2,
@@ -524,7 +525,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 >
                   {Object.values(runners).map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.name} ({r.quotaRemaining}%)
+                      {r.name} ({runnerState(r)})
                     </option>
                   ))}
                 </select>
@@ -548,7 +549,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <div className="text-[13px] font-medium text-primary">
                     {activeTask.handoffNote.switchedTo
                       ? `Handed over to ${runners[activeTask.handoffNote.switchedTo]?.name}`
-                      : `Claude Opus at ${activeTask.handoffNote.quotaRemaining}% usage`}
+                      : `${runners[activeTask.handoffNote.fromRunner]?.name ?? 'The agent'} hit its usage limit`}
                   </div>
                   <div className="text-[12px] text-muted">{activeTask.handoffNote.summary}</div>
                 </div>
