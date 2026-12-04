@@ -51,6 +51,8 @@ npm run dev
 
 Open **http://localhost:5173**. The first run creates a local database with a sample workspace so you can click around straight away.
 
+> **Windows:** if PowerShell says "running scripts is disabled on this system", type `npm.cmd` instead of `npm` (for example `npm.cmd install` and `npm.cmd run dev`). It is the same command without the blocked script wrapper.
+
 > **No AI account yet?** Run `STRATA_RUNNERS=local npm run dev` (PowerShell: `$env:STRATA_RUNNERS="local"; npm run dev`). Strata uses a built-in local runner and makes no external calls, which is handy for a first look.
 
 ### Run with Docker
