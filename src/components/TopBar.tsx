@@ -13,6 +13,7 @@ interface TopBarProps {
   onSwitchToOngoing: () => void;
   /** Opens the sidebar on narrow screens. */
   onOpenNav?: () => void;
+  onRename: (name: string) => void;
 }
 
 const TITLES: Record<ModuleId, string> = {
@@ -35,7 +36,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenImportProject,
   onSwitchToOngoing,
   onOpenNav,
+  onRename,
 }) => {
+  const save = (el: HTMLInputElement) => {
+    const name = el.value.trim().slice(0, 80);
+    if (name && name !== project.name) onRename(name);
+    else el.value = project.name;
+  };
+
   return (
     <header className="h-12 shrink-0 border-b border-hairline bg-canvas px-6 max-md:px-3 flex items-center justify-between gap-4">
       <div className="flex items-center gap-2 text-[13px] min-w-0">
@@ -44,7 +52,22 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Menu className="w-4 h-4" strokeWidth={1.5} />
           </button>
         )}
-        <span className="text-muted truncate max-md:hidden">{project.name}</span>
+        <input
+          key={project.id + project.name}
+          defaultValue={project.name}
+          aria-label="Rename project"
+          title="Rename project"
+          maxLength={80}
+          onBlur={(e) => save(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              e.currentTarget.value = project.name;
+              e.currentTarget.blur();
+            }
+          }}
+          className="max-md:hidden min-w-0 w-[18ch] truncate bg-transparent text-muted hover:text-primary focus:text-primary rounded-[4px] px-1 -mx-1 outline-none focus:bg-subtle"
+        />
         <span className="text-muted max-md:hidden">/</span>
         <span className="font-medium text-primary">{TITLES[activeModule]}</span>
       </div>

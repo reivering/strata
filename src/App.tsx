@@ -1009,6 +1009,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
             selectProject('teenyverse');
             setActiveModule('tasks');
           }}
+          onRename={(name) => ws.setProjects((prev) => prev.map((p) => (p.id === activeProject.id ? { ...p, name } : p)))}
         />
 
 
