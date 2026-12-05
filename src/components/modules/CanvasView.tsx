@@ -19,6 +19,7 @@ import {
   PanelRight,
   FolderInput,
 } from 'lucide-react';
+import { confirmDialog } from '../../lib/confirm';
 import {
   AgentModelId,
   AgentRunner,
@@ -259,8 +260,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // People on this board right now: you plus everyone whose cursor is here.
   const onBoard = [currentUser.name, ...cursors.map((c) => c.name).filter((n) => n && n !== currentUser.name)];
 
-  const deleteNode = (node: CanvasNode) => {
-    if (!window.confirm(`Delete "${node.title}"?`)) return;
+  const deleteNode = async (node: CanvasNode) => {
+    if (!(await confirmDialog(`Delete "${node.title}"?`, 'Delete'))) return;
     onDeleteNode(node.id);
     setSelectedId(null);
   };
@@ -269,7 +270,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog') || document.querySelector('dialog[open]')) return;
       const node = nodes.find((n) => n.id === selectedId);
       if (node) {
         e.preventDefault();
@@ -566,8 +567,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
             {nodes.length > 0 && (
               <button
-                onClick={() => {
-                  if (window.confirm(`Remove all ${nodes.length} cards from this canvas?`)) onClearCanvas();
+                onClick={async () => {
+                  if (await confirmDialog(`Remove all ${nodes.length} cards from this canvas?`, 'Clear canvas')) onClearCanvas();
                 }}
                 className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-muted hover:text-primary transition-colors cursor-pointer"
               >

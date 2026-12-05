@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X, Check, Plug, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { confirmDialog } from '../lib/confirm';
 import { ConnectorItem } from '../types/strata';
 import { api, post } from '../lib/api';
 
@@ -61,7 +62,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
     setAppsError(null);
     try {
       if (app.status === 'connected') {
-        if (!window.confirm(`Disconnect ${app.name} from Composio?`)) return;
+        if (!(await confirmDialog(`Disconnect ${app.name} from Composio?`, 'Disconnect'))) return;
         await api(`/api/connectors/composio/apps/${app.slug}`, { method: 'DELETE' });
       } else {
         const { url } = await post<{ url: string }>(`/api/connectors/composio/apps/${app.slug}/connect`);
