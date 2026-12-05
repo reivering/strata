@@ -177,7 +177,7 @@ Or deploy in one click:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/vapourdeus/strata)
 
-The server prints a one-time claim link on first start, so only you can create the owner account. See [docs/deploy.md](docs/deploy.md) for updates, backups and other hosts.
+The server prints a one-time claim link on first start, so only you can create the owner account. Add `SMTP_*` to `deploy/.env` to email invites, and `AI_CLIS=true` so each teammate can sign in with ChatGPT or their Claude subscription. See [docs/deploy.md](docs/deploy.md) for AI accounts on a server, email, installing the app, updates, backups, other hosts and troubleshooting.
 
 ## What's inside
 
