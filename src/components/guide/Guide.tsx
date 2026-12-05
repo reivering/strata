@@ -43,8 +43,8 @@ export const TOURS: Tour[] = [
       {
         target: ['prompt'],
         title: 'Tell the AI your idea',
-        body: 'This bar is how you talk to the AI on the canvas. Describe what you want in plain words, for example a habit tracker for students.',
-        doThis: 'Type your idea and press Enter. A card appears on the canvas.',
+        body: 'This bar is how you talk to the AI on the canvas. Chat answers in Room chat; Note, Wireframe, Visual and File put a card on the canvas.',
+        doThis: 'Click Note, type your idea (for example a habit tracker for students) and press Enter. A card appears on the canvas.',
         done: (s, b) => s.nodes > b.nodes,
       },
       {

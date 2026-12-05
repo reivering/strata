@@ -219,7 +219,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Bottom generator composer state
   const [prompt, setPrompt] = useState('');
-  const [genKind, setGenKind] = useState<CanvasNodeKind>('wireframe');
+  // 'chat' asks the agent in Room chat; the other kinds make a card.
+  const [genKind, setGenKind] = useState<CanvasNodeKind | 'chat'>('chat');
   const [fileFormat, setFileFormat] = useState<GeneratedFileFormat>('pdf');
   const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
   const [listening, setListening] = useState(false);
@@ -409,7 +410,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const handlePromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
-    onGenerateCanvasCard(prompt.trim(), genKind, genModel, genKind === 'file' ? fileFormat : undefined);
+    if (genKind === 'chat') {
+      onSendRoomMessage(prompt.trim(), genModel);
+      setRoomOpen(true);
+    } else onGenerateCanvasCard(prompt.trim(), genKind, genModel, genKind === 'file' ? fileFormat : undefined);
     setPrompt('');
   };
 
@@ -422,7 +426,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       text.toLowerCase().includes('draft') ||
       text.toLowerCase().includes('wireframe') ||
       text.toLowerCase().includes('pdf');
-    onSendRoomMessage(text, mentionsAi ? genModel : undefined, mentionsAi ? genKind : undefined);
+    onSendRoomMessage(text, mentionsAi ? genModel : undefined, mentionsAi && genKind !== 'chat' ? genKind : undefined);
     setRoomInput('');
   };
 
@@ -898,9 +902,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={`Ask ${runners[genModel]?.name} to draft a ${
-                  genKind === 'file' ? fileFormat.toUpperCase() + ' file' : genKind
-                } on the canvas...`}
+                placeholder={
+                  genKind === 'chat'
+                    ? `Ask ${runners[genModel]?.name} anything about this canvas...`
+                    : `Ask ${runners[genModel]?.name} to draft a ${genKind === 'file' ? fileFormat.toUpperCase() + ' file' : genKind} on the canvas...`
+                }
                 className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
               />
 
@@ -916,6 +922,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <div className="flex items-center justify-between pt-1.5 border-t border-hairline relative flex-wrap gap-2">
               <div className="flex items-center gap-1" data-guide="kinds">
                 {[
+                  { id: 'chat', label: 'Chat', icon: <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} /> },
                   { id: 'note', label: 'Note', icon: <StickyNote className="w-3.5 h-3.5" strokeWidth={1.5} /> },
                   { id: 'wireframe', label: 'Wireframe', icon: <Layout className="w-3.5 h-3.5" strokeWidth={1.5} /> },
                   { id: 'visual', label: 'Visual', icon: <ImageIcon className="w-3.5 h-3.5" strokeWidth={1.5} /> },
@@ -924,7 +931,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <button
                     key={k.id}
                     type="button"
-                    onClick={() => setGenKind(k.id as CanvasNodeKind)}
+                    onClick={() => setGenKind(k.id as CanvasNodeKind | 'chat')}
                     className={`h-7 px-2.5 rounded-[6px] flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
                       genKind === k.id
                         ? 'bg-selected text-primary font-medium'

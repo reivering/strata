@@ -86,12 +86,14 @@ describe('personal AI accounts', () => {
     const { t, join } = await team({ detectCli: async () => ({ ok: true, version: '1' }), config: { runnerMode: 'auto' } });
     const ben = await join('Ben');
     expect((await req(t, 'POST', '/api/auth/claude/accounts', ben.cookie, { method: 'token', token: 'short' })).status).toBe(400);
-    const res = await req(t, 'POST', '/api/auth/claude/accounts', ben.cookie, { method: 'token', token: 'sk-ant-oat01-example-subscription-token' });
-    expect(accountsOf(res.data, 'claude')[0]).toMatchObject({ method: 'token', shared: false, keyHint: 'token ends oken' });
+    // The short code the browser shows during sign-in is not the token.
+    expect((await req(t, 'POST', '/api/auth/claude/accounts', ben.cookie, { method: 'token', token: 'AbCdEf123456-xyz789' })).data.error).toContain('sk-ant-oat');
+    const res = await req(t, 'POST', '/api/auth/claude/accounts', ben.cookie, { method: 'token', token: 'sk-ant-oat01-example-subscription-token-for-tests' });
+    expect(accountsOf(res.data, 'claude')[0]).toMatchObject({ method: 'token', shared: false, keyHint: 'token ends ests' });
     const orch = new Orchestrator(t.ctx.auth, t.ctx.config);
     const [first, fallback] = await orch.candidates('claude-opus', ben.actor.id);
     expect(first.backend).toBe('claude-cli');
-    expect(first.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-example-subscription-token');
+    expect(first.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-example-subscription-token-for-tests');
     expect(first.env?.CLAUDE_CONFIG_DIR).toContain(path.join('ai-accounts', first.accountId!));
     // Nothing is shared yet, so the server's own CLI login is the fallback.
     expect(fallback).toEqual({ backend: 'claude-cli' });

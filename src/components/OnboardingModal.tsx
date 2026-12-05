@@ -295,8 +295,7 @@ const AiProviderRow: React.FC<{
         >
           {adding === 'token' && (
             <p className="text-[11.5px] text-muted leading-relaxed">
-              On your own computer, run <code className="font-mono text-primary">claude setup-token</code>, sign in, and paste the token it prints. It runs on your
-              Claude plan.
+              On your own computer, run <code className="font-mono text-primary">claude setup-token</code>. Sign in, paste the code from the browser back into the terminal, then paste the long token it prints here (it starts with <code className="font-mono text-primary">sk-ant-oat</code>). It runs on your Claude plan.
             </p>
           )}
           <div className="flex gap-2">
