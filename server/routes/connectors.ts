@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ConnectorItem, Project, TaskItem } from '../../src/types/strata';
 import { commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
+import { requireOwner } from '../access/routes';
 import { ComposioBridge } from '../integrations/composio';
 import { GitHubClient, parseRepo } from '../integrations/github';
 import { McpClient } from '../integrations/mcpClient';
@@ -15,6 +16,12 @@ const NATIVE: Record<string, { provider: 'github' | 'google' | 'microsoft'; deta
 };
 
 /** Keep native connector rows in step with real credentials (status is never just a toggle). */
+/** A key in .env wins; otherwise the one the owner pasted in Connectors. */
+async function composioKey(ctx: AppContext): Promise<{ key?: string; fromEnv: boolean }> {
+  if (ctx.config.env.COMPOSIO_API_KEY) return { key: ctx.config.env.COMPOSIO_API_KEY, fromEnv: true };
+  return { key: (await ctx.auth.credential('composio'))?.accessToken ?? undefined, fromEnv: false };
+}
+
 export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
   const status = await ctx.auth.status();
   const rows = await ctx.store.all('connectors');
@@ -28,8 +35,13 @@ export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
       const ready = s.connected || !!s.syncFolder;
       next = { ...row, kind: 'native', status: ready ? 'connected' : 'available', detail: s.syncFolder && !s.connected ? s.detail : s.connected ? `${native.detail}. ${s.detail}.` : `${native.detail}. ${s.detail}` };
     } else if (row.id === 'conn-composio') {
-      const on = !!ctx.config.env.COMPOSIO_API_KEY;
-      next = { ...row, kind: 'composio', status: on ? 'connected' : 'available', detail: on ? 'Composio bridge active via COMPOSIO_API_KEY' : 'Optional: set COMPOSIO_API_KEY in .env for 1-click OAuth to 250+ SaaS apps' };
+      const { key, fromEnv } = await composioKey(ctx);
+      next = {
+        ...row,
+        kind: 'composio',
+        status: key ? 'connected' : 'available',
+        detail: key ? `Composio bridge active${fromEnv ? ' via COMPOSIO_API_KEY' : ''}` : 'Optional: add a Composio API key for 1-click OAuth to 250+ SaaS apps',
+      };
     }
     if (next && (next.status !== row.status || next.detail !== row.detail || next.kind !== row.kind)) changes.push(upsert('connectors', next));
   }
@@ -107,8 +119,31 @@ export function connectorRoutes(ctx: AppContext) {
     return c.json({ changes: await commit(ctx, [del('connectors', row.id)], c.req.header('x-strata-client')) });
   });
 
+  /** Paste a Composio API key. It is checked against Composio before it is saved. */
+  app.post('/connectors/composio/key', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can add the Composio key' }, 403);
+    if ((await composioKey(ctx)).fromEnv) return c.json({ error: 'COMPOSIO_API_KEY is set in .env. Change it there.' }, 409);
+    const body = z.object({ apiKey: z.string().trim().min(8).max(500) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Paste your Composio API key' }, 400);
+    try {
+      await new ComposioBridge(body.data.apiKey, ctx.fetch).toolkits(1);
+    } catch (e) {
+      return c.json({ error: `Composio did not accept that key: ${(e as Error).message}` }, 400);
+    }
+    await ctx.auth.saveCredential('composio', { method: 'api-key', accessToken: body.data.apiKey, refreshToken: null, expiresAt: null, account: null });
+    await refreshNativeConnectors(ctx);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/connectors/composio/key', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can remove the Composio key' }, 403);
+    await ctx.auth.disconnect('composio');
+    await refreshNativeConnectors(ctx);
+    return c.json({ ok: true });
+  });
+
   app.get('/connectors/composio/toolkits', async (c) => {
-    const bridge = new ComposioBridge(ctx.config.env.COMPOSIO_API_KEY, ctx.fetch);
+    const bridge = new ComposioBridge((await composioKey(ctx)).key, ctx.fetch);
     if (!bridge.enabled) return c.json({ enabled: false, toolkits: [] });
     try {
       return c.json({ enabled: true, toolkits: await bridge.toolkits() });
