@@ -130,7 +130,6 @@ export function ModelMenu({
                   <button
                     key={p.runnerId}
                     type="button"
-                    onMouseEnter={() => setFocus(p.runnerId)}
                     onClick={() => setFocus(p.runnerId)}
                     className={`w-full h-10 px-2.5 rounded-[6px] flex items-center justify-between text-left cursor-pointer ${focus === p.runnerId ? 'bg-subtle' : 'hover-surface'}`}
                   >
