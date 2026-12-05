@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { X, Check, Plug, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConnectorItem } from '../types/strata';
+import { api, post } from '../lib/api';
+import { confirmDialog } from '../lib/confirm';
+
+type ComposioApp = { slug: string; name: string; status: 'connected' | 'pending' | 'available' };
 
 interface ConnectorsModalProps {
   open: boolean;
@@ -31,6 +35,46 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   const [composioKey, setComposioKey] = useState('');
   const [composioBusy, setComposioBusy] = useState(false);
   const [composioError, setComposioError] = useState<string | null>(null);
+  const [apps, setApps] = useState<ComposioApp[]>([]);
+  const [appsError, setAppsError] = useState<string | null>(null);
+  const [appBusy, setAppBusy] = useState<string | null>(null);
+  const composioOn = connectors.some((c) => c.kind === 'composio' && c.status === 'connected');
+
+  const loadApps = useCallback(() => {
+    api<{ apps: ComposioApp[]; error?: string }>('/api/connectors/composio/apps')
+      .then((r) => {
+        setApps(r.apps);
+        setAppsError(r.error ?? null);
+      })
+      .catch((e: Error) => setAppsError(e.message));
+  }, []);
+
+  // Load the apps when Composio is on, and again when you come back from a sign-in tab.
+  useEffect(() => {
+    if (!open || !composioOn) return;
+    loadApps();
+    window.addEventListener('focus', loadApps);
+    return () => window.removeEventListener('focus', loadApps);
+  }, [open, composioOn, loadApps]);
+
+  const appAction = async (app: ComposioApp) => {
+    setAppBusy(app.slug);
+    setAppsError(null);
+    try {
+      if (app.status === 'connected') {
+        if (!(await confirmDialog(`Disconnect ${app.name} from Composio?`, 'Disconnect'))) return;
+        await api(`/api/connectors/composio/apps/${app.slug}`, { method: 'DELETE' });
+      } else {
+        const { url } = await post<{ url: string }>(`/api/connectors/composio/apps/${app.slug}/connect`);
+        window.open(url, '_blank', 'noopener');
+      }
+      loadApps();
+    } catch (e) {
+      setAppsError((e as Error).message);
+    } finally {
+      setAppBusy(null);
+    }
+  };
   const [mcpToken, setMcpToken] = useState('');
 
   useEffect(() => {
@@ -188,6 +232,36 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
             );
           })}
         </div>
+
+        {composioOn && (
+          <div className="p-4 rounded-[12px] bg-surface border border-hairline space-y-3">
+            <div>
+              <div className="text-[13px] font-medium text-primary">Apps through Composio</div>
+              <p className="text-[12px] text-secondary mt-0.5">Connect each app with its own sign-in page. Connections are shared by this workspace.</p>
+            </div>
+            {apps.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {apps.map((a) => (
+                  <div key={a.slug} className="h-11 px-3 rounded-[8px] bg-canvas border border-hairline flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] text-primary truncate">{a.name}</span>
+                    <button
+                      onClick={() => void appAction(a)}
+                      disabled={appBusy === a.slug}
+                      className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+                        a.status === 'connected' ? 'bg-subtle text-primary border border-hairline hover:border-strong' : 'btn-primary'
+                      }`}
+                    >
+                      {a.status === 'connected' && <Check className="w-3 h-3" strokeWidth={1.5} />}
+                      <span>{a.status === 'connected' ? 'Connected' : a.status === 'pending' ? 'Finish sign-in' : 'Connect'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {apps.length === 0 && !appsError && <p className="text-[12px] text-muted">Loading apps</p>}
+            {appsError && <p className="text-[12px] text-secondary">{appsError}</p>}
+          </div>
+        )}
 
         <form onSubmit={handleAddMcp} className="p-4 rounded-[12px] bg-surface border border-hairline space-y-2.5">
           <div className="flex items-center gap-2 text-[13px] font-medium text-primary">
