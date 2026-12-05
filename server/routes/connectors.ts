@@ -4,7 +4,7 @@ import type { ConnectorItem, Project, TaskItem } from '../../src/types/strata';
 import { commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
 import { requireOwner } from '../access/routes';
-import { ComposioBridge } from '../integrations/composio';
+import { COMPOSIO_APPS, ComposioBridge } from '../integrations/composio';
 import { GitHubClient, parseRepo } from '../integrations/github';
 import { McpClient } from '../integrations/mcpClient';
 import { uid } from '../util';
@@ -140,6 +140,47 @@ export function connectorRoutes(ctx: AppContext) {
     await ctx.auth.disconnect('composio');
     await refreshNativeConnectors(ctx);
     return c.json({ ok: true });
+  });
+
+  /** GitHub, GitLab, Slack, Google Drive and more, connected through Composio's sign-in pages. */
+  app.get('/connectors/composio/apps', async (c) => {
+    const bridge = new ComposioBridge((await composioKey(ctx)).key, ctx.fetch);
+    if (!bridge.enabled) return c.json({ enabled: false, apps: [] });
+    try {
+      const conns = await bridge.connections();
+      const apps = COMPOSIO_APPS.map((a) => {
+        const mine = conns.filter((x) => x.slug === a.slug);
+        const status = mine.some((x) => x.status === 'ACTIVE') ? 'connected' : mine.some((x) => x.status === 'INITIATED' || x.status === 'INITIALIZING') ? 'pending' : 'available';
+        return { ...a, status };
+      });
+      return c.json({ enabled: true, apps });
+    } catch (e) {
+      return c.json({ enabled: true, apps: [], error: (e as Error).message }, 502);
+    }
+  });
+
+  app.post('/connectors/composio/apps/:slug/connect', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can connect apps' }, 403);
+    const slug = c.req.param('slug');
+    if (!COMPOSIO_APPS.some((a) => a.slug === slug)) return c.json({ error: 'Unknown app' }, 404);
+    try {
+      const bridge = new ComposioBridge((await composioKey(ctx)).key, ctx.fetch);
+      const link = await bridge.connectLink(slug, `${ctx.config.publicUrl}/?connected=${encodeURIComponent(slug)}`);
+      return c.json({ url: link.url });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 502);
+    }
+  });
+
+  app.delete('/connectors/composio/apps/:slug', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can disconnect apps' }, 403);
+    try {
+      const bridge = new ComposioBridge((await composioKey(ctx)).key, ctx.fetch);
+      for (const conn of await bridge.connections()) if (conn.slug === c.req.param('slug')) await bridge.disconnect(conn.id);
+      return c.json({ ok: true });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 502);
+    }
   });
 
   app.get('/connectors/composio/toolkits', async (c) => {
