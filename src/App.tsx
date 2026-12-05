@@ -212,7 +212,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       openTasks: projTasks.filter((w) => w.status !== 'Done').length,
       filesCount: projFiles.filter((f) => f.kind !== 'folder').length,
       unprocessedFeedback: projFeedback.filter((f) => f.status === 'To process').length,
-      connectedCount: connectors.filter((c) => c.status === 'connected').length,
+      connectedCount: connectors.filter((c) => c.kind !== 'native' && c.status === 'connected').length,
     }),
     [projNodes, projThreads, projContextDocs, projTasks, projFiles, projFeedback, connectors]
   );
