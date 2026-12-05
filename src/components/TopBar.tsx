@@ -12,6 +12,7 @@ interface TopBarProps {
   onOpenImportProject: () => void;
   /** Opens the sidebar on narrow screens, where it is hidden. */
   onOpenMenu: () => void;
+  onRename: (name: string) => void;
 }
 
 const TITLES: Record<ModuleId, string> = {
@@ -33,14 +34,36 @@ export const TopBar: React.FC<TopBarProps> = ({
   onStartOnboardingDemo,
   onOpenImportProject,
   onOpenMenu,
+  onRename,
 }) => {
+  const save = (el: HTMLInputElement) => {
+    const name = el.value.trim().slice(0, 80);
+    if (name && name !== project.name) onRename(name);
+    else el.value = project.name;
+  };
+
   return (
     <header className="h-12 shrink-0 border-b border-hairline bg-canvas px-3 md:px-6 flex items-center justify-between gap-2 md:gap-4">
       <div className="flex items-center gap-2 text-[13px] min-w-0">
         <button onClick={onOpenMenu} aria-label="Open menu" className="lg:hidden w-8 h-8 -ml-1 rounded-[8px] flex items-center justify-center text-muted hover:text-primary hover-surface cursor-pointer">
           <Menu className="w-4 h-4" strokeWidth={1.5} />
         </button>
-        <span className="text-muted truncate hidden sm:inline">{project.name}</span>
+        <input
+          key={project.id + project.name}
+          defaultValue={project.name}
+          aria-label="Rename project"
+          title="Rename project"
+          maxLength={80}
+          onBlur={(e) => save(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              e.currentTarget.value = project.name;
+              e.currentTarget.blur();
+            }
+          }}
+          className="hidden sm:inline min-w-0 w-[18ch] truncate bg-transparent text-muted hover:text-primary focus:text-primary rounded-[4px] px-1 -mx-1 outline-none focus:bg-subtle"
+        />
         <span className="text-muted hidden sm:inline">/</span>
         <span className="font-medium text-primary">{TITLES[activeModule]}</span>
       </div>
