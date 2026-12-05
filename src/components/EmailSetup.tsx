@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmDialog } from '../lib/confirm';
 import { api, post } from '../lib/api';
 
 const inputClass =
@@ -135,8 +136,8 @@ export const EmailSetup: React.FC<{ isOwner: boolean; status: EmailStatus | null
           </form>
           {status.source === 'app' && (
             <button
-              onClick={() => {
-                if (!window.confirm('Stop sending email from Strata? You can still create invite links and send them yourself.')) return;
+              onClick={async () => {
+                if (!(await confirmDialog('Stop sending email from Strata? You can still create invite links and send them yourself.', 'Remove'))) return;
                 void run(async () => {
                   await api('/api/settings/email', { method: 'DELETE' });
                   onChanged();
