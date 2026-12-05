@@ -108,7 +108,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || e.key === '/')) {
         e.preventDefault();
         setCommandOpen((v) => !v);
       } else if (e.key === 'Escape') {
@@ -944,6 +944,11 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onSendRoomMessage={handleSendRoomMessage}
                 onClearCanvas={handleClearCanvas}
                 onDeleteNode={handleDeleteNode}
+                onCopyNode={(node, x, y) => {
+                  const id = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                  setCanvasNodes((prev) => [...prev, { ...node, id, projectId, boardId: activeBoard.id, x, y, votes: 1, comments: [] }]);
+                  return id;
+                }}
                 finalize={finalizeApi}
                 cursors={ws.cursors}
                 onCursorMove={(x, y) => ws.sendCursor(x, y, currentUser.name)}

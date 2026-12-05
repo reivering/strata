@@ -97,6 +97,7 @@ Your own accounts are used first, then accounts the owner shares with everyone (
 - Drag files (PDF, TXT, MD, CSV, HTML) straight onto the board.
 - Open **Room chat** to talk with your team. Type `@ai` to pull a model into the conversation.
 - Select a card to comment on it or delete it (the Delete key works too).
+- Figma shortcuts work: V move, H or hold Space to pan, scroll to pan, Ctrl/Cmd+scroll to zoom, +/- zoom, Shift+0/1/2 (100%, fit, selection), arrows nudge (Shift for 10), Ctrl/Cmd+C/X/V/D, Delete, Esc, N and Shift+N (next, previous card), T (new note), C (comment), Ctrl/Cmd+/ (search). Undo is not supported yet.
 - Everyone who opens the same Strata server sees each other's cursors and edits live (see [Can my team use it together?](#faq)).
 
 When the board feels right, click **Finalize design**. A frontier model asks you a few clarifying questions, writes a brief, then generates:
