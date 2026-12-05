@@ -19,7 +19,7 @@ import {
   PanelRight,
   FolderInput,
 } from 'lucide-react';
-import { figmaCommand, fitView, zoomAt, type View } from '../../lib/keybinds';
+import { figmaCommand, fitView, stepZoom, zoomAt, type View } from '../../lib/keybinds';
 import { confirmDialog } from '../../lib/confirm';
 import {
   AgentModelId,
@@ -62,6 +62,8 @@ interface CanvasViewProps {
   onSaveCardToFiles: (node: CanvasNode) => void;
   onSendRoomMessage: (text: string, askModel?: AgentModelId, generateKind?: CanvasNodeKind) => void;
   onClearCanvas: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onDeleteNode: (nodeId: string) => void;
   /** Add a copy at x, y and return its id. */
   onCopyNode: (node: CanvasNode, x: number, y: number) => string;
@@ -209,6 +211,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onClearCanvas,
   onDeleteNode,
   onCopyNode,
+  onUndo,
+  onRedo,
   finalize,
   cursors = [],
   onCursorMove,
@@ -362,9 +366,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       if (typeof cmd === 'object') {
         if (!node) return;
         onMoveNode(node.id, node.x + cmd.nudge[0], node.y + cmd.nudge[1]);
-      } else if (cmd === 'move' || cmd === 'hand') setTool(cmd);
-      else if (cmd === 'zoomIn') zoomTo(zoom * 2);
-      else if (cmd === 'zoomOut') zoomTo(zoom / 2);
+      } else if (cmd === 'undo') onUndo();
+      else if (cmd === 'redo') onRedo();
+      else if (cmd === 'move' || cmd === 'hand') setTool(cmd);
+      else if (cmd === 'zoomIn') zoomTo(stepZoom(zoom, 1));
+      else if (cmd === 'zoomOut') zoomTo(stepZoom(zoom, -1));
       else if (cmd === 'zoom100') zoomTo(1);
       else if (cmd === 'zoomFit') fit(nodes);
       else if (cmd === 'zoomSelection') fit(node ? [node] : nodes);
@@ -882,7 +888,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         >
           <button
             type="button"
-            onClick={() => zoomTo(zoom - 0.1)}
+            onClick={() => zoomTo(stepZoom(zoom, -1))}
             className="w-6 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
             title="Zoom out"
           >
@@ -890,18 +896,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setPan({ x: 0, y: 0 });
-              setZoom(1);
-            }}
+            onClick={() => zoomTo(1)}
             className="px-1.5 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
-            title="Reset pan and zoom"
+            title="Zoom to 100% (Shift+0)"
           >
             {Math.round(zoom * 100)}%
           </button>
           <button
             type="button"
-            onClick={() => zoomTo(zoom + 0.1)}
+            onClick={() => zoomTo(stepZoom(zoom, 1))}
             className="w-6 h-6 rounded-[5px] hover-surface hover:text-primary cursor-pointer"
             title="Zoom in"
           >

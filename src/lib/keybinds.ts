@@ -2,7 +2,7 @@
 export type CanvasCommand =
   | 'move' | 'hand' | 'text' | 'comment' | 'delete' | 'deselect' | 'next' | 'previous'
   | 'zoomIn' | 'zoomOut' | 'zoom100' | 'zoomFit' | 'zoomSelection'
-  | 'copy' | 'cut' | 'paste' | 'duplicate'
+  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'undo' | 'redo'
   | { nudge: [number, number] };
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
@@ -15,7 +15,9 @@ export function figmaCommand(e: Key): CanvasCommand | null {
   if (e.key === '+' || e.key === '=') return 'zoomIn';
   if (e.key === '-' || e.key === '_') return 'zoomOut';
   if (mod) {
+    if (letter === 'z') return e.shiftKey ? 'redo' : 'undo';
     if (e.shiftKey) return null;
+    if (letter === 'y') return 'redo';
     if (e.code === 'Digit0') return 'zoom100';
     return ({ c: 'copy', x: 'cut', v: 'paste', d: 'duplicate' } as const)[letter as 'c'] ?? null;
   }
@@ -40,6 +42,12 @@ export interface View {
 }
 
 export const clampZoom = (z: number) => Math.min(4, Math.max(0.1, z));
+
+const STOPS = [0.1, 0.25, 0.5, 1, 2, 4];
+
+/** The next stop up or down, shared by the +/- keys and the on-screen buttons. */
+export const stepZoom = (z: number, direction: 1 | -1) =>
+  direction === 1 ? (STOPS.find((s) => s > z + 0.001) ?? 4) : ([...STOPS].reverse().find((s) => s < z - 0.001) ?? 0.1);
 
 /** Zoom while keeping the surface point (px, py) where it is. */
 export function zoomAt(v: View, zoom: number, px: number, py: number): View {
