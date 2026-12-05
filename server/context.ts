@@ -1,11 +1,14 @@
 import type { Change } from '../src/types/strata';
 import type { AccessService } from './access/service';
 import type { ShareService } from './access/share';
+import type { AddressService } from './access/address';
 import type { AuthService } from './auth/oauth';
 import type { Config } from './config';
 import type { Store } from './db/store';
 import type { Hub } from './events';
 import type { Orchestrator } from './runners/orchestrator';
+import type { AccountPool } from './runners/accounts';
+import type { MailService } from './access/mail';
 
 export interface AppContext {
   config: Config;
@@ -14,7 +17,10 @@ export interface AppContext {
   auth: AuthService;
   access: AccessService;
   share: ShareService;
+  address: AddressService;
   runners: Orchestrator;
+  accounts: AccountPool;
+  mail: MailService;
   fetch: typeof fetch;
   /** Background jobs (generation, agent runs, syncs) so tests can await them. */
   jobs: Set<Promise<unknown>>;

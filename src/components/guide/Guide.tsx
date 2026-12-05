@@ -49,9 +49,9 @@ export const TOURS: Tour[] = [
       },
       {
         target: ['kinds'],
-        title: 'Choose what it makes',
-        body: 'Note is text. Wireframe is a screen layout. Visual is a diagram. File is a PDF or document you can download.',
-        doThis: 'Click Wireframe, then ask for the main screen of your app.',
+        title: 'Say what you want made',
+        body: 'There is nothing to pick. Ask for a note, a wireframe, a visual or a PDF in plain words. A question gets an answer in Room chat instead of a card.',
+        doThis: 'Ask for a wireframe of the main screen of your app.',
         done: (s, b) => s.nodes > b.nodes,
         manual: true,
       },
@@ -193,15 +193,15 @@ export const TOURS: Tour[] = [
     steps: [
       {
         target: ['share'],
-        title: 'Share and invite',
-        body: 'Strata runs on your computer. Switch to Team mode so others can join on the same Wi-Fi, through Tailscale, or with a public link.',
-        doThis: 'Click Share and invite.',
+        title: 'Open Settings',
+        body: 'Switch this Strata to Team, then set where your team opens it: over Tailscale or on a server.',
+        doThis: 'Click Settings.',
         done: (_s, _b, q) => q('share-modal'),
       },
       {
         target: ['share-modal'],
         title: 'Create an invite',
-        body: 'Pick how people reach you, then create an invite link and send it to a teammate.',
+        body: 'Under Team and invites, check the address, then create an invite link and send it to a teammate.',
         doThis: 'Create an invite link.',
         manual: true,
       },
@@ -360,6 +360,30 @@ export function Guide({
     return () => window.removeEventListener('keydown', esc);
   }, [menuOpen]);
 
+  // During a walkthrough: right arrow for next, left for back, Esc to leave. Typing is left alone.
+  useEffect(() => {
+    if (!tour) return;
+    const keys = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setTourId(null);
+        setFinished(false);
+        setRect(null);
+      } else if (e.key === 'ArrowRight' && !finished) {
+        e.preventDefault();
+        advance();
+      } else if (e.key === 'ArrowLeft' && !finished && stepIx > 0) {
+        e.preventDefault();
+        goStep(stepIx - 1);
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [tour, finished, stepIx, advance, goStep]);
+
   // Place the card beside the target, inside the window.
   const PAD = 6;
   const GAP = 12;
@@ -475,7 +499,7 @@ export function Guide({
                 </p>
               )}
               <div className="flex items-center justify-between pt-0.5">
-                <div className="flex gap-1">
+                <div className="flex gap-1" title="Arrow keys move between steps. Esc leaves the walkthrough.">
                   {tour.steps.map((_, i) => (
                     <span key={i} className={`h-1 w-4 rounded-full ${i <= stepIx ? 'bg-[var(--text-primary)]' : 'bg-subtle border border-hairline'}`} />
                   ))}

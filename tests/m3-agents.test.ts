@@ -130,7 +130,7 @@ describe('agent threads', () => {
     const t = await makeApp();
     const th = await thread(t, 'th-1');
     const msg = th.messages.find((m: { question?: unknown }) => m.question);
-    const res = await t.post('/api/threads/th-1/answer', { messageId: msg.id, optionId: 'non-lethal', author: { name: 'Nuha' } });
+    const res = await t.post('/api/threads/th-1/answer', { messageId: msg.id, optionId: 'non-lethal', author: { name: 'Nuha', memberId: 'nuha' } });
     expect(res.status).toBe(200);
     await t.settle();
     const snap = (await t.get('/api/workspace')).data;

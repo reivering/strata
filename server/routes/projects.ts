@@ -1,14 +1,37 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { CanvasBoard, Project } from '../../src/types/strata';
-import { brief, clarify, forge, loadBoard } from '../canvas/finalize';
+import { brief, checkPlan, clarify, draftPlan, forge, loadBoard, resetPreview, revisePlan } from '../canvas/finalize';
+import { del } from '../db/store';
+import { planImpact } from '../../src/lib/plan';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { compilePlan } from '../floorplan/compiler';
 import { uid } from '../util';
+import { INITIAL_CANVAS_BOARDS, INITIAL_CANVAS_EDGES, INITIAL_CANVAS_MESSAGES, INITIAL_CANVAS_NODES, INITIAL_PROJECTS } from '../../src/data/mockData';
 
 const modelId = z.enum(['claude-opus', 'codex', 'gemini', 'fable']).default('claude-opus');
 const answers = z.array(z.object({ question: z.string().max(300), answer: z.string().max(500) })).max(8).default([]);
+
+const briefShape = z.object({ title: z.string(), summary: z.string().max(4000), scope: z.array(z.object({ title: z.string(), note: z.string() })) });
+const planShape = z.object({
+  mode: z.enum(['setup', 'add', 'update']),
+  milestones: z.array(z.string().max(60)).max(16),
+  tasks: z
+    .array(
+      z.object({
+        key: z.string().max(60),
+        existingId: z.string().max(40).optional(),
+        title: z.string().max(120),
+        description: z.string().max(1000),
+        checklist: z.array(z.string().max(200)).max(12),
+        milestone: z.string().max(60),
+        locked: z.boolean().optional(),
+        lockReason: z.string().max(80).optional(),
+      })
+    )
+    .max(60),
+});
 
 const fail = (e: unknown) => ({ error: (e as Error).message, status: ((e as { status?: number }).status ?? 500) as 404 | 500 });
 
@@ -34,12 +57,34 @@ export function projectRoutes(ctx: AppContext) {
     return c.json({ project, board, thread, changes });
   });
 
+  /** The example canvas, only when someone asks for it. A fresh install starts empty. */
+  app.post('/example', async (c) => {
+    const id = 'new-project';
+    const existing = await ctx.store.get('projects', id);
+    if (existing) return c.json({ project: existing, changes: [] });
+    const pick = <T extends { projectId: string }>(items: T[]) => items.filter((x) => x.projectId === id);
+    const project = { ...INITIAL_PROJECTS.find((p) => p.id === id)!, name: 'Example canvas' };
+    const changes = await commit(
+      ctx,
+      [
+        upsert('projects', project),
+        ...pick(INITIAL_CANVAS_BOARDS).map((b) => upsert('boards', b)),
+        ...pick(INITIAL_CANVAS_NODES).map((n) => upsert('nodes', n)),
+        ...pick(INITIAL_CANVAS_EDGES).map((e) => upsert('edges', e)),
+        ...pick(INITIAL_CANVAS_MESSAGES).map((m) => upsert('roomMessages', m)),
+      ],
+      c.req.header('x-strata-client')
+    );
+    return c.json({ project, changes });
+  });
+
   app.post('/projects/:projectId/boards', async (c) => {
     const { name } = (await c.req.json().catch(() => ({}))) as { name?: string };
     const projectId = c.req.param('projectId');
     if (!name?.trim()) return c.json({ error: 'Name the canvas' }, 400);
     if (!(await ctx.store.get('projects', projectId))) return c.json({ error: 'Project not found' }, 404);
-    const board: CanvasBoard = { id: uid('brd'), projectId, name: name.trim().slice(0, 80), scope: 'feature' };
+    const project = (await ctx.store.get('projects', projectId)) as Project;
+    const board: CanvasBoard = { id: uid('brd'), projectId, name: name.trim().slice(0, 80), scope: project.isOnboarding ? 'initial' : 'feature' };
     const changes = await commit(ctx, [upsert('boards', board)], c.req.header('x-strata-client'));
     return c.json({ board, changes });
   });
@@ -73,15 +118,56 @@ export function projectRoutes(ctx: AppContext) {
     }
   });
 
-  /** Step 3: Context docs, a Floorplan Blueprint and milestone-grouped Tasks. */
+  /** Step 3: the model drafts the real milestones and tasks for the team to edit. */
+  app.post('/projects/:projectId/finalize/plan', async (c) => {
+    const body = z.object({ boardId: z.string(), modelId, brief: briefShape }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid request' }, 400);
+    try {
+      const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
+      const plan = await draftPlan(ctx, b, body.data.modelId, body.data.brief);
+      return c.json({ plan, impact: planImpact(plan, b.project, b.tasks, b.board.id, b.boardIds), boardIds: b.boardIds });
+    } catch (e) {
+      const f = fail(e);
+      return c.json({ error: f.error }, f.status);
+    }
+  });
+
+  /** The chat bar under the plan. */
+  app.post('/projects/:projectId/finalize/revise', async (c) => {
+    const body = z.object({ boardId: z.string(), modelId, plan: planShape, instruction: z.string().trim().min(1).max(1000) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid request' }, 400);
+    try {
+      const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
+      return c.json(await revisePlan(ctx, b, body.data.modelId, { ...body.data.plan, mode: b.mode }, body.data.instruction));
+    } catch (e) {
+      const f = fail(e);
+      return c.json({ error: f.error }, f.status);
+    }
+  });
+
+  /** Before anything is created the model re-reads the plan, including the team's edits. */
+  app.post('/projects/:projectId/finalize/check', async (c) => {
+    const body = z.object({ boardId: z.string(), modelId, plan: planShape }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid request' }, 400);
+    try {
+      const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
+      const plan = { ...body.data.plan, mode: b.mode };
+      return c.json({ issues: await checkPlan(ctx, b, body.data.modelId, plan), impact: planImpact(plan, b.project, b.tasks, b.board.id, b.boardIds) });
+    } catch (e) {
+      const f = fail(e);
+      return c.json({ error: f.error }, f.status);
+    }
+  });
+
+  /** Step 4: writes exactly the confirmed plan, plus Context and a Blueprint. */
   app.post('/projects/:projectId/finalize/forge', async (c) => {
     const body = z
       .object({
         boardId: z.string(),
-        modelId,
         projectName: z.string().max(80).default(''),
         answers,
-        brief: z.object({ title: z.string(), summary: z.string().max(4000), scope: z.array(z.object({ title: z.string(), note: z.string() })) }),
+        brief: briefShape,
+        plan: planShape,
         author: z.string().max(60).default('Teammate'),
         assigneeId: z.string().max(40).default('jaime'),
       })
@@ -90,12 +176,12 @@ export function projectRoutes(ctx: AppContext) {
     try {
       const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
       const res = await forge(ctx, b, {
-        modelId: body.data.modelId,
         name: body.data.projectName,
         brief: body.data.brief,
         answers: body.data.answers,
         author: body.data.author,
         assigneeId: body.data.assigneeId,
+        plan: body.data.plan,
       });
       const changes = await commit(ctx, res.changes, c.req.header('x-strata-client'));
       if (res.floorplan) {
@@ -110,11 +196,39 @@ export function projectRoutes(ctx: AppContext) {
           await commit(ctx, [upsert('projects', { ...latest, floorplanSlug: out.slug, floorplanUrl: out.url })]);
         });
       }
-      return c.json({ changes, createdTaskIds: res.createdTaskIds });
+      return c.json({ changes, createdTaskIds: res.createdTaskIds, impact: res.impact, flagged: res.flagged });
     } catch (e) {
       const f = fail(e);
       return c.json({ error: f.error }, f.status);
     }
+  });
+
+  /** Starting over is deliberate: show what goes, then delete only with an explicit confirm. */
+  app.get('/projects/:projectId/reset-plan', async (c) => {
+    const p = await resetPreview(ctx, c.req.param('projectId'));
+    return c.json({ tasks: p.tasks.map((t) => ({ id: t.id, title: t.title, status: t.status })), contextDocs: p.contextDocs.map((d) => d.title), blueprints: p.blueprints.map((d) => d.title) });
+  });
+
+  app.post('/projects/:projectId/reset-plan', async (c) => {
+    const projectId = c.req.param('projectId');
+    const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
+    if (body.confirm !== true) return c.json({ error: 'Confirm to reset the project plan' }, 400);
+    const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const p = await resetPreview(ctx, projectId);
+    const boards = (await ctx.store.all('boards')).filter((x) => x.projectId === projectId);
+    const changes = await commit(
+      ctx,
+      [
+        ...p.tasks.map((t) => del('tasks', t.id)),
+        ...p.contextDocs.map((d) => del('contextDocs', d.id)),
+        ...p.blueprints.map((d) => del('blueprints', d.id)),
+        ...boards.map((x) => upsert('boards', { ...x, scope: 'initial' as const, finalizedAt: undefined, finalizedHash: undefined })),
+        upsert('projects', { ...project, isOnboarding: true, milestones: [] }),
+      ],
+      c.req.header('x-strata-client')
+    );
+    return c.json({ changes, removed: { tasks: p.tasks.length, contextDocs: p.contextDocs.length, blueprints: p.blueprints.length } });
   });
 
   return app;

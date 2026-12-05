@@ -10,13 +10,16 @@ import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { kindFor, previewFor, writeStoredFile } from '../files/storage';
 import { mirrorAfterLocalChange } from '../integrations/mirror';
-import { uid } from '../util';
+import { tidyCopy, uid } from '../util';
+import { cardKind, inferIntent } from '../canvas/intent';
+import { extractJson, projectContext } from '../projectContext';
 
 const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
 const generateSchema = z.object({
   boardId: z.string(),
   prompt: z.string().min(1).max(2000),
-  kind: z.enum(['note', 'wireframe', 'visual', 'file']),
+  /** Leave out to let Strata work it out from the words. */
+  kind: z.enum(['note', 'wireframe', 'visual', 'file']).optional(),
   modelId: modelIds.default('claude-opus'),
   fileFormat: z.enum(['pdf', 'txt', 'md', 'csv', 'html']).optional(),
   authorName: z.string().max(60).default('Teammate'),
@@ -40,7 +43,9 @@ export function openSpot(existing: CanvasNode[]) {
 }
 
 /** Create a generated card immediately (status "generating") and fill it in the background. */
-export async function startGeneration(ctx: AppContext, projectId: string, input: z.infer<typeof generateSchema>, origin?: string) {
+export async function startGeneration(ctx: AppContext, projectId: string, raw: z.infer<typeof generateSchema>, origin?: string) {
+  const input = { ...raw, ...(raw.kind ? { kind: raw.kind } : cardKind(raw.prompt)) } as z.infer<typeof generateSchema> & { kind: CanvasNode['kind'] };
+  if (input.kind === 'file' && !input.fileFormat) input.fileFormat = 'pdf';
   const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
   const board = (await ctx.store.get('boards', input.boardId)) as CanvasBoard | undefined;
   if (!project || !board || board.projectId !== projectId) throw Object.assign(new Error('Board not found'), { status: 404 });
@@ -118,6 +123,63 @@ export async function startGeneration(ctx: AppContext, projectId: string, input:
   return { node, changes: out };
 }
 
+/**
+ * The AI answers in Room chat. A "thinking" message goes out at once so everyone sees it working;
+ * it never places a card itself, only suggests one for someone to add.
+ */
+export async function replyInRoom(ctx: AppContext, projectId: string, boardId: string, modelId: z.infer<typeof modelIds>, origin?: string) {
+  const runner = await ctx.runners.runner(modelId);
+  const pending: CanvasRoomMessage = {
+    id: uid('crm'),
+    projectId,
+    boardId,
+    senderName: runner.name,
+    senderType: 'agent',
+    modelId,
+    timestamp: 'Just now',
+    text: '',
+    status: 'thinking',
+  };
+  const changes = await commit(ctx, [upsert('roomMessages', pending)], origin);
+  background(ctx, 'Room chat reply', async () => {
+    let done: CanvasRoomMessage;
+    try {
+      const all = await ctx.store.all('roomMessages');
+      const history = all.filter((m) => m.boardId === boardId && m.id !== pending.id && m.status !== 'thinking').slice(-20);
+      const cards = (await ctx.store.all('nodes')).filter((n) => n.boardId === boardId);
+      const res = await ctx.runners.run({
+        runnerId: modelId,
+        system: await projectContext(ctx.store, projectId, { maxChars: 8_000 }),
+        prompt: `You are in the team's Room chat beside a design canvas. Answer the latest message in the chat, briefly and plainly, like a helpful teammate. Do not make a card. If a card would genuinely help (for example the answer is worth keeping on the canvas), suggest one.\n\nCards on the canvas:\n${cards.map((n) => `- [${n.kind}] ${n.title}: ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}\n\nChat so far:\n${history.map((m) => `${m.senderName}: ${m.text}`).join('\n')}\n\nReply with JSON only: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}`,
+        fallback: () =>
+          JSON.stringify({ reply: 'I can answer once an AI account is connected. Open Setup guide in the sidebar to connect Claude, ChatGPT or Gemini.', card: null }),
+      });
+      const parsed = extractJson<{ reply?: string; card?: { kind?: string; title?: string; note?: string } | null }>(res.text);
+      const text = tidyCopy(String(parsed?.reply ?? res.text ?? '')).slice(0, 4000) || 'I do not have an answer for that yet.';
+      const card = parsed?.card && parsed.card.title ? parsed.card : undefined;
+      const kinds = ['note', 'wireframe', 'visual', 'file'] as const;
+      done = {
+        ...pending,
+        status: undefined,
+        text,
+        ...(card
+          ? {
+              suggestedCard: {
+                kind: kinds.includes(card.kind as (typeof kinds)[number]) ? (card.kind as (typeof kinds)[number]) : 'note',
+                title: tidyCopy(String(card.title)).slice(0, 80),
+                note: tidyCopy(String(card.note ?? '')).slice(0, 400),
+              },
+            }
+          : {}),
+      };
+    } catch (e) {
+      done = { ...pending, status: 'error', text: `Could not answer: ${(e as Error).message.slice(0, 200)}` };
+    }
+    await commit(ctx, [upsert('roomMessages', done)]);
+  });
+  return { message: pending, changes };
+}
+
 export function canvasRoutes(ctx: AppContext) {
   const app = new Hono();
 
@@ -125,23 +187,35 @@ export function canvasRoutes(ctx: AppContext) {
     const parsed = generateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid request' }, 400);
     try {
-      const res = await startGeneration(ctx, c.req.param('projectId'), parsed.data, c.req.header('x-strata-client'));
+      const projectId = c.req.param('projectId');
+      const origin = c.req.header('x-strata-client');
+      // A question gets an answer in Room chat, not a card, unless a card type was picked on purpose.
+      if (!parsed.data.kind && inferIntent(parsed.data.prompt).action === 'answer') {
+        const board = (await ctx.store.get('boards', parsed.data.boardId)) as CanvasBoard | undefined;
+        if (!board || board.projectId !== projectId) return c.json({ error: 'Board not found' }, 404);
+        const ask: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: parsed.data.authorName, senderType: 'human', timestamp: 'Just now', text: parsed.data.prompt.replace(/^@ai\s*/i, '') };
+        const changes = await commit(ctx, [upsert('roomMessages', ask)], origin);
+        const r = await replyInRoom(ctx, projectId, board.id, parsed.data.modelId, origin);
+        return c.json({ answered: true, changes: [...changes, ...r.changes] });
+      }
+      const res = await startGeneration(ctx, projectId, parsed.data, origin);
       return c.json(res);
     } catch (e) {
       return c.json({ error: (e as Error).message }, ((e as { status?: number }).status ?? 500) as 404);
     }
   });
 
-  /** Room chat. Messages that start with @ai (or ask for a draft) also generate a card. */
+  /** Room chat. The AI replies when asked (Ask AI, @ai, or always in solo mode) and never places cards on its own. */
   app.post('/projects/:projectId/canvas/room', async (c) => {
     const body = z
       .object({
         boardId: z.string(),
         text: z.string().min(1).max(4000),
         senderName: z.string().max(60).default('Teammate'),
+        askAi: z.boolean().optional(),
+        modelId: modelIds.optional(),
+        /** Older clients. */
         askModel: modelIds.optional(),
-        generateKind: z.enum(['note', 'wireframe', 'visual', 'file']).optional(),
-        fileFormat: z.enum(['pdf', 'txt', 'md', 'csv', 'html']).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid message' }, 400);
@@ -159,24 +233,50 @@ export function canvasRoutes(ctx: AppContext) {
     };
     const origin = c.req.header('x-strata-client');
     const changes = await commit(ctx, [upsert('roomMessages', msg)], origin);
-    if (body.data.askModel && body.data.generateKind) {
-      const gen = await startGeneration(
-        ctx,
-        projectId,
-        {
-          boardId: board.id,
-          prompt: body.data.text,
-          kind: body.data.generateKind,
-          modelId: body.data.askModel,
-          fileFormat: body.data.fileFormat ?? (body.data.generateKind === 'file' ? 'pdf' : undefined),
-          authorName: body.data.senderName,
-          fromRoom: true,
-        },
-        origin
-      );
-      changes.push(...gen.changes);
+    const wantsAi = body.data.askAi || !!body.data.askModel || /^\s*@ai\b/i.test(body.data.text);
+    if (wantsAi) {
+      const r = await replyInRoom(ctx, projectId, board.id, body.data.modelId ?? body.data.askModel ?? 'claude-opus', origin);
+      changes.push(...r.changes);
     }
     return c.json({ changes });
+  });
+
+  /** Add a card the AI suggested in Room chat. */
+  app.post('/canvas/room/:messageId/add-card', async (c) => {
+    const msg = (await ctx.store.get('roomMessages', c.req.param('messageId'))) as CanvasRoomMessage | undefined;
+    if (!msg?.suggestedCard) return c.json({ error: 'No card to add' }, 404);
+    const origin = c.req.header('x-strata-client');
+    const { suggestedCard: card, ...plain } = msg;
+    if (card.kind !== 'note') {
+      const gen = await startGeneration(
+        ctx,
+        msg.projectId,
+        { boardId: msg.boardId, prompt: `${card.title}. ${card.note}`, kind: card.kind, modelId: msg.modelId ?? 'claude-opus', authorName: 'Teammate', fromRoom: true },
+        origin
+      );
+      const changes = await commit(ctx, [upsert('roomMessages', { ...plain, createdNodeId: gen.node.id })], origin);
+      return c.json({ node: gen.node, changes: [...gen.changes, ...changes] });
+    }
+    const nodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === msg.boardId);
+    const project = (await ctx.store.get('projects', msg.projectId)) as Project;
+    const spot = openSpot(nodes);
+    const node: CanvasNode = {
+      id: uid('nd'),
+      projectId: msg.projectId,
+      boardId: msg.boardId,
+      title: card.title,
+      note: card.note,
+      kind: 'note',
+      authorId: 'agent',
+      generatedByModel: msg.modelId,
+      x: spot.x,
+      y: spot.y,
+      votes: 0,
+      milestone: project?.milestones[0] ?? '',
+      comments: [],
+    };
+    const changes = await commit(ctx, [upsert('nodes', node), upsert('roomMessages', { ...plain, createdNodeId: node.id })], origin);
+    return c.json({ node, changes });
   });
 
   /** Promote a generated card into Files (and the cloud mirror). */

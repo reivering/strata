@@ -74,7 +74,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   },
   boards: {
     table: s.canvasBoards as any,
-    toRow: (b) => pick(b, ['id', 'projectId', 'name', 'scope']),
+    toRow: (b) => pick(b, ['id', 'projectId', 'name', 'scope', 'finalizedAt', 'finalizedHash']),
     fromRow: (r) => clean(r),
   },
   nodes: {
@@ -117,7 +117,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   roomMessages: {
     table: s.canvasRoomMessages as any,
     toRow: (m) =>
-      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'createdNodeId']),
+      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'createdNodeId', 'status', 'suggestedCard']),
     fromRow: (r) => clean(r),
   },
   files: {
@@ -185,7 +185,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   },
   contextDocs: {
     table: s.contextDocs as any,
-    toRow: (d) => pick(d, ['id', 'projectId', 'section', 'title', 'updatedAt', 'updatedBy', 'summary', 'blocks']),
+    toRow: (d) => pick(d, ['id', 'projectId', 'section', 'title', 'updatedAt', 'updatedBy', 'summary', 'blocks', 'sourceBoardId']),
     fromRow: (r) => clean(r),
     children: [
       suggestionChild(),
@@ -206,7 +206,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   blueprints: {
     table: s.blueprints as any,
     toRow: (b) =>
-      pick(b, ['id', 'projectId', 'category', 'title', 'updatedAt', 'summary', 'files', 'body', 'mermaidDiagram']),
+      pick(b, ['id', 'projectId', 'category', 'title', 'updatedAt', 'summary', 'files', 'body', 'mermaidDiagram', 'sourceBoardId', 'parentId']),
     fromRow: (r) => clean(r),
     children: [suggestionChild()],
   },
@@ -228,7 +228,14 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         'comments',
         'linkedContextId',
         'linkedBlueprintId',
+        'sourceBoardId',
+        'generatedHash',
         'blockedQuestion',
+        'reviewerId',
+        'askBeforeResume',
+        'sendTarget',
+        'autoResumes',
+        'heldRun',
         'branch',
         'pr',
         'handoffNote',
@@ -247,6 +254,12 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   themes: {
     table: s.feedbackThemes as any,
     toRow: (t) => pick(t, ['id', 'projectId', 'title', 'brief', 'status', 'quotes', 'linkedTaskId']),
+    fromRow: (r) => clean(r),
+  },
+  inbox: {
+    table: s.inboxItems as any,
+    prepend: true,
+    toRow: (i) => pick(i, ['id', 'projectId', 'recipientId', 'kind', 'title', 'body', 'taskId', 'threadId', 'messageId', 'createdAt', 'readAt', 'doneAt', 'doneBy', 'aiAnswer']),
     fromRow: (r) => clean(r),
   },
 };

@@ -70,3 +70,13 @@ export function modelLabel(id: string): string {
     .map((w, i) => (i === 0 && /^gpt$/i.test(w) ? 'GPT' : w.charAt(0).toUpperCase() + w.slice(1)))
     .join(' ');
 }
+
+/** What pickers show instead of a usage figure: no CLI or API reports how much is left. */
+export function runnerState(r?: { available?: boolean; backend?: string; limitedUntil?: string; accounts?: number }): string {
+  if (!r) return 'Not connected';
+  if (r.limitedUntil && new Date(r.limitedUntil).getTime() > Date.now()) {
+    return `At its limit until ${new Date(r.limitedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
+  if (r.backend === 'local' || r.available === false) return 'Not connected';
+  return (r.accounts ?? 1) > 1 ? `Ready, ${r.accounts} accounts` : 'Ready';
+}

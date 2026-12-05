@@ -8,6 +8,7 @@ import { setSyncRoots } from '../server/integrations/mirror';
 export async function makeApp(opts: CreateOptions = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-test-'));
   const { app, ctx } = await createApp({
+    seed: 'sample',
     ...opts,
     config: {
       root: path.resolve(__dirname, '..'),

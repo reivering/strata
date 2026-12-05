@@ -1,11 +1,14 @@
+import { PlanEditor } from '../canvas/PlanEditor';
+import { VoiceButton } from '../canvas/VoiceButton';
 import { ModelMenu } from '../ModelMenu';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   ThumbsUp,
   MessageSquare,
   Link2,
   Mic,
+  Trash2,
   ArrowUp,
   X,
   RotateCcw,
@@ -29,6 +32,9 @@ import {
   CanvasRoomMessage,
   ClarifyQuestion,
   FinalizeBrief,
+  FinalizePlan,
+  PlanIssue,
+  TaskItem,
   GeneratedFileFormat,
   Member,
   Project,
@@ -53,24 +59,38 @@ interface CanvasViewProps {
   onConnectNodes: (fromId: string, toId: string) => void;
   onGenerateCanvasCard: (
     prompt: string,
-    kind: CanvasNodeKind,
+    kind: CanvasNodeKind | undefined,
     modelId: AgentModelId,
     fileFormat?: GeneratedFileFormat
-  ) => void;
+  ) => Promise<'answered' | 'card' | undefined> | void;
   onSaveCardToFiles: (node: CanvasNode) => void;
-  onSendRoomMessage: (text: string, askModel?: AgentModelId, generateKind?: CanvasNodeKind) => void;
+  onSendRoomMessage: (text: string, askAi: boolean, modelId: AgentModelId) => void;
+  /** Solo: the AI answers every Room chat message. Team: only when asked. */
+  solo: boolean;
+  here: { clientId: string; name: string }[];
+  typingNames: string[];
+  onTyping: () => void;
+  onAddSuggestedCard: (messageId: string) => void;
+  onDeleteNode: (id: string) => void;
   onClearCanvas: () => void;
   onRestoreSampleCanvas: () => void;
   finalize: FinalizeApi;
+  projectTasks: TaskItem[];
   cursors?: { clientId: string; name: string; x: number; y: number }[];
   onCursorMove?: (x: number, y: number) => void;
 }
+
+/** Opens the New canvas dialog from anywhere, such as the sidebar. */
+export const NEW_CANVAS_EVENT = 'strata:new-canvas';
 
 export type FinalizeAnswer = { question: string; answer: string };
 export interface FinalizeApi {
   clarify: (modelId: AgentModelId) => Promise<{ questions: ClarifyQuestion[]; isFeatureExpansion: boolean }>;
   brief: (modelId: AgentModelId, projectName: string, answers: FinalizeAnswer[]) => Promise<FinalizeBrief>;
-  forge: (modelId: AgentModelId, projectName: string, answers: FinalizeAnswer[], brief: FinalizeBrief) => Promise<void>;
+  plan: (modelId: AgentModelId, brief: FinalizeBrief) => Promise<{ plan: FinalizePlan; boardIds: string[] }>;
+  revise: (modelId: AgentModelId, plan: FinalizePlan, instruction: string) => Promise<{ plan: FinalizePlan; reply: string }>;
+  check: (modelId: AgentModelId, plan: FinalizePlan) => Promise<PlanIssue[]>;
+  forge: (projectName: string, answers: FinalizeAnswer[], brief: FinalizeBrief, plan: FinalizePlan) => Promise<void>;
 }
 
 const AssetFrame: React.FC<{ url: string; title: string }> = ({ url, title }) => (
@@ -274,24 +294,44 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onClearCanvas,
   onRestoreSampleCanvas,
   finalize,
+  projectTasks,
+  solo,
+  here,
+  typingNames,
+  onTyping,
+  onAddSuggestedCard,
+  onDeleteNode,
   cursors = [],
   onCursorMove,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
-  const [roomOpen, setRoomOpen] = useState(true);
+  // On narrow screens Room chat opens over the canvas, so it starts closed there.
+  const [roomOpen, setRoomOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   const [roomInput, setRoomInput] = useState('');
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [newBoardOpen, setNewBoardOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
+  const [clearAsk, setClearAsk] = useState(false);
+  useEffect(() => {
+    const open = () => setNewBoardOpen(true);
+    window.addEventListener(NEW_CANVAS_EVENT, open);
+    return () => window.removeEventListener(NEW_CANVAS_EVENT, open);
+  }, []);
 
   // Bottom generator composer state
   const [prompt, setPrompt] = useState('');
-  const [genKind, setGenKind] = useState<CanvasNodeKind>('wireframe');
-  const [fileFormat, setFileFormat] = useState<GeneratedFileFormat>('pdf');
+  const [askAi, setAskAi] = useState(() => localStorage.getItem('strata.askAi') !== 'off');
+  useEffect(() => {
+    localStorage.setItem('strata.askAi', askAi ? 'on' : 'off');
+  }, [askAi]);
+  const roomEndRef = useRef<HTMLDivElement>(null);
+  const lastRoom = roomMessages[roomMessages.length - 1];
+  useEffect(() => {
+    roomEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [roomMessages.length, lastRoom?.status, roomOpen]);
   const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
-  const [listening, setListening] = useState(false);
-
+  
   // Node feedback comment & manual add modal
   const [commentText, setCommentText] = useState('');
   const [addingCard, setAddingCard] = useState(false);
@@ -301,6 +341,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // 3-step Frontier Model Finalize flow
   const [finalizeOpen, setFinalizeOpen] = useState(false);
   const [finalizeStep, setFinalizeStep] = useState<'clarify' | 'brief' | 'milestones'>('clarify');
+  const [plan, setPlan] = useState<FinalizePlan | null>(null);
+  const [planBoards, setPlanBoards] = useState<string[]>([]);
   const [frontierModel, setFrontierModel] = useState<AgentModelId>('claude-opus');
   const [projectNameInput, setProjectNameInput] = useState(
     project.name
@@ -421,25 +463,38 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setZoom((z) => Math.min(1.6, Math.max(0.45, Number((z * factor).toFixed(2)))));
   };
 
-  const handlePromptSubmit = (e: React.FormEvent) => {
+  const handlePromptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
-    onGenerateCanvasCard(prompt.trim(), genKind, genModel, genKind === 'file' ? fileFormat : undefined);
+    const text = prompt.trim();
     setPrompt('');
+    // Strata works out from the words whether this is a card (and which kind) or a question for chat.
+    const out = await onGenerateCanvasCard(text, undefined, genModel);
+    if (out === 'answered') setRoomOpen(true);
   };
 
   const handleRoomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!roomInput.trim()) return;
     const text = roomInput.trim();
-    const mentionsAi =
-      text.toLowerCase().startsWith('@ai') ||
-      text.toLowerCase().includes('draft') ||
-      text.toLowerCase().includes('wireframe') ||
-      text.toLowerCase().includes('pdf');
-    onSendRoomMessage(text, mentionsAi ? genModel : undefined, mentionsAi ? genKind : undefined);
+    const wantsAi = solo || askAi || /^@ai/i.test(text);
+    onSendRoomMessage(text, wantsAi, genModel);
     setRoomInput('');
   };
+
+  // Delete or Backspace removes the selected card, unless you are typing somewhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!selectedId || (e.key !== 'Delete' && e.key !== 'Backspace')) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.closest('input, textarea, select, [contenteditable="true"]'))) return;
+      e.preventDefault();
+      onDeleteNode(selectedId);
+      setSelectedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId, onDeleteNode]);
 
   const handleAddIdeaSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -487,7 +542,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   ];
 
   return (
-    <div className="h-full w-full flex overflow-hidden">
+    <div className="h-full w-full flex overflow-hidden relative">
       {/* Main spatial dot-grid canvas (Obsidian-style pan & zoom) */}
       <div
         ref={surfaceRef}
@@ -506,7 +561,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       >
         {/* Top floating bar */}
         <div
-          className="absolute top-4 left-5 right-5 z-20 flex items-center justify-between gap-2 pointer-events-none"
+          className="absolute top-4 left-5 right-5 z-20 flex items-center justify-between gap-2 max-md:flex-wrap max-md:items-start pointer-events-none"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -544,7 +599,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-1.5 text-left text-[12px] text-secondary hover:text-primary cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>New feature canvas</span>
+                  <span>New canvas</span>
                 </button>
               </div>
             )}
@@ -552,18 +607,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             {/* Live synced presence */}
             <div className="h-9 px-3 rounded-[8px] bg-surface border border-hairline flex items-center gap-2">
               <div className="flex -space-x-1.5">
-                {Object.values(members).map((m) => (
+                {here.slice(0, 5).map((p) => (
                   <div
-                    key={m.id}
-                    title={`${m.name} synced live`}
+                    key={p.clientId}
+                    title={`${p.name} is on this canvas`}
                     className="w-6 h-6 rounded-full bg-subtle border border-hairline flex items-center justify-center text-[10px] font-medium text-secondary"
                   >
-                    {m.initials}
+                    {p.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
                   </div>
                 ))}
               </div>
-              <span className="w-1.5 h-1.5 rounded-full bg-accent ml-0.5" />
-              <span className="text-[12px] text-secondary">Live sync</span>
+              <span className="text-[12px] text-secondary tabular-nums">{here.length > 1 ? `${here.length} here` : 'Just you here'}</span>
             </div>
 
             <button
@@ -576,22 +630,32 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </button>
 
             {nodes.length > 0 ? (
+              clearAsk ? (
+                <div className="h-9 pl-3 pr-1 rounded-[8px] bg-surface border border-strong flex items-center gap-2 text-[12px] text-primary">
+                  <span>Clear all {nodes.length} cards?</span>
+                  <button
+                    onClick={() => {
+                      onClearCanvas();
+                      setClearAsk(false);
+                    }}
+                    className="h-7 px-2.5 rounded-[6px] btn-primary text-[12px] font-medium cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button onClick={() => setClearAsk(false)} className="h-7 px-2 rounded-[6px] text-secondary hover:text-primary cursor-pointer">
+                    Cancel
+                  </button>
+                </div>
+              ) : (
               <button
-                onClick={onClearCanvas}
+                onClick={() => setClearAsk(true)}
                 className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-muted hover:text-primary transition-colors cursor-pointer"
               >
                 <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Blank</span>
+                <span>Clear board</span>
               </button>
-            ) : (
-              <button
-                onClick={onRestoreSampleCanvas}
-                className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Load example</span>
-              </button>
-            )}
+              )
+            ) : null}
 
             {linkingFromId && (
               <div className="h-9 px-3 rounded-[8px] bg-accent-soft border border-strong flex items-center gap-2 text-[12px] text-primary">
@@ -702,14 +766,28 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               style={{ transform: `translate(${node.x}px, ${node.y}px)` }}
               onPointerDown={(e) => handlePointerDown(e, node)}
               onClick={(e) => e.stopPropagation()}
-              className={`absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-colors space-y-2.5 ${
+              className={`group absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-colors space-y-2.5 ${
                 isSelected ? 'border-2 border-[var(--accent)]' : 'border border-hairline hover:border-strong'
               }`}
             >
               <div className="flex items-center justify-between text-[11px] text-muted">
                 <span>{authorLabel}</span>
-                <span className="capitalize">
-                  {node.kind === 'file' && node.fileMeta ? node.fileMeta.format.toUpperCase() : node.kind}
+                <span className="flex items-center gap-1.5">
+                  <span className="capitalize">{node.kind === 'file' && node.fileMeta ? node.fileMeta.format.toUpperCase() : node.kind}</span>
+                  <button
+                    data-guide="card-delete"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteNode(node.id);
+                      if (selectedId === node.id) setSelectedId(null);
+                    }}
+                    title="Delete card"
+                    aria-label={`Delete ${node.title}`}
+                    className="w-5 h-5 -mr-1 rounded-[4px] flex items-center justify-center text-muted hover:text-primary hover-surface opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
                 </span>
               </div>
 
@@ -840,9 +918,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <div className="text-[13.5px] font-medium text-primary">{selectedNode.title}</div>
                 <div className="text-[11.5px] text-muted mt-0.5">{selectedNode.milestone}</div>
               </div>
-              <button onClick={() => setSelectedId(null)} className="text-muted hover:text-primary cursor-pointer">
-                <X className="w-4 h-4" strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => {
+                    onDeleteNode(selectedNode.id);
+                    setSelectedId(null);
+                  }}
+                  title="Delete card (Delete key)"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-muted hover:text-primary hover-surface cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                </button>
+                <button onClick={() => setSelectedId(null)} className="w-6 h-6 flex items-center justify-center text-muted hover:text-primary cursor-pointer">
+                  <X className="w-4 h-4" strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
 
             <p className="text-[12.5px] text-secondary leading-relaxed">{selectedNode.note}</p>
@@ -892,28 +982,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             className="rounded-[14px] bg-elevated border border-strong p-2.5 space-y-2"
           >
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setListening((v) => !v);
-                  if (!listening && !prompt) {
-                    setPrompt('Generate a PDF rules summary for the artifact auction house');
-                  }
-                }}
-                title="Voice input"
-                className={`w-8 h-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                  listening ? 'bg-accent text-white' : 'text-muted hover:text-primary hover-surface'
-                }`}
-              >
-                <Mic className="w-4 h-4" strokeWidth={1.5} />
-              </button>
+              <VoiceButton onText={(text) => setPrompt(text)} />
 
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={`Ask ${runners[genModel]?.name} to draft a ${
-                  genKind === 'file' ? fileFormat.toUpperCase() + ' file' : genKind
-                } on the canvas...`}
+                placeholder="Describe a card, or ask a question"
                 className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
               />
 
@@ -927,43 +1001,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between pt-1.5 border-t border-hairline relative flex-wrap gap-2">
-              <div className="flex items-center gap-1" data-guide="kinds">
-                {[
-                  { id: 'note', label: 'Note', icon: <StickyNote className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-                  { id: 'wireframe', label: 'Wireframe', icon: <Layout className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-                  { id: 'visual', label: 'Visual', icon: <ImageIcon className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-                  { id: 'file', label: 'File', icon: <FileText className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-                ].map((k) => (
-                  <button
-                    key={k.id}
-                    type="button"
-                    onClick={() => setGenKind(k.id as CanvasNodeKind)}
-                    className={`h-7 px-2.5 rounded-[6px] flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
-                      genKind === k.id
-                        ? 'bg-selected text-primary font-medium'
-                        : 'text-muted hover:text-primary hover-surface'
-                    }`}
-                  >
-                    {k.icon}
-                    <span>{k.label}</span>
-                  </button>
-                ))}
-
-                {genKind === 'file' && (
-                  <select
-                    value={fileFormat}
-                    onChange={(e) => setFileFormat(e.target.value as GeneratedFileFormat)}
-                    className="h-7 px-2 rounded-[6px] bg-subtle border border-hairline font-mono text-[11px] text-primary outline-none cursor-pointer uppercase"
-                  >
-                    <option value="pdf">PDF</option>
-                    <option value="txt">TXT</option>
-                    <option value="md">MD</option>
-                    <option value="csv">CSV</option>
-                    <option value="html">HTML</option>
-                  </select>
-                )}
-              </div>
-
+              <span className="text-[11.5px] text-muted px-1" data-guide="kinds">
+                Say what you want: a note, a wireframe, a visual or a PDF. Questions get an answer in Room chat.
+              </span>
               <ModelMenu value={genModel} onChange={setGenModel} runners={runners} dataGuide="model" />
             </div>
           </form>
@@ -972,13 +1012,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
       {/* Shared Canvas Group Chat Sidebar */}
       {roomOpen && (
-        <aside className="w-[312px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col">
+        <aside className="w-[312px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:bg-elevated max-lg:max-w-full">
           <div className="h-11 px-4 border-b border-hairline flex items-center justify-between shrink-0">
             <span className="text-[13px] font-medium text-primary">Room chat</span>
-            <span className="text-[11.5px] text-muted">Team + {runners[genModel]?.name}</span>
+            <span className="text-[11.5px] text-muted truncate">{solo ? `You and ${runners[genModel]?.name}` : `Team and ${runners[genModel]?.name}`}</span>
           </div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {roomMessages.length === 0 && (
+              <p className="text-[12.5px] text-muted leading-relaxed">
+                {solo
+                  ? `Ask ${runners[genModel]?.name} anything about your idea. Answers stay here; add one to the canvas when it is worth keeping.`
+                  : `Talk with your team here. Turn on Ask AI to get ${runners[genModel]?.name} to answer too.`}
+              </p>
+            )}
             {roomMessages.map((msg) => (
               <div key={msg.id} className="space-y-1">
                 <div className="flex items-center justify-between text-[11.5px]">
@@ -988,15 +1035,49 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </span>
                   <span className="text-muted">{msg.timestamp}</span>
                 </div>
-                <div
-                  className={`p-2.5 rounded-[8px] text-[12.5px] leading-relaxed ${
-                    msg.senderType === 'agent'
-                      ? 'bg-canvas border border-hairline text-secondary'
-                      : 'bg-surface border border-hairline text-primary'
-                  }`}
-                >
-                  {msg.text}
-                </div>
+                {msg.status === 'thinking' ? (
+                  <div className="p-2.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-muted flex items-center gap-2" data-guide="ai-thinking">
+                    <span className="flex gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:150ms]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:300ms]" />
+                    </span>
+                    <span>{msg.senderName} is thinking</span>
+                  </div>
+                ) : (
+                  <div
+                    className={`p-2.5 rounded-[8px] text-[12.5px] leading-relaxed whitespace-pre-wrap ${
+                      msg.status === 'error'
+                        ? 'bg-canvas border border-strong text-primary'
+                        : msg.senderType === 'agent'
+                          ? 'bg-canvas border border-hairline text-secondary'
+                          : 'bg-surface border border-hairline text-primary'
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                )}
+                {msg.status === 'error' && (
+                  <button
+                    onClick={() => {
+                      const prev = roomMessages[roomMessages.findIndex((m) => m.id === msg.id) - 1];
+                      if (prev?.senderType === 'human') onSendRoomMessage(prev.text, true, genModel);
+                    }}
+                    className="text-[11.5px] text-primary underline underline-offset-2 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+                {msg.suggestedCard && !msg.createdNodeId && (
+                  <button
+                    onClick={() => onAddSuggestedCard(msg.id)}
+                    className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[11.5px] text-primary flex items-center gap-1.5 cursor-pointer"
+                    title={msg.suggestedCard.note}
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    Add to canvas: {msg.suggestedCard.title}
+                  </button>
+                )}
                 {msg.createdNodeId && (
                   <button
                     onClick={() => setSelectedId(msg.createdNodeId || null)}
@@ -1007,14 +1088,24 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 )}
               </div>
             ))}
+            <div ref={roomEndRef} />
           </div>
 
-          <form data-guide="room-input" onSubmit={handleRoomSubmit} className="p-3 border-t border-hairline space-y-2">
+          <div className="h-5 px-4 text-[11.5px] text-muted truncate" aria-live="polite">
+            {typingNames.length === 1 && `${typingNames[0]} is typing`}
+            {typingNames.length === 2 && `${typingNames[0]} and ${typingNames[1]} are typing`}
+            {typingNames.length > 2 && 'Several people are typing'}
+          </div>
+
+          <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-2">
             <div className="flex items-center gap-1.5">
               <input
                 value={roomInput}
-                onChange={(e) => setRoomInput(e.target.value)}
-                placeholder="Bounce an idea or type @ai to draft..."
+                onChange={(e) => {
+                  setRoomInput(e.target.value);
+                  if (!solo && e.target.value) onTyping();
+                }}
+                placeholder={solo || askAi ? `Ask ${runners[genModel]?.name ?? 'the AI'} or think out loud` : 'Message your team'}
                 className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
@@ -1025,6 +1116,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 Send
               </button>
             </div>
+            {!solo && (
+              <label className="flex items-center gap-2 text-[11.5px] text-secondary cursor-pointer select-none" data-guide="ask-ai">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={askAi}
+                  onClick={() => setAskAi((v) => !v)}
+                  className={`w-7 h-4 rounded-full border transition-colors relative cursor-pointer ${askAi ? 'bg-[var(--accent)] border-transparent' : 'bg-subtle border-hairline'}`}
+                >
+                  <span className={`absolute top-[1px] w-3 h-3 rounded-full bg-white transition-all ${askAi ? 'left-[13px]' : 'left-[1px]'}`} />
+                </button>
+                <span>Ask AI: {askAi ? `${runners[genModel]?.name} answers your messages` : 'only your team sees them'}</span>
+              </label>
+            )}
           </form>
         </aside>
       )}
@@ -1041,16 +1146,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             className="w-full max-w-[400px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
           >
             <div>
-              <div className="text-[15px] font-medium text-primary">New feature canvas</div>
+              <div className="text-[15px] font-medium text-primary">New canvas</div>
               <p className="text-[12.5px] text-secondary mt-1">
-                Design a new section on top of {project.name}. Agents will read existing Context and Blueprints automatically.
+                {project.isOnboarding
+                  ? `Another canvas for ${project.name}. It becomes part of the first plan when you finalize.`
+                  : `Design a new feature for ${project.name}. Finalizing it adds tasks to the project and changes nothing else.`}
               </p>
             </div>
             <input
               autoFocus
               value={newBoardName}
               onChange={(e) => setNewBoardName(e.target.value)}
-              placeholder="e.g. Guild diplomacy & trade routes"
+              placeholder="For example, Payments"
               className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
             />
             <div className="flex justify-end gap-2">
@@ -1065,7 +1172,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 type="submit"
                 className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
               >
-                Create board
+                Create canvas
               </button>
             </div>
           </form>
@@ -1142,7 +1249,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <h2 className="text-[18px] font-semibold text-primary">
                   {finalizeStep === 'clarify' && 'Clarify open details'}
                   {finalizeStep === 'brief' && (isFeatureExpansion ? 'Review feature delta brief' : 'Review project brief')}
-                  {finalizeStep === 'milestones' && 'Milestones for Tasks'}
+                  {finalizeStep === 'milestones' && (plan?.mode === 'update' ? 'Update this feature' : plan?.mode === 'add' ? 'Plan this feature' : 'Plan milestones and tasks')}
                 </h2>
               </div>
 
@@ -1278,69 +1385,57 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     Edit answers
                   </button>
                   <button
-                    onClick={() => setFinalizeStep('milestones')}
-                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer"
+                    disabled={!!finalizeBusy}
+                    onClick={() =>
+                      void runFinalize(`${runners[frontierModel]?.name ?? 'The model'} is planning milestones and tasks`, async () => {
+                        const res = await finalize.plan(frontierModel, brief);
+                        setPlan(res.plan);
+                        setPlanBoards(res.boardIds);
+                        setFinalizeStep('milestones');
+                      })
+                    }
+                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
                   >
-                    Confirm and break into milestones
+                    Confirm and plan the tasks
                   </button>
                 </div>
               </div>
             )}
 
-            {finalizeStep === 'milestones' && brief && (
-              <div className="space-y-4">
-                <p className="text-[13px] text-secondary">
-                  {isFeatureExpansion
-                    ? 'Adds a new Feature Context doc and appends these tasks to your existing board.'
-                    : 'Populates Context documents, compiles an interactive Floorplan Blueprint and adds these tasks to your board.'}
-                </p>
-
-                <div className="space-y-3 max-h-[280px] overflow-y-auto">
-                  {groupedByMilestone.map((group) => (
-                    <div key={group.milestone} className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2">
-                      <div className="flex items-center justify-between text-[13px]">
-                        <span className="font-medium text-primary">{group.milestone}</span>
-                        <span className="text-[12px] font-mono tabular-nums text-muted">
-                          {group.items.length} {group.items.length === 1 ? 'task' : 'tasks'}
-                        </span>
-                      </div>
-                      {group.items.length > 0 ? (
-                        <div className="space-y-1">
-                          {group.items.map((item) => (
-                            <div key={item.id} className="flex items-center gap-2 text-[12.5px] text-secondary">
-                              <Check className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
-                              <span>{item.title}</span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-[12px] text-muted">Open for future tasks</div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex justify-between items-center pt-1">
-                  <button
-                    onClick={() => setFinalizeStep('brief')}
-                    className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
-                  >
-                    Back to brief
-                  </button>
-                  <button
-                    disabled={!!finalizeBusy}
-                    onClick={() =>
-                      void runFinalize('Writing Context, Blueprints and Tasks', async () => {
-                        await finalize.forge(frontierModel, projectNameInput.trim() || project.name, answerList, brief);
-                        setFinalizeOpen(false);
-                      })
-                    }
-                    className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
-                  >
-                    {isFeatureExpansion ? 'Append tasks and open board' : 'Create tasks and open board'}
-                  </button>
-                </div>
-              </div>
+            {finalizeStep === 'milestones' && brief && plan && (
+              <PlanEditor
+                plan={plan}
+                onChange={setPlan}
+                project={project}
+                projectTasks={projectTasks}
+                boardId={activeBoard.id}
+                boardIds={planBoards}
+                busy={!!finalizeBusy}
+                modelName={runners[frontierModel]?.name ?? 'The model'}
+                onBack={() => setFinalizeStep('brief')}
+                onRevise={async (instruction) => {
+                  let reply = '';
+                  await runFinalize(`${runners[frontierModel]?.name ?? 'The model'} is changing the plan`, async () => {
+                    const res = await finalize.revise(frontierModel, plan, instruction);
+                    setPlan(res.plan);
+                    reply = res.reply;
+                  });
+                  return reply || 'Something went wrong. Try again.';
+                }}
+                onCheck={async () => {
+                  let found: PlanIssue[] = [];
+                  await runFinalize(`${runners[frontierModel]?.name ?? 'The model'} is checking the plan`, async () => {
+                    found = await finalize.check(frontierModel, plan);
+                  });
+                  return found;
+                }}
+                onCreate={() =>
+                  runFinalize('Writing Context, Blueprints and Tasks', async () => {
+                    await finalize.forge(projectNameInput.trim() || project.name, answerList, brief, plan);
+                    setFinalizeOpen(false);
+                  })
+                }
+              />
             )}
           </div>
         </div>

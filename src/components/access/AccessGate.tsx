@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { accessApi, type AccessSession } from '../../lib/access';
 import { ApiError } from '../../lib/api';
 import { LogoMark } from '../LogoMark';
@@ -43,7 +43,7 @@ export function AccessGate({ children }: { children: (session: AccessSession, re
   // Leave invite and claim URLs once they no longer apply.
   useEffect(() => {
     if (!session) return;
-    const stale = (route.kind === 'invite' && session.user) || (route.kind === 'claim' && (session.hasOwner || session.mode === 'local'));
+    const stale = (route.kind === 'invite' && session.user) || (route.kind === 'claim' && session.hasOwner);
     if (stale) {
       goHome();
       setRoute({ kind: 'app' });
@@ -59,12 +59,10 @@ export function AccessGate({ children }: { children: (session: AccessSession, re
   if (offline) return <>{children(OFFLINE_SESSION, refresh)}</>;
   if (!session) return <div className="h-screen bg-canvas" />;
 
-  if (session.blocked) return <BlockedPage />;
   if (route.kind === 'invite' && !session.user) return <JoinPage token={route.token} onDone={done} />;
-  if (session.mode !== 'local' && !session.user) {
-    if (!session.hasOwner) return <ClaimPage session={session} code={route.kind === 'claim' ? route.code : ''} onDone={done} />;
-    return <SignInPage onDone={done} />;
-  }
+  // A new install asks for an account first; after that everyone signs in, solo or team.
+  if (!session.hasOwner) return <ClaimPage session={session} code={route.kind === 'claim' ? route.code : ''} onDone={done} />;
+  if (!session.user) return <SignInPage onDone={done} />;
   return <>{children(session, refresh)}</>;
 }
 
@@ -141,7 +139,7 @@ export function SignInPage({ onDone }: { onDone: () => Promise<void> }) {
   const [password, setPassword] = useState('');
   const { busy, error, submit } = useSubmit(() => accessApi.login({ email, password }), onDone);
   return (
-    <Shell title="Sign in to Strata" subtitle="Use the email and password you joined this workspace with.">
+    <Shell title="Sign in to Strata" subtitle="Use the email and password you created your account with.">
       <form onSubmit={submit} className="space-y-3.5">
         <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus />
         <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="current-password" />
@@ -162,11 +160,11 @@ export function ClaimPage({ session, code: initialCode, onDone }: { session: Acc
   const { busy, error, submit } = useSubmit(() => accessApi.claim({ name, email, password, code: needsCode ? code : undefined }), onDone);
   return (
     <Shell
-      title="Create the owner account"
+      title="Create your account"
       subtitle={
         needsCode
-          ? 'This workspace has no owner yet. The claim link with its code is printed in the server log when Strata starts.'
-          : 'You will manage who can open this workspace and send invites to your team.'
+          ? 'This Strata has no owner yet. The claim link with its code is printed in the server log when Strata starts.'
+          : 'Your work stays on this computer. You are the owner, so you decide later whether to bring a team in.'
       }
     >
       <form onSubmit={submit} className="space-y-3.5">
@@ -175,7 +173,7 @@ export function ClaimPage({ session, code: initialCode, onDone }: { session: Acc
         <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
         <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="new-password" placeholder="At least 8 characters" />
         <ErrorLine error={error} />
-        <Submit busy={busy} label="Create owner account" />
+        <Submit busy={busy} label="Create account" />
       </form>
     </Shell>
   );
@@ -215,16 +213,3 @@ export function JoinPage({ token, onDone }: { token: string; onDone: () => Promi
   );
 }
 
-function BlockedPage() {
-  return (
-    <Shell
-      title="This workspace is private"
-      subtitle="It is set to Just me, so it only opens on the computer it runs on. Ask the owner to switch it to Team in Share and invite, then use the invite link they send you."
-    >
-      <div className="flex items-center gap-2 text-[12px] text-muted">
-        <Lock className="w-3.5 h-3.5" strokeWidth={1.5} />
-        <span>Nothing from the workspace was shared with this device.</span>
-      </div>
-    </Shell>
-  );
-}

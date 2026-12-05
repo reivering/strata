@@ -56,6 +56,7 @@ const MOCK: Collections = {
   tasks: INITIAL_TASKS,
   feedback: INITIAL_FEEDBACK,
   themes: INITIAL_THEMES,
+  inbox: [],
 };
 
 export function applyChanges(cols: Collections, changes: Change[]): Collections {
@@ -93,6 +94,9 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
   const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(null);
   const [cursors, setCursors] = useState<Cursor[]>([]);
   const socketRef = useRef<WebSocket | null>(null);
+  const nameRef = useRef('');
+  const [here, setHere] = useState<{ clientId: string; name: string }[]>([]);
+  const [typing, setTyping] = useState<Record<string, number>>({});
   const pending = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>());
   const noticeRef = useRef(onNotice);
   noticeRef.current = onNotice;
@@ -140,6 +144,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
     return () => window.removeEventListener('strata:runners', onRunners);
   }, []);
 
+  const everOpened = useRef(false);
   // One socket per tab; it moves to the active canvas board so presence stays scoped.
   useEffect(() => {
     if (status !== 'live') return;
@@ -153,18 +158,28 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
       const ws = new WebSocket(wsUrl(path));
       socketRef.current = ws;
       ws.onopen = () => {
-        if (attempts > 0) void load();
+        if (nameRef.current) ws.send(JSON.stringify({ type: 'here', name: nameRef.current }));
+        // Changes broadcast while the socket was down or moving boards were missed, so catch up.
+        if (attempts > 0 || everOpened.current) void load();
+        everOpened.current = true;
         attempts = 0;
       };
       ws.onmessage = (ev) => {
-        let msg: { type: string; changes?: Change[]; origin?: string; cursors?: Cursor[]; boardId?: string; text?: string };
+        let msg: { type: string; changes?: Change[]; origin?: string; cursors?: Cursor[]; here?: { clientId: string; name: string }[]; boardId?: string; text?: string; clientId?: string; name?: string };
         try {
           msg = JSON.parse(String(ev.data));
         } catch {
           return;
         }
         if (msg.type === 'changes' && msg.origin !== clientId) apply(msg.changes);
-        else if (msg.type === 'presence' && msg.boardId === boardId) setCursors((msg.cursors ?? []).filter((c) => c.clientId !== clientId));
+        else if (msg.type === 'presence' && msg.boardId === boardId) {
+          setCursors((msg.cursors ?? []).filter((c) => c.clientId !== clientId));
+          setHere(msg.here ?? []);
+        } else if (msg.type === 'typing' && msg.boardId === boardId && msg.name && msg.clientId !== clientId) {
+          const who = msg.name;
+          setTyping((t) => ({ ...t, [who]: Date.now() + 4000 }));
+          setTimeout(() => setTyping((t) => (t[who] && t[who] <= Date.now() ? Object.fromEntries(Object.entries(t).filter(([k]) => k !== who)) : t)), 4100);
+        }
         else if (msg.type === 'notice' && msg.text) noticeRef.current(msg.text);
       };
       ws.onclose = () => {
@@ -181,6 +196,8 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
       socketRef.current?.close();
       socketRef.current = null;
       setCursors([]);
+      setHere([]);
+      setTyping({});
     };
   }, [status, projectId, boardId, apply, load]);
 
@@ -230,8 +247,27 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
       setBlueprints: make('blueprints'),
       setTasks: make('tasks'),
       setFeedback: make('feedback'),
+      setInbox: make('inbox'),
     };
   }, [update]);
+
+  const lastTyping = useRef(0);
+  /** Tell the board you are typing, at most every two seconds. */
+  const sendTyping = useCallback(() => {
+    const now = Date.now();
+    if (now - lastTyping.current < 2000) return;
+    lastTyping.current = now;
+    const ws = socketRef.current;
+    if (ws?.readyState === WebSocket.OPEN && nameRef.current) ws.send(JSON.stringify({ type: 'typing', name: nameRef.current }));
+  }, []);
+
+  /** Your display name, so others see who is on the board even before you move the mouse. */
+  const announce = useCallback((name: string) => {
+    if (nameRef.current === name) return;
+    nameRef.current = name;
+    const ws = socketRef.current;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'here', name }));
+  }, []);
 
   const lastCursor = useRef(0);
   const sendCursor = useCallback((x: number, y: number, name: string) => {
@@ -264,6 +300,10 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
     reload: load,
     refreshRunners,
     sendCursor,
+    sendTyping,
+    announce,
+    here,
+    typing: Object.keys(typing),
     ...setters,
   };
 }

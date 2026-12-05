@@ -33,17 +33,22 @@ const SEED: { [K in CollectionName]: CollectionMap[K][] } = {
   tasks: INITIAL_TASKS,
   feedback: INITIAL_FEEDBACK,
   themes: INITIAL_THEMES,
+  inbox: [],
 };
 
 /** Collections whose new items sort first; seed them in reverse so the original order holds. */
 const PREPEND = new Set<CollectionName>(['files', 'threads', 'tasks', 'feedback']);
 
+/** Older workspaces named the sample canvas like a real project. It is an example to explore. */
+export async function upgradeSample(store: Store): Promise<void> {
+  const sample = await store.get('projects', 'new-project');
+  if (sample && sample.name === 'Untitled studio project') await store.apply([upsert('projects', { ...sample, name: 'Example canvas' })]);
+}
+
 export async function seedIfEmpty(store: Store): Promise<boolean> {
   const existing = await store.db.select({ id: projects.id }).from(projects).limit(1);
   if (existing.length) {
-    // Older workspaces named the sample canvas like a real project. It is an example to explore.
-    const sample = await store.get('projects', 'new-project');
-    if (sample && sample.name === 'Untitled studio project') await store.apply([upsert('projects', { ...sample, name: 'Example canvas' })]);
+    await upgradeSample(store);
     return false;
   }
   await seed(store);

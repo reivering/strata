@@ -18,8 +18,14 @@ import {
   Compass,
   Users,
   LogOut,
+  RotateCcw,
+  Settings,
+  Bell,
 } from 'lucide-react';
 import { Member, MemberId, ModuleId, Project, ProjectId } from '../types/strata';
+import type { BoardState } from '../lib/plan';
+
+const STATE_LABEL: Record<BoardState, string> = { draft: 'Draft', finalized: 'Finalized', changed: 'Changed' };
 
 interface SidebarProps {
   projects: Project[];
@@ -49,6 +55,15 @@ interface SidebarProps {
   onSignOut?: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  /** The active project's canvases and where each stands. */
+  canvases: { id: string; name: string; state: BoardState }[];
+  activeCanvasId?: string;
+  onSelectCanvas: (id: string) => void;
+  onNewCanvas: () => void;
+  onResetPlan: () => void;
+  /** Items waiting on you, and how many you have not seen yet. */
+  inbox: { open: number; unread: number };
+  onOpenInbox: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -66,10 +81,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   onSwitchUser,
   onOpenShare,
+  inbox,
+  onOpenInbox,
   accessMode,
   onSignOut,
   theme,
   onToggleTheme,
+  canvases,
+  activeCanvasId,
+  onSelectCanvas,
+  onNewCanvas,
+  onResetPlan,
 }) => {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -201,7 +223,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-secondary hover:text-primary cursor-pointer"
             >
               <Plus className="w-4 h-4" strokeWidth={1.5} />
-              <span>New project canvas</span>
+              <span>New project</span>
             </button>
             <button
               onClick={() => {
@@ -213,18 +235,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Download className="w-4 h-4" strokeWidth={1.5} />
               <span>Import existing project</span>
             </button>
+            {!activeProject.isOnboarding && (
+              <button
+                onClick={() => {
+                  onResetPlan();
+                  setProjectMenuOpen(false);
+                }}
+                className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-secondary hover:text-primary cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+                <span>Reset project plan</span>
+              </button>
+            )}
           </div>
         )}
       </div>
 
       {/* Primary navigation */}
       <nav className="px-3 pt-2 flex-1 space-y-0.5">
+        <button
+          data-guide="inbox"
+          onClick={onOpenInbox}
+          className="w-full h-[34px] mb-2 px-2.5 rounded-[8px] flex items-center justify-between text-[13px] text-secondary hover:text-primary hover-surface transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Bell className="w-4 h-4 text-muted" strokeWidth={1.5} />
+            <span>Inbox</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            {inbox.unread > 0 && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+            {inbox.open > 0 && <span className="text-[12px] font-mono tabular-nums text-muted">{inbox.open}</span>}
+          </span>
+        </button>
         <div className="px-2.5 pb-2 text-[12px] text-muted">Workspace</div>
         {navItems.map((item) => {
           const active = activeModule === item.id;
           return (
+            <React.Fragment key={item.id}>
             <button
-              key={item.id}
               data-guide={`nav-${item.id}`}
               onClick={() => onSelectModule(item.id)}
               className={`w-full h-[34px] px-2.5 rounded-[8px] flex items-center justify-between text-[13px] transition-colors cursor-pointer ${
@@ -242,6 +290,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </div>
             </button>
+            {item.id === 'canvas' && (
+              <div className="pl-[30px] pb-1 space-y-0.5" data-guide="canvas-list">
+                {canvases.map((c) => (
+                  <div
+                    key={c.id}
+                    className={`group h-7 pl-2 pr-1.5 rounded-[6px] flex items-center gap-2 text-[12.5px] cursor-pointer ${
+                      activeModule === 'canvas' && c.id === activeCanvasId ? 'bg-subtle text-primary' : 'text-secondary hover:text-primary hover-surface'
+                    }`}
+                    onClick={() => onSelectCanvas(c.id)}
+                  >
+                    <span className="flex-1 truncate">{c.name}</span>
+                    {c.state === 'finalized' ? (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectModule('tasks');
+                        }}
+                        className="text-[11px] text-muted hover:text-primary underline-offset-2 hover:underline cursor-pointer"
+                        title="Open the tasks this canvas made"
+                      >
+                        Finalized
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted" title={c.state === 'changed' ? 'Changed since it was finalized. Finalize again to update its tasks.' : undefined}>
+                        {c.state === 'changed' ? 'Changed, update' : STATE_LABEL[c.state]}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                <button
+                  data-guide="new-canvas"
+                  onClick={onNewCanvas}
+                  className="w-full h-7 pl-2 rounded-[6px] flex items-center gap-1.5 text-[12.5px] text-muted hover:text-primary hover-surface cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>New canvas</span>
+                </button>
+              </div>
+            )}
+            </React.Fragment>
           );
         })}
       </nav>
@@ -275,8 +363,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="w-full h-8 px-2.5 rounded-[8px] hover-surface flex items-center justify-between text-[12.5px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-muted" strokeWidth={1.5} />
-            <span>Share and invite</span>
+            <Settings className="w-4 h-4 text-muted" strokeWidth={1.5} />
+            <span>Settings</span>
           </span>
           <span className="text-[11.5px] text-muted">{accessMode === 'local' ? 'Just me' : accessMode === 'team' ? 'Team' : 'Public'}</span>
         </button>
@@ -332,8 +420,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center gap-2 text-left text-[13px] text-primary cursor-pointer"
             >
-              <Users className="w-4 h-4 text-muted" strokeWidth={1.5} />
-              <span>Share and invite</span>
+              <Settings className="w-4 h-4 text-muted" strokeWidth={1.5} />
+              <span>Settings</span>
             </button>
             {onSignOut && (
               <button

@@ -137,16 +137,32 @@ Click **Import project** in the top bar and point it at a local folder or a GitH
 
 ## Share with your team
 
-Strata starts in **Just me** mode: no sign-in, and it only opens on your computer. When you want company, open **Share and invite** in the sidebar.
+On first launch you create an owner account with an email and password, then choose **Just me** or **Team**. You can switch later in **Settings**, **Workspace**.
 
-1. Choose **Team** and create your owner account.
-2. Pick how people reach you:
-   - **Same Wi-Fi** for people in the room.
-   - **Tailscale** for a private team network anywhere, with HTTPS.
-   - **Public link** for a temporary https link through Cloudflare, with nothing to install for your teammates.
-3. Click **Create invite link** and send it. Links work once and expire after 7 days.
+To bring people in, open **Settings**, **Team**:
 
-Everyone who joins has their own name, cursor and sign-in. Shared visitors always reach Strata's own server, never the development server, and every request is checked against their session. While you share from your laptop, the workspace is only reachable while it is on, and agents run on the AI accounts connected there.
+1. Pick where your team opens Strata:
+   - **This computer only** while you work alone.
+   - **Tailscale** for a private team network. Strata finds your Tailscale address when it is installed and signed in.
+   - **Your own server** for an always-on address with your own domain.
+2. Click **Create invite link**, or type an email address to send it. Links work once and expire after 7 days.
+
+Strata records the address and checks it reaches this instance. It never opens ports or installs anything for you.
+
+Everyone who joins has their own name, cursor and sign-in. Every request is checked against their session.
+
+### Inbox
+
+Agent questions, runs waiting for approval, reviews and updates land in the **Inbox** at the top of the sidebar. Answer a question in your own words, pick an option, or let your AI answer for you. Your AI's answers are marked as such and logged in **Settings**, **Agents**, where you also choose whether an agent asks before it resumes.
+
+### AI accounts and email
+
+- **Settings**, **Accounts** holds several AI accounts per provider: API keys, Claude tokens or Codex sign-ins. When one hits its usage limit, the run moves to the next account. Each person can add their own, and the owner can add shared ones.
+- **Settings**, **Email** sends invite links by email through Gmail, Outlook, Resend or any SMTP server. On servers set the `SMTP_*` variables instead.
+
+### Install as an app
+
+Strata is an installable web app. In Chrome or Edge use **Install app** in the address bar. On a phone use **Add to home screen**.
 
 ## Deploy on your own server
 
@@ -189,6 +205,7 @@ Everything is optional. Copy `.env.example` to `.env` and fill in only what you 
 | `GITHUB_TOKEN` or `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Pull requests, CI checks, merges, private repo import. A signed-in `gh` CLI also works. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Drive by link, on servers. Not needed with Google Drive for desktop. |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MICROSOFT_TENANT_ID` | SharePoint / OneDrive by link, on servers. Not needed with the OneDrive app. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Sends invite emails. When set, they replace the settings in **Settings**, **Email**. |
 | `COMPOSIO_API_KEY` | Optional Composio bridge for other SaaS tools |
 | `STRATA_PUBLIC_URL` | The URL people open Strata at. Used for OAuth callbacks. |
 | `DATABASE_URL`, `STRATA_DATA_DIR`, `PORT`, `HOST` | Storage and network. Servers set `HOST=0.0.0.0`. |
@@ -259,6 +276,7 @@ Please keep the interface rules in [CLAUDE.md](./CLAUDE.md): one graphite palett
 - Architecture maps by [Floorplan](https://github.com/haydenschmitty/floorplan), Hayden Smith (MIT).
 - Interface direction follows [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky (CC BY 4.0).
 - Icons by [Lucide](https://lucide.dev) (ISC).
+- Thanks to [@reivering](https://github.com/reivering) for the pull requests that proposed several AI accounts per provider, invite emails over SMTP, the installable app, the phone and tablet layout, and card deletion with real presence. Those ideas are in Strata now.
 
 ## License
 

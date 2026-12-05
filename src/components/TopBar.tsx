@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, MessageSquare, Plus, Download } from 'lucide-react';
+import { Search, MessageSquare, Plus, Download, Menu } from 'lucide-react';
 import { ModuleId, Project } from '../types/strata';
 
 interface TopBarProps {
@@ -11,6 +11,8 @@ interface TopBarProps {
   onStartOnboardingDemo: () => void;
   onOpenImportProject: () => void;
   onSwitchToOngoing: () => void;
+  /** Opens the sidebar on narrow screens. */
+  onOpenNav?: () => void;
 }
 
 const TITLES: Record<ModuleId, string> = {
@@ -32,22 +34,28 @@ export const TopBar: React.FC<TopBarProps> = ({
   onStartOnboardingDemo,
   onOpenImportProject,
   onSwitchToOngoing,
+  onOpenNav,
 }) => {
   return (
-    <header className="h-12 shrink-0 border-b border-hairline bg-canvas px-6 flex items-center justify-between gap-4">
-      <div className="flex items-center gap-2 text-[13px]">
-        <span className="text-muted">{project.name}</span>
-        <span className="text-muted">/</span>
+    <header className="h-12 shrink-0 border-b border-hairline bg-canvas px-6 max-md:px-3 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-2 text-[13px] min-w-0">
+        {onOpenNav && (
+          <button onClick={onOpenNav} className="md:hidden -ml-1 w-8 h-8 rounded-[6px] hover-surface flex items-center justify-center text-secondary cursor-pointer" aria-label="Open menu">
+            <Menu className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        )}
+        <span className="text-muted truncate max-md:hidden">{project.name}</span>
+        <span className="text-muted max-md:hidden">/</span>
         <span className="font-medium text-primary">{TITLES[activeModule]}</span>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={onOpenImportProject}
           className="h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>Import project</span>
+          <span className="max-md:hidden">Import project</span>
         </button>
 
         {(
@@ -56,7 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-secondary hover:text-primary transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>New project</span>
+            <span className="max-md:hidden">New project</span>
           </button>
         )}
 
@@ -65,8 +73,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="h-8 px-2.5 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-2 text-[12px] text-muted hover:text-primary transition-colors cursor-pointer"
         >
           <Search className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>Search</span>
-          <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] bg-subtle text-muted leading-none">
+          <span className="max-md:hidden">Search</span>
+          <kbd className="max-md:hidden text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] bg-subtle text-muted leading-none">
             ⌘K
           </kbd>
         </button>
@@ -81,7 +89,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>Ask agent</span>
+            <span className="max-md:hidden">Ask agent</span>
           </button>
         )}
       </div>

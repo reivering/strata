@@ -4,10 +4,13 @@ import { Hono } from 'hono';
 import { AuthService, authRoutes } from './auth/oauth';
 import { AccessService } from './access/service';
 import { ShareService } from './access/share';
+import { AddressService, type TailscaleInfo } from './access/address';
 import { accessGuard, accessRoutes } from './access/routes';
+import { AccountPool } from './runners/accounts';
+import { MailService, type TransportFactory } from './access/mail';
 import { loadConfig, type Config } from './config';
 import { openDb } from './db/client';
-import { seedIfEmpty } from './db/seed';
+import { seedIfEmpty, upgradeSample } from './db/seed';
 import { Store } from './db/store';
 import { Hub } from './events';
 import { Orchestrator } from './runners/orchestrator';
@@ -16,6 +19,8 @@ import { workspaceRoutes } from './routes/workspace';
 import { canvasRoutes } from './routes/canvas';
 import { projectRoutes } from './routes/projects';
 import { threadRoutes } from './routes/threads';
+import { inboxRoutes } from './routes/inbox';
+import { accountRoutes } from './routes/accounts';
 import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
 import { importRoutes } from './routes/import';
@@ -26,7 +31,11 @@ export interface CreateOptions {
   config?: Partial<Config>;
   fetch?: typeof fetch;
   detectCli?: (cli: string) => Promise<{ ok: boolean; version: string }>;
-  seed?: boolean;
+  /** 'sample' loads the example workspace (tests); a real install starts empty. */
+  seed?: 'sample' | 'none' | boolean;
+  tailscaleStatus?: () => Promise<TailscaleInfo>;
+  /** Stand-in mail transport for tests. */
+  mailTransport?: TransportFactory;
 }
 
 const MIME: Record<string, string> = {
@@ -46,6 +55,7 @@ const MIME: Record<string, string> = {
   '.csv': 'text/csv; charset=utf-8',
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
 };
 export const mimeFor = (file: string) => MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 
@@ -64,11 +74,13 @@ export async function createApp(opts: CreateOptions = {}) {
   fs.mkdirSync(config.dataDir, { recursive: true });
   const db = await openDb(config.dbUrl);
   const store = new Store(db);
-  if (opts.seed !== false) await seedIfEmpty(store);
+  if (opts.seed === 'sample' || opts.seed === true) await seedIfEmpty(store);
+  else await upgradeSample(store);
   const fetchFn = opts.fetch ?? fetch;
   // eslint-disable-next-line prefer-const
   let ctx: AppContext;
   const auth = new AuthService(store, config, fetchFn, opts.detectCli, () => syncRoots(ctx));
+  const accounts = new AccountPool(store, config.dataDir);
   ctx = {
     config,
     store,
@@ -76,10 +88,15 @@ export async function createApp(opts: CreateOptions = {}) {
     auth,
     access: new AccessService(store, config),
     share: new ShareService(config),
-    runners: new Orchestrator(auth, config, fetchFn, async () => (await store.getSetting<Record<string, string>>('modelPrefs')) ?? {}),
+    address: new AddressService(store, config, fetchFn, opts.tailscaleStatus),
+    runners: new Orchestrator(auth, config, fetchFn, async () => (await store.getSetting<Record<string, string>>('modelPrefs')) ?? {}, accounts),
+    accounts,
+    mail: new MailService(store, config.env, opts.mailTransport),
     fetch: fetchFn,
     jobs: new Set(),
   };
+
+  await ctx.address.init();
 
   const app = new Hono();
   app.onError((err, c) => {
@@ -108,13 +125,15 @@ export async function createApp(opts: CreateOptions = {}) {
   app.use('/api/*', accessGuard(ctx.access));
   app.use('/floorplans/*', accessGuard(ctx.access));
 
-  app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode }));
-  app.route('/api/access', accessRoutes(ctx.access, ctx.share));
+  app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode, instance: ctx.address.instanceId }));
+  app.route('/api/access', accessRoutes(ctx.access, ctx.share, undefined, ctx.address, store, ctx.mail));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));
   app.route('/api', projectRoutes(ctx));
   app.route('/api', threadRoutes(ctx));
+  app.route('/api', inboxRoutes(ctx));
+  app.route('/api', accountRoutes(ctx));
   app.route('/api', fileRoutes(ctx));
   app.route('/api', connectorRoutes(ctx));
   app.route('/api', importRoutes(ctx));

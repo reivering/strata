@@ -29,6 +29,8 @@ export const canvasBoards = sqliteTable('canvas_boards', {
   projectId: text('project_id').notNull(),
   name: text('name').notNull(),
   scope: text('scope').notNull(),
+  finalizedAt: text('finalized_at'),
+  finalizedHash: text('finalized_hash'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -84,6 +86,8 @@ export const canvasRoomMessages = sqliteTable('canvas_room_messages', {
   timestamp: text('timestamp').notNull(),
   text: text('text').notNull(),
   createdNodeId: text('created_node_id'),
+  status: text('status'),
+  suggestedCard: json<Record<string, unknown>>('suggested_card'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -162,6 +166,7 @@ export const contextDocs = sqliteTable('context_docs', {
   updatedBy: text('updated_by').notNull(),
   summary: text('summary').notNull(),
   blocks: json<{ heading: string; body: string }[]>('blocks').notNull(),
+  sourceBoardId: text('source_board_id'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -175,6 +180,8 @@ export const blueprints = sqliteTable('blueprints', {
   files: json<string[]>('files').notNull(),
   body: text('body').notNull(),
   mermaidDiagram: json<Record<string, unknown>>('mermaid_diagram').notNull(),
+  sourceBoardId: text('source_board_id'),
+  parentId: text('parent_id'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -216,7 +223,14 @@ export const tasks = sqliteTable('tasks', {
   comments: json<{ id: string; authorId: string; timestamp: string; body: string }[]>('comments').notNull(),
   linkedContextId: text('linked_context_id'),
   linkedBlueprintId: text('linked_blueprint_id'),
+  sourceBoardId: text('source_board_id'),
+  generatedHash: text('generated_hash'),
   blockedQuestion: text('blocked_question'),
+  reviewerId: text('reviewer_id'),
+  askBeforeResume: integer('ask_before_resume', { mode: 'boolean' }),
+  sendTarget: text('send_target'),
+  autoResumes: integer('auto_resumes'),
+  heldRun: json<{ prompt: string; reason: string; createdAt: number }>('held_run'),
   branch: text('branch'),
   pr: json<Record<string, unknown>>('pr'),
   handoffNote: json<Record<string, unknown>>('handoff_note'),
@@ -246,6 +260,24 @@ export const feedbackThemes = sqliteTable('feedback_themes', {
   status: text('status').notNull(),
   quotes: json<{ id: string; text: string; reporter: string }[]>('quotes').notNull(),
   linkedTaskId: text('linked_task_id'),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const inboxItems = sqliteTable('inbox_items', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull(),
+  recipientId: text('recipient_id').notNull(),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  body: text('body'),
+  taskId: text('task_id'),
+  threadId: text('thread_id'),
+  messageId: text('message_id'),
+  createdAt: integer('created_at').notNull(),
+  readAt: integer('read_at'),
+  doneAt: integer('done_at'),
+  doneBy: text('done_by'),
+  aiAnswer: integer('ai_answer', { mode: 'boolean' }),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 

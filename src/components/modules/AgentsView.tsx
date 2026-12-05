@@ -14,6 +14,7 @@ import {
   AgentModelId,
   AgentRunner,
   AgentThread,
+  ChatMessage,
   Member,
   ModuleId,
 } from '../../types/strata';
@@ -23,10 +24,12 @@ interface AgentChatPaneProps {
   thread: AgentThread;
   runners: Record<string, AgentRunner>;
   currentUser: Member;
+  /** Names who an agent question was sent to. */
+  members?: Record<string, Member>;
   compact?: boolean;
   onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
-  onAnswerQuestion: (threadId: string, messageId: string, optionId: string) => void;
+  onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
 
@@ -34,6 +37,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   thread,
   runners,
   currentUser,
+  members,
   compact = false,
   onSendMessage,
   onChangeThreadRunner,
@@ -131,30 +135,11 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                   <div className="mt-3 p-4 rounded-[12px] bg-surface border border-strong space-y-3">
                     <div className="text-[13px] font-medium text-primary">{msg.question.prompt}</div>
 
-                    {msg.question.resolvedOptionId ? (
-                      <div className="flex items-center justify-between text-[13px] text-secondary bg-subtle/60 px-3 py-2 rounded-[8px]">
-                        <span className="flex items-center gap-2">
-                          <Check className="w-4 h-4 text-primary" strokeWidth={1.5} />
-                          <span>
-                            {msg.question.options.find((o) => o.id === msg.question?.resolvedOptionId)?.label}
-                          </span>
-                        </span>
-                        <span className="text-[12px] text-muted">Confirmed by {msg.question.resolvedBy}</span>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {msg.question.options.map((opt) => (
-                          <button
-                            key={opt.id}
-                            onClick={() => onAnswerQuestion(thread.id, msg.id, opt.id)}
-                            className="w-full text-left p-3 rounded-[8px] bg-canvas border border-hairline hover:border-strong transition-colors cursor-pointer"
-                          >
-                            <div className="text-[13px] font-medium text-primary">{opt.label}</div>
-                            <div className="text-[12px] text-muted mt-0.5">{opt.summary}</div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <QuestionCard
+                      question={msg.question}
+                      askedName={msg.question.to ? members?.[msg.question.to]?.name : undefined}
+                      onAnswer={(a) => onAnswerQuestion(thread.id, msg.id, a)}
+                    />
                   </div>
                 )}
 
@@ -163,7 +148,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                   <div className="mt-3 p-3.5 rounded-[12px] bg-surface border border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="text-[13px] text-primary font-medium">
-                        {msg.quotaWarning.remainingPercent}% usage remaining on Claude Opus
+                        Usage limit reached on {(msg.runnerId && runners[msg.runnerId]?.name) || 'this model'}
                       </div>
                       <div className="text-[12px] text-muted">
                         {msg.quotaWarning.testsStatus} on <span className="font-mono">{msg.quotaWarning.branch}</span>
@@ -219,7 +204,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
               <ModelMenu
                 value={thread.runnerId}
                 align="left"
-                showQuota
+                showStatus
                 runners={runners}
                 onChange={(m) => m !== thread.runnerId && onChangeThreadRunner(thread.id, m)}
               />
@@ -261,9 +246,10 @@ interface AgentsViewProps {
   onCreateThread: () => void;
   runners: Record<string, AgentRunner>;
   currentUser: Member;
+  members?: Record<string, Member>;
   onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
-  onAnswerQuestion: (threadId: string, messageId: string, optionId: string) => void;
+  onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
 
@@ -274,6 +260,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   onCreateThread,
   runners,
   currentUser,
+  members,
   onSendMessage,
   onChangeThreadRunner,
   onAnswerQuestion,
@@ -330,6 +317,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
           thread={activeThread}
           runners={runners}
           currentUser={currentUser}
+          members={members}
           onSendMessage={onSendMessage}
           onChangeThreadRunner={onChangeThreadRunner}
           onAnswerQuestion={onAnswerQuestion}
@@ -339,3 +327,63 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
     </div>
   );
 };
+
+/** An agent question: pick an option, or answer in your own words when the agent allows it. */
+function QuestionCard({
+  question,
+  askedName,
+  onAnswer,
+}: {
+  question: NonNullable<ChatMessage['question']>;
+  askedName?: string;
+  onAnswer: (a: { optionId?: string; text?: string }) => void;
+}) {
+  const [text, setText] = React.useState('');
+  const answered = question.resolvedOptionId || question.answerText;
+  if (answered) {
+    const label = question.answerText ?? question.options.find((o) => o.id === question.resolvedOptionId)?.label;
+    return (
+      <div className="flex items-center justify-between gap-3 text-[13px] text-secondary bg-subtle/60 px-3 py-2 rounded-[8px]">
+        <span className="flex items-center gap-2 min-w-0">
+          <Check className="w-4 h-4 text-primary shrink-0" strokeWidth={1.5} />
+          <span className="truncate">{label}</span>
+        </span>
+        <span className="text-[12px] text-muted shrink-0">{question.answeredByAi ? `AI answer for ${question.resolvedBy?.replace(/'s AI$/, '')}` : `Answered by ${question.resolvedBy}`}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {askedName && <div className="text-[12px] text-muted">Asked {askedName}</div>}
+      {question.options.map((opt) => (
+        <button
+          key={opt.id}
+          onClick={() => onAnswer({ optionId: opt.id })}
+          className="w-full text-left p-3 rounded-[8px] bg-canvas border border-hairline hover:border-strong transition-colors cursor-pointer"
+        >
+          <div className="text-[13px] font-medium text-primary">{opt.label}</div>
+          <div className="text-[12px] text-muted mt-0.5">{opt.summary}</div>
+        </button>
+      ))}
+      {question.free && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim()) onAnswer({ text: text.trim() });
+          }}
+          className="flex gap-1.5"
+        >
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Answer in your own words"
+            className="flex-1 h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
+          />
+          <button type="submit" disabled={!text.trim()} className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
+            Answer
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}

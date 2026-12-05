@@ -9,6 +9,11 @@ import type {
   ClarifyQuestion,
   ContextDoc,
   FinalizeBrief,
+  FinalizePlan,
+  PlanImpact,
+  PlanIssue,
+  PlanMode,
+  PlanTask,
   Project,
   TaskItem,
 } from '../../src/types/strata';
@@ -17,22 +22,35 @@ import type { AppContext } from '../context';
 import type { Architecture, PlanFile } from '../floorplan/compiler';
 import { extractJson, projectContext } from '../projectContext';
 import { isoDate, slugify, tidyCopy } from '../util';
+import { boardFingerprint, lockReason, planImpact, planMode, taskFingerprint } from '../../src/lib/plan';
 
 export interface BoardSnapshot {
   project: Project;
   board: CanvasBoard;
   nodes: CanvasNode[];
   messages: CanvasRoomMessage[];
+  /** Anything but the project's first plan. */
   isFeature: boolean;
+  mode: PlanMode;
+  /** The canvases this finalize covers: every draft canvas for the first plan, otherwise just this one. */
+  boardIds: string[];
+  tasks: TaskItem[];
 }
 
 export async function loadBoard(ctx: AppContext, projectId: string, boardId: string): Promise<BoardSnapshot> {
   const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
   const board = (await ctx.store.get('boards', boardId)) as CanvasBoard | undefined;
   if (!project || !board || board.projectId !== projectId) throw Object.assign(new Error('Board not found'), { status: 404 });
-  const nodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === boardId);
-  const messages = (await ctx.store.all('roomMessages')).filter((m) => m.boardId === boardId);
-  return { project, board, nodes, messages, isFeature: board.scope === 'feature' && !project.isOnboarding };
+  const mode = planMode(project, board);
+  // Before the first finalize, every canvas in the project belongs to its first plan.
+  const boardIds =
+    mode === 'setup'
+      ? (await ctx.store.all('boards')).filter((x) => x.projectId === projectId && (x.id === boardId || !x.finalizedAt)).map((x) => x.id)
+      : [boardId];
+  const nodes = (await ctx.store.all('nodes')).filter((n) => boardIds.includes(n.boardId));
+  const messages = (await ctx.store.all('roomMessages')).filter((m) => boardIds.includes(m.boardId));
+  const tasks = (await ctx.store.all('tasks')).filter((t) => t.projectId === projectId);
+  return { project, board, nodes, messages, isFeature: mode !== 'setup', mode, boardIds, tasks };
 }
 
 function boardDigest(b: BoardSnapshot): string {
@@ -152,36 +170,194 @@ interface DraftTask {
   title: string;
   milestone: string;
   description: string;
-  checklist: string[];
 }
 
-async function draftTasks(ctx: AppContext, b: BoardSnapshot, modelId: AgentModelId, br: FinalizeBrief): Promise<DraftTask[]> {
-  const milestones = b.project.milestones;
-  const fallback: DraftTask[] = (br.scope.length ? br.scope : b.nodes.map((n) => ({ title: n.title, note: n.note }))).map((s, idx) => {
-    const node = b.nodes.find((n) => n.title === s.title);
-    return {
-      title: s.title,
-      milestone: node && milestones.includes(node.milestone) ? node.milestone : milestones[Math.min(Math.floor((idx * milestones.length) / Math.max(1, br.scope.length)), milestones.length - 1)],
-      description: s.note,
-      checklist: [`Implement core behavior for "${s.title}"`, 'Verify against Blueprint and Context'],
-    };
+const SETUP_MILESTONES = ['Foundation', 'Core features', 'Launch'];
+
+let keySeq = 0;
+const newKey = () => `k${Date.now().toString(36)}${(keySeq++).toString(36)}`;
+
+/** Existing tasks this canvas made, as plan rows: unstarted ones can change, the rest are kept and flagged. */
+function ownRows(b: BoardSnapshot): PlanTask[] {
+  return b.tasks
+    .filter((t) => t.sourceBoardId && b.boardIds.includes(t.sourceBoardId))
+    .map((t) => {
+      const why = lockReason(t);
+      return {
+        key: t.id,
+        existingId: t.id,
+        title: t.title,
+        description: t.description,
+        checklist: t.checklist.map((c) => c.text),
+        milestone: t.milestone,
+        ...(why ? { locked: true, lockReason: why } : {}),
+      };
+    });
+}
+
+function otherTasksDigest(b: BoardSnapshot): string {
+  const others = b.tasks.filter((t) => !t.sourceBoardId || !b.boardIds.includes(t.sourceBoardId));
+  if (!others.length) return '';
+  return `\n\nTasks already in the project (do not duplicate them; reuse their names when you refer to them):\n${others
+    .slice(0, 60)
+    .map((t) => `- ${t.id} [${t.milestone}] ${t.title} (${t.status})`)
+    .join('\n')}`;
+}
+
+/** Keep a plan well formed: known milestones, trimmed copy, locked rows exactly as they are. */
+export function sanitizePlan(raw: unknown, base: FinalizePlan, locked: PlanTask[]): FinalizePlan {
+  const r = (raw ?? {}) as { milestones?: unknown; tasks?: unknown };
+  const ms = Array.isArray(r.milestones)
+    ? r.milestones.map((m) => tidyCopy(String(m ?? '')).slice(0, 60)).filter(Boolean).slice(0, 12)
+    : base.milestones;
+  const milestones = [...new Set(ms.length ? ms : base.milestones)];
+  const lockedIds = new Set(locked.map((l) => l.existingId));
+  const seen = new Set<string>();
+  const tasks: PlanTask[] = [];
+  for (const t of Array.isArray(r.tasks) ? (r.tasks as Record<string, unknown>[]) : []) {
+    if (!t || !t.title) continue;
+    const existingId = typeof t.existingId === 'string' ? t.existingId : typeof t.id === 'string' ? t.id : undefined;
+    if (existingId && lockedIds.has(existingId)) continue;
+    const validExisting = existingId && base.tasks.some((p) => p.existingId === existingId) ? existingId : undefined;
+    if (validExisting && seen.has(validExisting)) continue;
+    if (validExisting) seen.add(validExisting);
+    const milestone = tidyCopy(String(t.milestone ?? '')).slice(0, 60);
+    if (milestone && !milestones.includes(milestone)) milestones.push(milestone);
+    tasks.push({
+      key: typeof t.key === 'string' && t.key ? t.key : validExisting ?? newKey(),
+      ...(validExisting ? { existingId: validExisting } : {}),
+      title: tidyCopy(String(t.title)).slice(0, 90),
+      description: tidyCopy(String(t.description ?? '')).slice(0, 400),
+      checklist: (Array.isArray(t.checklist) ? t.checklist : []).map((c) => tidyCopy(String(c)).slice(0, 120)).filter(Boolean).slice(0, 8),
+      milestone: milestone || milestones[milestones.length - 1] || 'Next',
+    });
+  }
+  for (const l of locked) if (!milestones.includes(l.milestone)) milestones.push(l.milestone);
+  return { mode: base.mode, milestones, tasks: [...tasks, ...locked] };
+}
+
+function fallbackPlan(b: BoardSnapshot, br: FinalizeBrief): FinalizePlan {
+  const rows = ownRows(b);
+  const scope = br.scope.length ? br.scope : b.nodes.map((n) => ({ title: n.title, note: n.note }));
+  const work = (s: { title: string; note: string }, milestone: string): PlanTask => ({
+    key: newKey(),
+    title: s.title,
+    description: s.note,
+    checklist: [`Build ${s.title.toLowerCase()}`, 'Check it against the Context brief', 'Add tests'],
+    milestone,
   });
+  if (b.mode === 'setup') {
+    const [foundation, core, launch] = SETUP_MILESTONES;
+    return {
+      mode: 'setup',
+      milestones: SETUP_MILESTONES,
+      tasks: [
+        { key: newKey(), title: 'Set up the project skeleton', description: 'Create the app, the server and the database so every later task has a home.', checklist: ['Create the app and server', 'Set up the database', 'Add a first passing test'], milestone: foundation },
+        ...scope.map((s) => work(s, core)),
+        { key: newKey(), title: 'Test end to end and polish', description: 'Walk through the whole flow, fix rough edges and get it ready to share.', checklist: ['Test the main flow end to end', 'Fix layout and copy issues', 'Write a short readme'], milestone: launch },
+      ],
+    };
+  }
+  const milestone = b.board.name;
+  if (b.mode === 'update') {
+    const known = new Set(rows.map((r) => r.title.toLowerCase()));
+    return {
+      mode: 'update',
+      milestones: [...new Set([...b.project.milestones, milestone])],
+      tasks: [...rows.filter((r) => !r.locked), ...scope.filter((s) => !known.has(s.title.toLowerCase())).map((s) => work(s, rows[0]?.milestone ?? milestone)), ...rows.filter((r) => r.locked)],
+    };
+  }
+  return { mode: 'add', milestones: [...b.project.milestones, milestone], tasks: scope.map((s) => work(s, milestone)) };
+}
+
+const PLAN_SHAPE = '{"milestones":["..."],"tasks":[{"id":"existing task id or omit for new","title":"short","milestone":"one of milestones exactly","description":"one or two sentences an agent can act on","checklist":["concrete step","..."]}]}';
+
+/** Step 3: the model drafts the actual milestones and tasks, which the team can edit before anything is written. */
+export async function draftPlan(ctx: AppContext, b: BoardSnapshot, modelId: AgentModelId, br: FinalizeBrief): Promise<FinalizePlan> {
+  const fallback = fallbackPlan(b, br);
+  const rows = ownRows(b);
+  const locked = rows.filter((r) => r.locked);
+  const editable = rows.filter((r) => !r.locked);
+  const guide =
+    b.mode === 'setup'
+      ? 'This is the project\'s first plan. Propose three to five milestones in build order, then the tasks for each.'
+      : b.mode === 'add'
+        ? `This canvas adds a feature to an existing project. Put its tasks under a new milestone named "${b.board.name}". You may place a task in an existing milestone (${b.project.milestones.join(' | ')}) when it clearly belongs there.`
+        : `This canvas was finalized before and has changed. Revise its tasks. Keep the "id" of a task you keep or change; leave out tasks it no longer needs. These tasks are already started and must stay: ${locked.map((l) => l.title).join('; ') || 'none'}.`;
   const res = await ctx.runners.run({
     runnerId: modelId,
-    prompt: `Brief: ${br.summary}\nScope:\n${br.scope.map((s) => `- ${s.title}: ${s.note}`).join('\n')}\n\nBreak this into implementation tasks grouped into these milestones: ${milestones.join(' | ')}. Reply with JSON only: {"tasks":[{"title":"...","milestone":"one of the milestones exactly","description":"one sentence","checklist":["...","..."]}]}`,
-    fallback: () => JSON.stringify({ tasks: fallback }),
+    system: await projectContext(ctx.store, b.project.id, { maxChars: 10_000 }),
+    prompt: `Brief: ${br.summary}\nScope:\n${br.scope.map((s) => `- ${s.title}: ${s.note}`).join('\n')}${otherTasksDigest(b)}${
+      editable.length ? `\n\nThis canvas's current tasks:\n${editable.map((e) => `- id ${e.existingId} [${e.milestone}] ${e.title}: ${e.description}`).join('\n')}` : ''
+    }\n\n${guide} Make each task small enough for one agent run, with a clear description and a checklist. Reply with JSON only: ${PLAN_SHAPE}`,
+    fallback: () => JSON.stringify(fallback),
   });
-  const parsed = extractJson<{ tasks?: Partial<DraftTask>[] }>(res.text)?.tasks;
-  if (!Array.isArray(parsed) || !parsed.length) return fallback;
-  return parsed
-    .filter((t) => t?.title)
-    .slice(0, 24)
-    .map((t) => ({
-      title: tidyCopy(String(t.title)).slice(0, 90),
-      milestone: milestones.includes(String(t.milestone)) ? String(t.milestone) : milestones[0],
-      description: tidyCopy(String(t.description ?? '')).slice(0, 400),
-      checklist: (Array.isArray(t.checklist) ? t.checklist : []).map((c) => tidyCopy(String(c)).slice(0, 120)).slice(0, 6),
-    }));
+  const parsed = extractJson<FinalizePlan>(res.text);
+  if (!parsed || !Array.isArray(parsed.tasks) || !parsed.tasks.length) return fallback;
+  const base: FinalizePlan = { ...fallback, tasks: editable };
+  return sanitizePlan(parsed, { ...base, milestones: b.mode === 'setup' ? [] : fallback.milestones }, locked);
+}
+
+/** The chat bar under the plan: the model edits the plan as asked. */
+export async function revisePlan(ctx: AppContext, b: BoardSnapshot, modelId: AgentModelId, plan: FinalizePlan, instruction: string): Promise<{ plan: FinalizePlan; reply: string }> {
+  const locked = plan.tasks.filter((t) => t.locked);
+  const res = await ctx.runners.run({
+    runnerId: modelId,
+    system: await projectContext(ctx.store, b.project.id, { maxChars: 8_000 }),
+    prompt: `Current plan:\n${JSON.stringify({ milestones: plan.milestones, tasks: plan.tasks.filter((t) => !t.locked).map((t) => ({ id: t.existingId, key: t.key, title: t.title, milestone: t.milestone, description: t.description, checklist: t.checklist })) })}\nStarted tasks that must stay as they are: ${locked.map((l) => l.title).join('; ') || 'none'}${otherTasksDigest(b)}\n\nThe team asks: "${instruction}"\n\nChange the plan as asked and nothing else. Keep each task's "key" and "id" when you keep it. Reply with JSON only: {"reply":"one sentence on what you changed","milestones":[...],"tasks":[{"key":"...","id":"...","title":"...","milestone":"...","description":"...","checklist":["..."]}]}`,
+    fallback: () => JSON.stringify({ reply: 'Connect an AI account in Setup guide to change the plan by chat. You can still edit it by hand.', unchanged: true }),
+  });
+  const parsed = extractJson<FinalizePlan & { reply?: string; unchanged?: boolean }>(res.text);
+  if (!parsed || parsed.unchanged || !Array.isArray(parsed.tasks)) {
+    return { plan, reply: tidyCopy(parsed?.reply ?? 'I could not change the plan that way. Try rewording it, or edit it by hand.') };
+  }
+  return { plan: sanitizePlan(parsed, plan, locked), reply: tidyCopy(String(parsed.reply ?? 'Updated the plan.')).slice(0, 300) };
+}
+
+/** Rule-based checks that need no model, so every plan gets them. */
+export function planLint(plan: FinalizePlan, others: TaskItem[]): PlanIssue[] {
+  const issues: PlanIssue[] = [];
+  const titles = new Map<string, string>();
+  const otherTitles = new Map(others.map((t) => [t.title.trim().toLowerCase(), t]));
+  for (const t of plan.tasks) {
+    if (t.locked) continue;
+    const key = t.title.trim().toLowerCase();
+    if (!key) issues.push({ text: 'A task has no title.', taskKey: t.key });
+    else if (titles.has(key)) issues.push({ text: `"${t.title}" appears twice in this plan.`, taskKey: t.key });
+    else if (otherTitles.has(key)) issues.push({ text: `"${t.title}" looks like ${otherTitles.get(key)!.id}, which the project already has.`, taskKey: t.key });
+    titles.set(key, t.key);
+    if (key && t.description.trim().length < 12) issues.push({ text: `"${t.title}" has almost no description, so an agent will have to guess what you want.`, taskKey: t.key });
+    if (key && !t.checklist.length) issues.push({ text: `"${t.title}" has no checklist, so it is hard to tell when it is done.`, taskKey: t.key });
+    if (t.checklist.length > 7) issues.push({ text: `"${t.title}" is large for one agent run. Consider splitting it.`, taskKey: t.key });
+  }
+  if (plan.mode === 'setup') {
+    for (const m of plan.milestones) if (!plan.tasks.some((t) => t.milestone === m)) issues.push({ text: `${m} has no tasks yet.` });
+  }
+  if (!plan.tasks.some((t) => !t.locked)) issues.push({ text: 'This plan has no tasks to create.' });
+  return issues;
+}
+
+/** Before anything is written the model re-reads the plan, including the team's own edits, against the whole project. */
+export async function checkPlan(ctx: AppContext, b: BoardSnapshot, modelId: AgentModelId, plan: FinalizePlan): Promise<PlanIssue[]> {
+  const others = b.tasks.filter((t) => !t.sourceBoardId || !b.boardIds.includes(t.sourceBoardId));
+  const issues = planLint(plan, others);
+  const res = await ctx.runners.run({
+    runnerId: modelId,
+    system: await projectContext(ctx.store, b.project.id, { maxChars: 10_000 }),
+    prompt: `${boardDigest(b)}${otherTasksDigest(b)}\n\nPlan about to be created (the team may have edited it):\n${plan.tasks
+      .map((t) => `- key ${t.key} [${t.milestone}] ${t.title}: ${t.description} Checklist: ${t.checklist.join('; ')}`)
+      .join('\n')}\n\nReview it before tasks are created. Point out only real problems: missing steps, wrong order, tasks that conflict with or duplicate existing work or Context, or tasks too vague or too big for one agent run. Name the existing task or doc when there is a conflict. At most five. If it is sound, reply with an empty list. Reply with JSON only: {"issues":[{"text":"one or two sentences","key":"task key or omit"}]}`,
+    fallback: () => JSON.stringify({ issues: [] }),
+  });
+  const parsed = extractJson<{ issues?: { text?: string; key?: string }[] }>(res.text)?.issues;
+  if (Array.isArray(parsed)) {
+    for (const i of parsed.slice(0, 5)) {
+      if (!i?.text) continue;
+      const taskKey = i.key && plan.tasks.some((t) => t.key === i.key) ? i.key : undefined;
+      issues.push({ text: tidyCopy(String(i.text)).slice(0, 300), ...(taskKey ? { taskKey } : {}) });
+    }
+  }
+  return issues;
 }
 
 /** Planned Floorplan for a greenfield project: one UI file and one server route per task. */
@@ -238,23 +414,38 @@ export interface ForgeResult {
   changes: Change[];
   floorplan?: { slug: string; plan: Record<string, unknown>; architecture: Architecture };
   createdTaskIds: string[];
+  impact: PlanImpact;
+  /** Started or hand-edited tasks Finalize kept as they were, for the team to look at. */
+  flagged: string[];
 }
 
+/** Writes exactly the confirmed plan. Nothing another canvas made is ever changed or removed. */
 export async function forge(
   ctx: AppContext,
   b: BoardSnapshot,
-  opts: { modelId: AgentModelId; name: string; brief: FinalizeBrief; answers: { question: string; answer: string }[]; author: string; assigneeId: string }
+  opts: { name: string; brief: FinalizeBrief; answers: { question: string; answer: string }[]; author: string; assigneeId: string; plan: FinalizePlan }
 ): Promise<ForgeResult> {
-  const drafts = await draftTasks(ctx, b, opts.modelId, opts.brief);
+  const plan: FinalizePlan = { ...opts.plan, mode: b.mode };
+  const impact = planImpact(plan, b.project, b.tasks, b.board.id, b.boardIds);
   const nextTask = await nextNumber(ctx, 'tasks', 'T');
   const nextCtx = await nextNumber(ctx, 'contextDocs', 'CTX');
   const nextBp = await nextNumber(ctx, 'blueprints', 'BP');
   const changes: Change[] = [];
   const pid = b.project.id;
-  const ctxId = nextCtx();
-  const bpId = nextBp();
-  const name = opts.name.trim() || b.project.name;
-  const { plan, architecture, files } = planFromTasks(name, opts.brief.summary, drafts);
+  const name = (b.mode === 'setup' ? opts.name.trim() : '') || b.project.name;
+  const own = b.tasks.filter((t) => t.sourceBoardId && b.boardIds.includes(t.sourceBoardId));
+  const byId = new Map(own.map((t) => [t.id, t]));
+  const flagged = own.filter((t) => lockReason(t)).map((t) => t.id);
+
+  const docs = (await ctx.store.all('contextDocs')).filter((d) => d.projectId === pid);
+  const bps = (await ctx.store.all('blueprints')).filter((d) => d.projectId === pid);
+  const ownDoc = docs.find((d) => d.sourceBoardId && b.boardIds.includes(d.sourceBoardId));
+  const ownBp = bps.find((d) => d.sourceBoardId && b.boardIds.includes(d.sourceBoardId));
+  const mainBp = bps.find((d) => d.category === 'Containers');
+  const ctxId = ownDoc?.id ?? nextCtx();
+  const bpId = ownBp?.id ?? nextBp();
+  const drafts: DraftTask[] = plan.tasks.filter((t) => !t.locked);
+  const { plan: fpPlan, architecture, files } = planFromTasks(name, opts.brief.summary, drafts);
 
   const doc: ContextDoc = {
     id: ctxId,
@@ -268,8 +459,9 @@ export async function forge(
       ...opts.answers.map((a) => ({ heading: a.question, body: a.answer })),
       ...opts.brief.scope.map((s) => ({ heading: s.title, body: s.note })),
     ],
-    suggestions: [],
-    comments: [],
+    suggestions: ownDoc?.suggestions ?? [],
+    comments: ownDoc?.comments ?? [],
+    sourceBoardId: b.board.id,
   };
   const bp: BlueprintDoc = {
     id: bpId,
@@ -277,7 +469,9 @@ export async function forge(
     category: b.isFeature ? 'Feature Blueprints' : 'Containers',
     title: b.isFeature ? `Feature blueprint: ${b.board.name}` : `${name} system architecture`,
     updatedAt: 'Just now',
-    summary: b.isFeature ? `Planned additions for ${b.board.name}, linked to existing Blueprints.` : 'Generated from your collaborative canvas and mapped in Floorplan.',
+    summary: b.isFeature
+      ? `Planned additions for ${b.board.name}${mainBp && mainBp.id !== bpId ? `, built on ${mainBp.title}` : ''}.`
+      : 'Generated from your collaborative canvas and mapped in Floorplan.',
     files: files.slice(0, 12),
     body: 'Combines a reactive web workspace, an API server and a database, with agent work dispatched per task.',
     mermaidDiagram: {
@@ -291,40 +485,99 @@ export async function forge(
         { from: 'srv', to: 'db', label: 'Persist state' },
       ],
     },
-    suggestions: [],
+    suggestions: ownBp?.suggestions ?? [],
+    sourceBoardId: b.board.id,
+    ...(b.isFeature && mainBp && mainBp.id !== bpId ? { parentId: mainBp.id } : {}),
   };
 
-  const created: TaskItem[] = drafts.map((d, idx) => ({
-    id: nextTask(),
-    projectId: pid,
-    title: d.title,
-    milestone: d.milestone,
-    status: b.isFeature ? 'Ready' : idx === 0 ? 'In progress' : 'Ready',
-    assigneeId: opts.assigneeId as TaskItem['assigneeId'],
-    dueDate: isoDate(7 + idx * 3),
-    description: d.description,
-    checklist: d.checklist.map((text, i) => ({ id: `ck-${Date.now().toString(36)}-${idx}-${i}`, text, done: false })),
-    comments: [],
-    linkedContextId: ctxId,
-    linkedBlueprintId: bpId,
-    startWeek: 1 + Math.floor(idx / 2),
-    durationWeeks: 2,
-  }));
+  const created: TaskItem[] = [];
+  const keepIds = new Set<string>();
+  plan.tasks.forEach((p, idx) => {
+    if (p.locked) return;
+    const prev = p.existingId ? byId.get(p.existingId) : undefined;
+    if (prev && lockReason(prev)) return;
+    const checklist = p.checklist.map((text, i) => ({ id: `ck-${Date.now().toString(36)}-${idx}-${i}`, text, done: false }));
+    if (prev) {
+      keepIds.add(prev.id);
+      const same = prev.title === p.title && prev.description === p.description && prev.milestone === p.milestone && prev.checklist.map((c) => c.text).join('\n') === p.checklist.join('\n');
+      if (same) return;
+      const next: TaskItem = { ...prev, title: p.title, description: p.description, milestone: p.milestone, checklist, linkedContextId: ctxId, linkedBlueprintId: bpId };
+      changes.push(upsert('tasks', { ...next, generatedHash: taskFingerprint(next) }));
+      return;
+    }
+    const t: TaskItem = {
+      id: nextTask(),
+      projectId: pid,
+      title: p.title,
+      milestone: p.milestone,
+      status: 'Ready',
+      assigneeId: opts.assigneeId as TaskItem['assigneeId'],
+      dueDate: isoDate(7 + idx * 3),
+      description: p.description,
+      checklist,
+      comments: [],
+      linkedContextId: ctxId,
+      linkedBlueprintId: bpId,
+      sourceBoardId: b.board.id,
+      startWeek: 1 + Math.floor(idx / 2),
+      durationWeeks: 2,
+    };
+    created.push({ ...t, generatedHash: taskFingerprint(t) });
+  });
+  // Unstarted tasks this canvas made that the plan no longer has.
+  for (const t of own) if (!keepIds.has(t.id) && !lockReason(t)) changes.push(del('tasks', t.id));
 
-  if (!b.isFeature) {
-    // A new project replaces its onboarding drafts; shipped projects are never overwritten.
-    for (const d of (await ctx.store.all('contextDocs')).filter((x) => x.projectId === pid)) changes.push(del('contextDocs', d.id));
-    for (const d of (await ctx.store.all('blueprints')).filter((x) => x.projectId === pid)) changes.push(del('blueprints', d.id));
-    for (const t of (await ctx.store.all('tasks')).filter((x) => x.projectId === pid)) changes.push(del('tasks', t.id));
-    changes.push(upsert('projects', { ...b.project, name, summary: opts.brief.summary.slice(0, 280), isOnboarding: false }));
+  const used = new Set(plan.tasks.map((t) => t.milestone));
+  const milestones =
+    b.mode === 'setup'
+      ? plan.milestones.filter((m) => used.has(m))
+      : [...b.project.milestones, ...plan.milestones.filter((m) => used.has(m) && !b.project.milestones.includes(m))];
+  changes.push(
+    upsert('projects', {
+      ...b.project,
+      ...(b.mode === 'setup' ? { name, summary: opts.brief.summary.slice(0, 280), isOnboarding: false } : {}),
+      milestones,
+    })
+  );
+  if (b.mode === 'setup') {
+    // The first plan replaces only earlier drafts from this project's own canvases.
+    for (const d of docs) if (d.sourceBoardId && b.boardIds.includes(d.sourceBoardId) && d.id !== ctxId) changes.push(del('contextDocs', d.id));
+    for (const d of bps) if (d.sourceBoardId && b.boardIds.includes(d.sourceBoardId) && d.id !== bpId) changes.push(del('blueprints', d.id));
   }
   changes.push(upsert('contextDocs', doc), upsert('blueprints', bp));
   // Tasks list newest first, so add them in reverse to keep milestone order on the board.
   for (const t of [...created].reverse()) changes.push(upsert('tasks', t));
 
+  const allNodes = await ctx.store.all('nodes');
+  const stamp = new Date().toISOString();
+  for (const id of b.boardIds) {
+    const board = id === b.board.id ? b.board : ((await ctx.store.get('boards', id)) as CanvasBoard);
+    if (!board) continue;
+    changes.push(
+      upsert('boards', {
+        ...board,
+        scope: b.mode === 'setup' ? 'initial' : 'feature',
+        finalizedAt: stamp,
+        finalizedHash: boardFingerprint(allNodes.filter((n) => n.boardId === id)),
+      })
+    );
+  }
+
   return {
     changes,
     createdTaskIds: created.map((t) => t.id),
-    floorplan: b.isFeature ? undefined : { slug: `${pid}-${slugify(name, 30)}`, plan, architecture },
+    impact,
+    flagged,
+    floorplan: b.mode === 'setup' ? { slug: `${pid}-${slugify(name, 30)}`, plan: fpPlan, architecture } : undefined,
+  };
+}
+
+/** What "Reset project plan" would delete: everything Finalize made, nothing people made by hand. */
+export async function resetPreview(ctx: AppContext, projectId: string) {
+  const pick = <T extends { projectId: string; sourceBoardId?: string }>(items: T[]) => items.filter((x) => x.projectId === projectId && x.sourceBoardId);
+  return {
+    tasks: pick(await ctx.store.all('tasks')),
+    contextDocs: pick(await ctx.store.all('contextDocs')),
+    blueprints: pick(await ctx.store.all('blueprints')),
   };
 }

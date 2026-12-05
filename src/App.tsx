@@ -10,6 +10,9 @@ import type {
   ClarifyQuestion,
   FeedbackItem,
   FinalizeBrief,
+  FinalizePlan,
+  PlanImpact,
+  PlanIssue,
   GeneratedFileFormat,
   MemberId,
   ModuleId,
@@ -19,6 +22,7 @@ import type {
   ProviderStatus,
   TaskItem,
   TaskStatus,
+  InboxItem,
 } from './types/strata';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -27,9 +31,18 @@ import { ConnectorsModal } from './components/ConnectorsModal';
 import { ImportProjectModal } from './components/ImportProjectModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ShareModal } from './components/ShareModal';
+import { InboxPanel } from './components/InboxPanel';
+import { InboxPrefsPanel } from './components/InboxPrefsPanel';
+import { AccountsPanel } from './components/AccountsPanel';
+import { MailPanel } from './components/MailPanel';
+import { inboxApi, outcomeText } from './lib/inbox';
 import { Guide } from './components/guide/Guide';
+import { boardState, impactLine } from './lib/plan';
+import { ResetPlanModal } from './components/canvas/ResetPlanModal';
+import { Welcome } from './components/access/Welcome';
+import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
-import { CanvasView, type FinalizeApi } from './components/modules/CanvasView';
+import { CanvasView, NEW_CANVAS_EVENT, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { ContextView } from './components/modules/ContextView';
 import { BlueprintsView } from './components/modules/BlueprintsView';
@@ -58,7 +71,13 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
   const [currentUserId, setCurrentUserId] = useState<MemberId>(signedIn?.memberId ?? 'jaime');
+  /** The owner has just signed up and has not been through onboarding yet. */
+  const needsWelcome = !!session?.needsSetup && signedIn?.role === 'owner';
   const [shareOpen, setShareOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  /** The sidebar is a drawer on narrow screens. */
+  const [navOpen, setNavOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   // Signing in (or creating the owner account) makes that account the current member.
   useEffect(() => {
     if (signedIn) setCurrentUserId(signedIn.memberId);
@@ -77,13 +96,15 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [activeThreadId, setActiveThreadId] = useState<string>('th-onb');
   const [reportingKey, setReportingKey] = useState<string | undefined>(undefined);
 
-  const showNotice = useCallback((msg: string) => {
+  const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
+  const showNotice = useCallback((msg: string, action?: { label: string; run: () => void }) => {
     setNotice(msg);
-    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3200);
+    setNoticeAction(action ?? null);
+    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), action ? 6000 : 3200);
   }, []);
 
   const ws = useWorkspace(projectId, activeModule === 'canvas' ? activeBoardId : undefined, showNotice);
-  const { cols, live, members, runners, setNodes: setCanvasNodes, setEdges: setCanvasEdges, setContextDocs, setTasks, setFeedback } = ws;
+  const { cols, live, members, runners, setNodes: setCanvasNodes, setEdges: setCanvasEdges, setContextDocs, setTasks, setFeedback, setInbox } = ws;
   const projects = cols.projects;
   const canvasBoards = cols.boards;
   const canvasNodes = cols.nodes;
@@ -135,7 +156,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     }
     if (ws.status !== 'live') return;
     void refreshProviders();
-    if (ws.onboardingComplete === false) setOnboardingOpen(true);
+    if (ws.onboardingComplete === false && !needsWelcome && signedIn?.role === 'owner') setOnboardingOpen(true);
     // Returning from an OAuth redirect.
     const q = new URLSearchParams(window.location.search);
     const connected = q.get('connected');
@@ -159,6 +180,19 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       ? { id: signedIn.memberId, name: signedIn.name, handle: `@${signedIn.name.split(' ')[0]!.toLowerCase()}`, role: signedIn.role === 'owner' ? 'Owner' : 'Member', initials: signedIn.name.slice(0, 2).toUpperCase() }
       : Object.values(members)[0]);
   const author = { name: currentUser.name, handle: currentUser.handle, memberId: currentUser.id };
+  const myInbox = useMemo(() => cols.inbox.filter((i) => i.recipientId === currentUser.id), [cols.inbox, currentUser.id]);
+  const inboxCounts = useMemo(() => {
+    const open = myInbox.filter((i) => !i.doneAt);
+    return { open: open.length, unread: open.filter((i) => !i.readAt).length };
+  }, [myInbox]);
+  const updateInbox = useCallback(
+    (ids: string[], patch: Partial<InboxItem>) => setInbox((prev) => prev.map((i) => (ids.includes(i.id) ? { ...i, ...patch } : i))),
+    [setInbox]
+  );
+  const announce = ws.announce;
+  useEffect(() => {
+    if (currentUser?.name) announce(currentUser.name);
+  }, [announce, currentUser?.name]);
 
   useEffect(() => {
     if (!live || activeModule !== 'feedback' || !activeProject) return;
@@ -345,14 +379,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   const handleGenerateCanvasCard = async (
     prompt: string,
-    kind: CanvasNodeKind,
+    kind: CanvasNodeKind | undefined,
     modelId: AgentModelId,
     fileFormat?: GeneratedFileFormat
   ) => {
     if (!activeBoard) return;
     const format = kind === 'file' ? fileFormat ?? 'pdf' : undefined;
     const res = await call(() =>
-      post<WithChanges>(`/api/projects/${pid}/canvas/generate`, {
+      post<WithChanges & { answered?: boolean }>(`/api/projects/${pid}/canvas/generate`, {
         boardId: activeBoard.id,
         prompt,
         kind,
@@ -361,7 +395,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         authorName: currentUser.name,
       })
     );
-    if (res) showNotice(`${runners[modelId]?.name ?? 'Agent'} is drafting a ${format ? format.toUpperCase() : kind} card`);
+    return res?.answered ? 'answered' : res ? 'card' : undefined;
   };
 
   const handleSaveCardToFiles = async (node: CanvasNode) => {
@@ -373,23 +407,52 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     }
   };
 
-  const handleSendRoomMessage = async (text: string, askModel?: AgentModelId, generateKind?: CanvasNodeKind) => {
+  const handleSendRoomMessage = async (text: string, askAi: boolean, modelId: AgentModelId) => {
     if (!activeBoard) return;
     await call(() =>
       post<WithChanges>(`/api/projects/${pid}/canvas/room`, {
         boardId: activeBoard.id,
         text,
         senderName: currentUser.name,
-        askModel,
-        generateKind,
+        askAi,
+        modelId,
       })
     );
   };
 
+  const handleAddSuggestedCard = async (messageId: string) => {
+    await call(() => post<WithChanges>(`/api/canvas/room/${encodeURIComponent(messageId)}/add-card`, {}));
+  };
+
+  /** Deleting a card is one click; Undo puts it and its links back. */
+  const handleDeleteNode = (id: string) => {
+    const node = canvasNodes.find((n) => n.id === id);
+    if (!node) return;
+    const links = cols.edges.filter((e) => e.from === id || e.to === id);
+    setCanvasNodes((prev) => prev.filter((n) => n.id !== id));
+    setCanvasEdges((prev) => prev.filter((e) => e.from !== id && e.to !== id));
+    showNotice(`Deleted "${node.title.length > 40 ? `${node.title.slice(0, 40)}...` : node.title}"`, {
+      label: 'Undo',
+      run: () => {
+        setCanvasNodes((prev) => [...prev, node]);
+        setCanvasEdges((prev) => [...prev, ...links]);
+      },
+    });
+  };
+
   const handleClearCanvas = () => {
     if (!activeBoard) return;
+    const gone = canvasNodes.filter((n) => n.boardId === activeBoard.id);
+    const goneEdges = cols.edges.filter((e) => e.boardId === activeBoard.id);
     setCanvasNodes((prev) => prev.filter((n) => n.boardId !== activeBoard.id));
     setCanvasEdges((prev) => prev.filter((e) => e.boardId !== activeBoard.id));
+    showNotice(`Cleared ${gone.length} cards`, {
+      label: 'Undo',
+      run: () => {
+        setCanvasNodes((prev) => [...prev, ...gone]);
+        setCanvasEdges((prev) => [...prev, ...goneEdges]);
+      },
+    });
   };
 
   const handleRestoreSampleCanvas = () => {
@@ -426,20 +489,34 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       });
       return res.brief;
     },
-    forge: async (modelId, projectName, answers, brief) => {
+    plan: async (modelId, brief) => {
       requireLive();
-      const res = await post<{ createdTaskIds: string[] } & WithChanges>(`/api/projects/${pid}/finalize/forge`, {
+      return post<{ plan: FinalizePlan; boardIds: string[] }>(`/api/projects/${pid}/finalize/plan`, { boardId: activeBoard?.id, modelId, brief });
+    },
+    revise: async (modelId, plan, instruction) => {
+      requireLive();
+      return post<{ plan: FinalizePlan; reply: string }>(`/api/projects/${pid}/finalize/revise`, { boardId: activeBoard?.id, modelId, plan, instruction });
+    },
+    check: async (modelId, plan) => {
+      requireLive();
+      return (await post<{ issues: PlanIssue[] }>(`/api/projects/${pid}/finalize/check`, { boardId: activeBoard?.id, modelId, plan })).issues;
+    },
+    forge: async (projectName, answers, brief, plan) => {
+      requireLive();
+      const res = await post<{ createdTaskIds: string[]; impact: PlanImpact; flagged: string[] } & WithChanges>(`/api/projects/${pid}/finalize/forge`, {
         boardId: activeBoard?.id,
-        modelId,
         projectName,
         answers,
         brief,
+        plan,
         author: currentUser.name,
         assigneeId: currentUserId,
       });
       ws.apply(res.changes);
       setActiveModule('tasks');
-      showNotice(`Created ${res.createdTaskIds.length} milestone tasks. Floorplan is compiling the Blueprint.`);
+      showNotice(
+        `${impactLine(res.impact)}${res.flagged.length ? ` Look at ${res.flagged.join(', ')}: they were kept as they were.` : ''}`
+      );
     },
   };
 
@@ -590,11 +667,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (res) showNotice(`Handed the thread to ${runners[runnerId]?.name ?? runnerId}`);
   };
 
-  const handleAnswerQuestion = async (threadId: string, messageId: string, optionId: string) => {
-    const res = await call(() =>
-      post<WithChanges>(`/api/threads/${encodeURIComponent(threadId)}/answer`, { messageId, optionId, author })
-    );
-    if (res) showNotice('Confirmed choice and queued a Context suggestion');
+  const handleAnswerQuestion = async (threadId: string, messageId: string, answer: string | { optionId?: string; text?: string }) => {
+    const res = await call(() => inboxApi.answer(threadId, messageId, typeof answer === 'string' ? { optionId: answer } : answer, author));
+    if (res) showNotice(`Answer recorded and sent to Context as a suggestion. ${outcomeText(res.resume) ?? ''}`.trim());
   };
 
   const handleCreateThread = async () => {
@@ -653,7 +728,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     setTasks((prev) => prev.map((w) => (w.id === taskId ? { ...w, status } : w)));
   };
 
-  const handleUpdateTaskMeta = (taskId: string, patch: { assigneeId?: MemberId; dueDate?: string }) => {
+  const handleUpdateTaskMeta = (taskId: string, patch: Partial<Pick<TaskItem, 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>) => {
     setTasks((prev) => prev.map((w) => (w.id === taskId ? { ...w, ...patch } : w)));
   };
 
@@ -671,14 +746,23 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     );
   };
 
-  const handleAddTaskComment = (taskId: string, body: string) => {
-    setTasks((prev) =>
-      prev.map((w) =>
-        w.id === taskId
-          ? { ...w, comments: [...w.comments, { id: `tc-${Date.now()}`, authorId: currentUserId, timestamp: 'Just now', body }] }
-          : w
-      )
-    );
+  const handleAddTaskComment = async (taskId: string, body: string, target: 'agent' | 'assignee' | 'none' = 'none') => {
+    const res = await call(() => inboxApi.comment(taskId, body, target, author));
+    if (!res) return;
+    const said = outcomeText(res.agent);
+    if (said) showNotice(said);
+    else if (res.agent === 'no-agent') showNotice('Saved. No agent works on this task yet, so it was not sent to one.');
+    else if (target === 'assignee') showNotice('Sent to the assignee');
+  };
+
+  const handleRequestChanges = async (taskId: string, note: string) => {
+    const res = await call(() => inboxApi.requestChanges(taskId, note, author));
+    if (res) showNotice(outcomeText(res.agent) ? `Changes requested. ${outcomeText(res.agent)}` : 'Changes requested');
+  };
+
+  const handleHeldRun = async (taskId: string, action: 'approve' | 'discard', prompt?: string) => {
+    const res = await call(() => inboxApi.held(taskId, action, author, prompt));
+    if (res) showNotice(action === 'discard' ? 'Dropped the waiting run' : (outcomeText(res.agent) ?? 'Approved'));
   };
 
   const handleCreateTask = (title: string, milestone: string, assigneeId: MemberId, dueDate?: string) => {
@@ -767,6 +851,33 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     post('/api/auth/onboarding', { complete: true }).catch(() => undefined);
   };
 
+  /** Open the example canvas, only when someone asks for it. */
+  const openExample = async () => {
+    const res = await call(() => post<WithChanges & { project: Project }>('/api/example', {}));
+    if (!res) return;
+    ws.apply(res.changes);
+    setProjectId(res.project.id);
+    setActiveBoardId('brd-onb-main');
+    setActiveModule('canvas');
+  };
+
+  /** End of onboarding: a named project with the idea as its first card. */
+  const createFirstProject = async ({ name, idea, guide }: { name: string; idea: string; guide: boolean }) => {
+    const res = await post<WithChanges & { project: Project; board: { id: string }; thread: { id: string } }>('/api/projects', { name });
+    ws.apply(res.changes);
+    setProjectId(res.project.id);
+    setActiveBoardId(res.board.id);
+    setActiveThreadId(res.thread.id);
+    setActiveModule('canvas');
+    markOnboarded();
+    if (idea) {
+      const gen = await post<WithChanges>(`/api/projects/${res.project.id}/canvas/generate`, { boardId: res.board.id, prompt: idea, kind: 'note', modelId: 'claude-opus', authorName: currentUser.name });
+      ws.apply(gen.changes);
+    }
+    if (guide) setGuideAutoStart('canvas');
+    await refreshSession?.();
+  };
+
   const finishOnboarding = async (path: 'canvas' | 'import' | 'sample', enableGuide: boolean, driveUrl: string) => {
     setOnboardingOpen(false);
     markOnboarded();
@@ -775,22 +886,66 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       setImportOpen(true);
       return;
     }
-    let target: ProjectId = 'teenyverse';
+    let target: ProjectId = 'new-project';
     if (path === 'canvas') target = await startOnboardingDemo();
-    else {
-      selectProject(target);
-      setActiveModule('tasks');
-    }
+    else await openExample();
     if (enableGuide) setGuideAutoStart(path === 'canvas' ? 'canvas' : 'tasks');
     if (driveUrl && live) await linkMirror(target, driveUrl);
   };
 
+  if (needsWelcome && ws.status !== 'loading') {
+    return (
+      <Welcome
+        userName={signedIn?.name ?? ''}
+        providers={providers}
+        onConnect={connectProvider}
+        onDisconnect={disconnectProvider}
+        onFinish={createFirstProject}
+        onImport={async () => {
+          markOnboarded();
+          await refreshSession?.();
+          setImportOpen(true);
+        }}
+        onExample={async () => {
+          markOnboarded();
+          await openExample();
+          await refreshSession?.();
+        }}
+      />
+    );
+  }
+
   if (!activeProject) {
-    return <div className="h-screen w-screen bg-canvas text-muted flex items-center justify-center text-[13px]">Loading workspace</div>;
+    if (ws.status === 'loading') return <div className="h-screen w-screen bg-canvas text-muted flex items-center justify-center text-[13px]">Loading workspace</div>;
+    return (
+      <>
+        <EmptyWorkspace
+          name={currentUser?.name ?? ''}
+          onNew={() => void startOnboardingDemo()}
+          onImport={() => setImportOpen(true)}
+          onExample={() => void openExample()}
+        />
+        <ImportProjectModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onCompleteImport={handleCompleteImport}
+          loadPrompt={live ? () => api<{ prompt: string }>('/api/import/prompt').then((r) => r.prompt) : undefined}
+          defaultDriveUrl={importDriveUrl}
+        />
+      </>
+    );
   }
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-canvas text-primary">
+      {navOpen && <div className="md:hidden fixed inset-0 z-40 bg-black/50" onClick={() => setNavOpen(false)} />}
+      <div
+        className={`h-full shrink-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:transition-transform ${navOpen ? '' : 'max-md:-translate-x-full'}`}
+        onClick={(e) => {
+          // Picking anything in the drawer closes it.
+          if ((e.target as HTMLElement).closest('button')) setNavOpen(false);
+        }}
+      >
       <Sidebar
         projects={projects}
         activeProject={activeProject}
@@ -809,10 +964,23 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           if (mod === 'agents' || mod === 'canvas') setAgentDrawerOpen(false);
         }}
         counts={counts}
+        canvases={projBoards.map((b) => ({ id: b.id, name: b.name, state: boardState(b, canvasNodes) }))}
+        activeCanvasId={activeBoard?.id}
+        onSelectCanvas={(id) => {
+          setActiveBoardId(id);
+          setActiveModule('canvas');
+        }}
+        onNewCanvas={() => {
+          setActiveModule('canvas');
+          setTimeout(() => window.dispatchEvent(new Event(NEW_CANVAS_EVENT)), 0);
+        }}
+        onResetPlan={() => setResetOpen(true)}
         members={members}
         currentUser={currentUser}
         onSwitchUser={signedIn ? undefined : setCurrentUserId}
         onOpenShare={() => setShareOpen(true)}
+        inbox={inboxCounts}
+        onOpenInbox={() => setInboxOpen((v) => !v)}
         accessMode={session?.mode ?? 'local'}
         onSignOut={
           signedIn
@@ -825,6 +993,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
+      </div>
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <TopBar
@@ -835,6 +1004,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           onOpenCommand={() => setCommandOpen(true)}
           onStartOnboardingDemo={startOnboardingDemo}
           onOpenImportProject={() => setImportOpen(true)}
+          onOpenNav={() => setNavOpen(true)}
           onSwitchToOngoing={() => {
             selectProject('teenyverse');
             setActiveModule('tasks');
@@ -868,8 +1038,15 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onClearCanvas={handleClearCanvas}
                 onRestoreSampleCanvas={handleRestoreSampleCanvas}
                 finalize={finalizeApi}
+                projectTasks={projTasks}
                 cursors={ws.cursors}
                 onCursorMove={(x, y) => ws.sendCursor(x, y, currentUser.name)}
+                here={ws.here}
+                typingNames={ws.typing.filter((n) => n !== currentUser.name)}
+                onTyping={ws.sendTyping}
+                solo={(session?.mode ?? 'local') === 'local' || Object.keys(members).length < 2}
+                onAddSuggestedCard={handleAddSuggestedCard}
+                onDeleteNode={handleDeleteNode}
               />
             )}
 
@@ -881,6 +1058,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onCreateThread={handleCreateThread}
                 runners={runners}
                 currentUser={currentUser}
+                members={members}
                 onSendMessage={handleSendMessage}
                 onChangeThreadRunner={handleChangeThreadRunner}
                 onAnswerQuestion={handleAnswerQuestion}
@@ -921,6 +1099,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onToggleChecklistItem={handleToggleChecklistItem}
                 onAddChecklistItem={handleAddChecklistItem}
                 onAddTaskComment={handleAddTaskComment}
+                onRequestChanges={handleRequestChanges}
+                onHeldRun={handleHeldRun}
+                isTeam={!!session && session.mode !== 'local'}
                 onCreateTask={handleCreateTask}
                 onDispatchInChat={handleDispatchTaskInChat}
                 onSwitchRunner={handleSwitchTaskRunner}
@@ -975,6 +1156,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                   thread={activeDrawerThread}
                   runners={runners}
                   currentUser={currentUser}
+                  members={members}
                   compact
                   onSendMessage={handleSendMessage}
                   onChangeThreadRunner={handleChangeThreadRunner}
@@ -1009,6 +1191,20 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         onRemoveConnector={(id) => void handleRemoveConnector(id)}
       />
 
+      {resetOpen && activeProject && (
+        <ResetPlanModal
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          onClose={() => setResetOpen(false)}
+          onReset={async () => {
+            const res = await post<WithChanges & { removed: { tasks: number } }>(`/api/projects/${activeProject.id}/reset-plan`, { confirm: true });
+            ws.apply(res.changes);
+            setActiveModule('canvas');
+            showNotice(`Removed ${res.removed.tasks} tasks. Finalize a canvas to plan the project again.`);
+          }}
+        />
+      )}
+
       <ImportProjectModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
@@ -1029,11 +1225,48 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         }}
       />
 
+      <InboxPanel
+        open={inboxOpen}
+        items={myInbox}
+        tasks={tasks}
+        threads={threads}
+        projects={projects}
+        members={members}
+        author={author}
+        onClose={() => setInboxOpen(false)}
+        onUpdate={updateInbox}
+        onNotice={showNotice}
+        onOpenTask={(pidTo, taskId) => {
+          if (pidTo !== projectId) selectProject(pidTo);
+          navigate('tasks', taskId);
+          setInboxOpen(false);
+        }}
+        onOpenThread={(pidTo, threadId) => {
+          if (pidTo !== projectId) selectProject(pidTo);
+          setActiveThreadId(threadId);
+          navigate('agents');
+          setInboxOpen(false);
+        }}
+      />
+
       {session && (
         <ShareModal
           open={shareOpen}
           session={session}
           onClose={() => setShareOpen(false)}
+          agentsPanel={<InboxPrefsPanel isTeam={session.mode !== 'local'} />}
+          emailPanel={<MailPanel isOwner={!session.user || session.user.role === 'owner'} ownerEmail={session.user?.email} />}
+          accountsPanel={
+            <AccountsPanel
+              isTeam={session.mode !== 'local'}
+              isOwner={!session.user || session.user.role === 'owner'}
+              memberNames={Object.fromEntries(Object.values(members).map((m) => [m.id, m.name]))}
+            />
+          }
+          onOpenAiSetup={() => {
+            setShareOpen(false);
+            setOnboardingOpen(true);
+          }}
           onChanged={async () => {
             await refreshSession?.();
           }}
@@ -1041,8 +1274,20 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       )}
 
       {notice && (
-        <div className="fixed bottom-5 left-[260px] z-50 px-3.5 py-2 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary">
-          {notice}
+        <div className="fixed bottom-5 left-[260px] z-50 pl-3.5 pr-1.5 py-1.5 min-h-9 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary flex items-center gap-3">
+          <span>{notice}</span>
+          {noticeAction && (
+            <button
+              onClick={() => {
+                noticeAction.run();
+                setNotice(null);
+                setNoticeAction(null);
+              }}
+              className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface text-[12px] font-medium cursor-pointer"
+            >
+              {noticeAction.label}
+            </button>
+          )}
         </div>
       )}
 

@@ -14,6 +14,7 @@ import {
   Calendar,
   CheckSquare,
   Square,
+  ChevronDown,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -34,10 +35,14 @@ interface TasksViewProps {
   currentUser: Member;
   selectedId?: string;
   onUpdateStatus: (taskId: string, status: TaskStatus) => void;
-  onUpdateTaskMeta: (taskId: string, patch: { assigneeId?: MemberId; dueDate?: string }) => void;
+  onUpdateTaskMeta: (taskId: string, patch: Partial<Pick<TaskItem, 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>) => void;
   onToggleChecklistItem: (taskId: string, itemId: string) => void;
   onAddChecklistItem: (taskId: string, text: string) => void;
-  onAddTaskComment: (taskId: string, body: string) => void;
+  onAddTaskComment: (taskId: string, body: string, target: SendTarget) => void;
+  onRequestChanges: (taskId: string, note: string) => void;
+  onHeldRun: (taskId: string, action: 'approve' | 'discard', prompt?: string) => void;
+  /** Team mode shows reviewers and sending to the assignee. */
+  isTeam: boolean;
   onCreateTask: (title: string, milestone: string, assigneeId: MemberId, dueDate?: string) => void;
   onDispatchInChat: (task: TaskItem, runnerId: AgentModelId) => void;
   onSwitchRunner: (taskId: string, runnerId: AgentModelId) => void;
@@ -45,6 +50,9 @@ interface TasksViewProps {
   onMergePr: (taskId: string) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
+
+type SendTarget = 'agent' | 'assignee' | 'none';
+const SEND_LABEL: Record<SendTarget, string> = { agent: 'Send to agent', assignee: 'Send to assignee', none: 'Comment only' };
 
 const COLUMNS: TaskStatus[] = ['Backlog', 'Ready', 'In progress', 'In review', 'Done'];
 
@@ -70,6 +78,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onToggleChecklistItem,
   onAddChecklistItem,
   onAddTaskComment,
+  onRequestChanges,
+  onHeldRun,
+  isTeam,
   onCreateTask,
   onDispatchInChat,
   onSwitchRunner,
@@ -91,6 +102,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [chosenRunner, setChosenRunner] = useState<AgentModelId>('codex');
   const [newCheckText, setNewCheckText] = useState('');
   const [newCommentText, setNewCommentText] = useState('');
+  const [sendMenu, setSendMenu] = useState(false);
+  const [changesNote, setChangesNote] = useState<string | null>(null);
+  const [heldEdit, setHeldEdit] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedId && tasks.some((w) => w.id === selectedId)) {
@@ -103,6 +117,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   );
 
   const activeTask = tasks.find((w) => w.id === openId) || null;
+  const sendTarget: SendTarget = activeTask?.sendTarget ?? 'agent';
+  const sendOptions: SendTarget[] = isTeam ? ['agent', 'assignee', 'none'] : ['agent', 'none'];
   const activeRunner = activeTask?.runnerId;
   useEffect(() => {
     if (activeRunner) setChosenRunner(activeRunner);
@@ -126,7 +142,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTask || !newCommentText.trim()) return;
-    onAddTaskComment(activeTask.id, newCommentText.trim());
+    onAddTaskComment(activeTask.id, newCommentText.trim(), sendTarget);
     setNewCommentText('');
   };
 
@@ -516,13 +532,134 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12px] text-primary outline-none"
                 />
               </div>
+
+              {isTeam && (
+                <div className="space-y-1">
+                  <label className="text-[11px] text-muted">Reviewer</label>
+                  <select
+                    value={activeTask.reviewerId ?? ''}
+                    onChange={(e) => onUpdateTaskMeta(activeTask.id, { reviewerId: e.target.value || undefined })}
+                    className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none cursor-pointer"
+                  >
+                    <option value="">The owner</option>
+                    {Object.values(members).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <label className="sm:col-span-2 flex items-center gap-2 self-end h-8 text-[12px] text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeTask.askBeforeResume === true}
+                  onChange={(e) => onUpdateTaskMeta(activeTask.id, { askBeforeResume: e.target.checked ? true : undefined })}
+                  className="accent-[var(--accent)]"
+                />
+                <span>Ask {activeTask.assigneeId === currentUser.id ? 'me' : members[activeTask.assigneeId]?.name ?? 'the assignee'} before the agent resumes on this task</span>
+              </label>
             </div>
+
+            {activeTask.heldRun && (
+              <div className="p-3.5 rounded-[10px] bg-surface border border-strong space-y-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-[13px] font-medium text-primary">Agent run waiting</div>
+                  <div className="text-[12px] text-muted">{activeTask.heldRun.reason}</div>
+                </div>
+                {heldEdit !== null ? (
+                  <textarea
+                    value={heldEdit}
+                    onChange={(e) => setHeldEdit(e.target.value)}
+                    rows={4}
+                    className="w-full px-2.5 py-2 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong resize-y"
+                  />
+                ) : (
+                  <p className="text-[12px] text-secondary leading-relaxed whitespace-pre-wrap line-clamp-4">{activeTask.heldRun.prompt}</p>
+                )}
+                {(activeTask.assigneeId === currentUser.id || /owner/i.test(currentUser.role)) && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        onHeldRun(activeTask.id, 'approve', heldEdit ?? undefined);
+                        setHeldEdit(null);
+                      }}
+                      className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer"
+                    >
+                      {heldEdit !== null ? 'Run' : 'Approve and run'}
+                    </button>
+                    {heldEdit === null && (
+                      <button
+                        onClick={() => setHeldEdit(activeTask.heldRun!.prompt)}
+                        className="h-8 px-3 rounded-[7px] border border-hairline text-[12px] text-secondary hover:text-primary cursor-pointer"
+                      >
+                        Edit and run
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        onHeldRun(activeTask.id, 'discard');
+                        setHeldEdit(null);
+                      }}
+                      className="h-8 px-3 rounded-[7px] text-[12px] text-muted hover:text-primary cursor-pointer"
+                    >
+                      Drop
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTask.status === 'In review' && (
+              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] text-primary">Waiting for review</span>
+                  {changesNote === null && (
+                    <button
+                      onClick={() => setChangesNote('')}
+                      className="h-8 px-3 rounded-[7px] border border-hairline text-[12px] text-secondary hover:text-primary cursor-pointer"
+                    >
+                      Request changes
+                    </button>
+                  )}
+                </div>
+                {changesNote !== null && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!changesNote.trim()) return;
+                      onRequestChanges(activeTask.id, changesNote.trim());
+                      setChangesNote(null);
+                    }}
+                    className="space-y-2"
+                  >
+                    <textarea
+                      autoFocus
+                      value={changesNote}
+                      onChange={(e) => setChangesNote(e.target.value)}
+                      rows={3}
+                      placeholder="What should the agent change"
+                      className="w-full px-2.5 py-2 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong resize-y"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button type="submit" disabled={!changesNote.trim()} className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
+                        Send to agent
+                      </button>
+                      <button type="button" onClick={() => setChangesNote(null)} className="h-8 px-3 rounded-[7px] text-[12px] text-muted hover:text-primary cursor-pointer">
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
 
             {/* Agent Dispatch Row */}
             <div className="flex items-center justify-between gap-2 flex-wrap" data-guide="task-dispatch">
               <span className="text-[12.5px] text-secondary">{activeTask.description}</span>
               <div className="flex items-center gap-2 shrink-0">
-                <ModelMenu value={chosenRunner} onChange={setChosenRunner} runners={runners} showQuota />
+                <ModelMenu value={chosenRunner} onChange={setChosenRunner} runners={runners} showStatus />
                 <button
                   onClick={() => {
                     onDispatchInChat(activeTask, chosenRunner);
@@ -543,7 +680,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <div className="text-[13px] font-medium text-primary">
                     {activeTask.handoffNote.switchedTo
                       ? `Handed over to ${runners[activeTask.handoffNote.switchedTo]?.name}`
-                      : `Claude Opus at ${activeTask.handoffNote.quotaRemaining}% usage`}
+                      : `${runners[activeTask.handoffNote.fromRunner]?.name ?? 'This model'} hit its usage limit`}
                   </div>
                   <div className="text-[12px] text-muted">{activeTask.handoffNote.summary}</div>
                 </div>
@@ -695,14 +832,49 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   placeholder={`Comment as ${currentUser.name}`}
                   className="flex-1 h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
                 />
-                <button
-                  type="submit"
-                  disabled={!newCommentText.trim()}
-                  className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
-                >
-                  Post
-                </button>
+                <div className="relative flex shrink-0">
+                  <button
+                    type="submit"
+                    disabled={!newCommentText.trim()}
+                    className="h-8 pl-3 pr-2.5 rounded-l-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    {SEND_LABEL[sendTarget]}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Choose where to send"
+                    onClick={() => setSendMenu((v) => !v)}
+                    className="h-8 w-7 rounded-r-[7px] btn-primary border-l border-black/15 flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                  {sendMenu && (
+                    <div className="absolute right-0 bottom-9 z-10 w-[220px] bg-elevated border border-strong rounded-[8px] p-1">
+                      {sendOptions.map((o) => (
+                        <button
+                          key={o}
+                          type="button"
+                          onClick={() => {
+                            onUpdateTaskMeta(activeTask.id, { sendTarget: o });
+                            setSendMenu(false);
+                          }}
+                          className="w-full h-8 px-2.5 rounded-[6px] hover-surface flex items-center justify-between text-left text-[12.5px] text-primary cursor-pointer"
+                        >
+                          <span>{SEND_LABEL[o]}</span>
+                          {o === sendTarget && <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.5} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </form>
+              <p className="text-[11.5px] text-muted">
+                {sendTarget === 'agent'
+                  ? 'Goes to the comments and to the agent working on this task.'
+                  : sendTarget === 'assignee'
+                    ? 'Goes to the comments and to the assignee\'s Inbox.'
+                    : 'Stays in the comments. Mention @agent to send it to the agent.'}
+              </p>
             </div>
 
             {/* Context & Blueprint links */}

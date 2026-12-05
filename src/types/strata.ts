@@ -45,6 +45,10 @@ export interface CanvasBoard {
   projectId: ProjectId;
   name: string;
   scope: 'initial' | 'feature';
+  /** When this canvas was last finalized into the project plan. */
+  finalizedAt?: string;
+  /** Fingerprint of its cards at that moment, to tell when it has changed since. */
+  finalizedHash?: string;
 }
 
 export interface CanvasNode {
@@ -92,6 +96,10 @@ export interface CanvasRoomMessage {
   timestamp: string;
   text: string;
   createdNodeId?: string;
+  /** An AI reply still being written, or one that failed. */
+  status?: 'thinking' | 'error';
+  /** A card the AI thinks is worth adding; nothing is placed until someone presses Add to canvas. */
+  suggestedCard?: { kind: CanvasNodeKind; title: string; note: string };
 }
 
 export interface DriveFileItem {
@@ -167,6 +175,14 @@ export interface ChatMessage {
     resolvedBy?: string;
     targetContextId?: string;
     unblocksTaskId?: string;
+    /** Member id the question is for. Defaults to the task reviewer, then the owner. */
+    to?: string;
+    /** The person may answer in their own words instead of picking an option. */
+    free?: boolean;
+    answerText?: string;
+    answeredById?: string;
+    /** Answered by the person's AI on their behalf, never shown as their own words. */
+    answeredByAi?: boolean;
   };
   streaming?: boolean;
   quotaWarning?: {
@@ -219,6 +235,8 @@ export interface ContextDoc {
   blocks: { heading: string; body: string }[];
   suggestions: DocSuggestion[];
   comments: DocComment[];
+  /** The canvas that produced this doc, when Finalize made it. */
+  sourceBoardId?: string;
 }
 
 export interface BlueprintDoc {
@@ -235,6 +253,9 @@ export interface BlueprintDoc {
     edges: { from: string; to: string; label?: string }[];
   };
   suggestions: DocSuggestion[];
+  sourceBoardId?: string;
+  /** A feature blueprint points at the project's main blueprint. */
+  parentId?: string;
 }
 
 export type TaskStatus = 'Backlog' | 'Ready' | 'In progress' | 'In review' | 'Done';
@@ -266,7 +287,21 @@ export interface TaskItem {
   comments: TaskComment[];
   linkedContextId?: string;
   linkedBlueprintId?: string;
+  /** The canvas whose Finalize created this task. */
+  sourceBoardId?: string;
+  /** Fingerprint of the task as Finalize wrote it; a mismatch means someone edited it by hand. */
+  generatedHash?: string;
   blockedQuestion?: string;
+  /** Reviews the agent's work and answers its questions. Falls back to the owner. */
+  reviewerId?: MemberId;
+  /** Hold the agent after an answer until the assignee approves. Unset uses the person's or team's default. */
+  askBeforeResume?: boolean;
+  /** Where the task's comment box sends by default. */
+  sendTarget?: 'agent' | 'assignee' | 'none';
+  /** Automatic resumes in a row since a person last ran the agent. */
+  autoResumes?: number;
+  /** A resume waiting for the assignee to approve. */
+  heldRun?: { prompt: string; reason: string; createdAt: number };
   branch?: string;
   pr?: {
     number: number;
@@ -325,6 +360,10 @@ export interface AgentRunnerStatus extends AgentRunner {
   available: boolean;
   /** The specific model this runner uses, chosen per provider in the model picker. */
   model?: string;
+  /** Set while every account for this provider has hit its usage limit. */
+  limitedUntil?: string;
+  /** How many accounts this provider can rotate through. */
+  accounts?: number;
   backend: 'claude-cli' | 'codex-cli' | 'gemini-cli' | 'anthropic-api' | 'openai-api' | 'gemini-api' | 'local';
 }
 
@@ -341,7 +380,8 @@ export type CollectionName =
   | 'blueprints'
   | 'tasks'
   | 'feedback'
-  | 'themes';
+  | 'themes'
+  | 'inbox';
 
 export interface CollectionMap {
   projects: Project;
@@ -357,6 +397,32 @@ export interface CollectionMap {
   tasks: TaskItem;
   feedback: FeedbackItem;
   themes: FeedbackTheme;
+  inbox: InboxItem;
+}
+
+/** Something waiting on one person: an agent question, a held run, a review or a note. */
+export interface InboxItem {
+  id: string;
+  projectId: ProjectId;
+  recipientId: MemberId;
+  kind: 'question' | 'held' | 'review' | 'note';
+  title: string;
+  body?: string;
+  taskId?: string;
+  threadId?: string;
+  messageId?: string;
+  createdAt: number;
+  readAt?: number;
+  doneAt?: number;
+  doneBy?: string;
+  /** Set on notes that record an answer the person's AI gave. */
+  aiAnswer?: boolean;
+}
+
+/** Per-person Inbox preferences. */
+export interface InboxPrefs {
+  askBeforeResume: 'team' | 'always' | 'never';
+  autoAnswer: { enabled: boolean; rules: string };
 }
 
 export type Change =
@@ -394,4 +460,41 @@ export interface FinalizeBrief {
   title: string;
   summary: string;
   scope: { title: string; note: string }[];
+}
+
+export interface PlanTask {
+  /** Stable key inside one plan. */
+  key: string;
+  /** Set when this row is an existing task from the same canvas. */
+  existingId?: string;
+  title: string;
+  description: string;
+  checklist: string[];
+  milestone: string;
+  /** Started, assigned or edited by hand: kept as it is and flagged, never changed by Finalize. */
+  locked?: boolean;
+  lockReason?: string;
+}
+
+/** setup: the project's first plan. add: a new canvas adds a feature. update: the same canvas again. */
+export type PlanMode = 'setup' | 'add' | 'update';
+
+export interface FinalizePlan {
+  mode: PlanMode;
+  milestones: string[];
+  tasks: PlanTask[];
+}
+
+export interface PlanImpact {
+  adds: number;
+  newMilestones: number;
+  updates: number;
+  removes: number;
+  kept: number;
+  untouched: number;
+}
+
+export interface PlanIssue {
+  text: string;
+  taskKey?: string;
 }

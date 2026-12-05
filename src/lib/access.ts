@@ -21,6 +21,21 @@ export interface AccessSession {
   canClaimHere: boolean;
   /** Just me mode, opened from another device. */
   blocked: boolean;
+  /** The owner has not finished onboarding. */
+  needsSetup?: boolean;
+  workspaceName?: string;
+  address?: { url: string; isLocal: boolean; locked: boolean; reach: Reach } | null;
+}
+
+export type Reach = 'local' | 'tailscale' | 'server';
+
+export interface AddressStatus {
+  url: string;
+  locked: boolean;
+  reach: Reach;
+  isLocal: boolean;
+  insecure: boolean;
+  tailscale?: { found: boolean; running: boolean; dnsName?: string; ip?: string; suggested?: string };
 }
 
 export interface InviteSummary {
@@ -42,6 +57,18 @@ export interface ShareStatus {
 
 export type Credentials = { name?: string; email: string; password: string };
 
+export interface MailView {
+  preset: 'gmail' | 'outlook' | 'resend' | 'custom';
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  from: string;
+  configured: boolean;
+  locked: boolean;
+  hasPassword: boolean;
+}
+
 export const accessApi = {
   session: () => api<AccessSession>('/api/access/session'),
   claim: (body: Credentials & { code?: string }) => post<{ user: AccessUser }>('/api/access/claim', body),
@@ -51,7 +78,15 @@ export const accessApi = {
   join: (body: Credentials & { token: string }) => post<{ user: AccessUser }>('/api/access/join', body),
   members: () => api<{ users: AccessUser[]; invites: InviteSummary[] }>('/api/access/members'),
   setMode: (mode: AccessMode) => post<{ mode: AccessMode }>('/api/access/mode', { mode }),
-  invite: (role: 'member' | 'owner' = 'member') => post<{ token: string; expiresAt: number; invites: InviteSummary[] }>('/api/access/invites', { role }),
+  invite: (role: 'member' | 'owner' = 'member', email?: string) =>
+    post<{ token: string; link: string; expiresAt: number; emailed?: boolean; emailError?: string; invites: InviteSummary[] }>('/api/access/invites', { role, ...(email ? { email } : {}) }),
+  mail: () => api<{ mail: MailView; presets: Record<string, { host: string; port: number; secure: boolean; user?: string; help: string }> }>('/api/access/mail'),
+  saveMail: (body: Partial<MailView> & { pass?: string }) => api<{ mail: MailView }>('/api/access/mail', { method: 'PUT', json: body }),
+  verifyMail: () => post<{ ok: boolean; error?: string }>('/api/access/mail/verify'),
+  testMail: (to: string) => post<{ ok: boolean; error?: string }>('/api/access/mail/test', { to }),
+  address: () => api<AddressStatus>('/api/access/address'),
+  setAddress: (reach: Reach, url?: string) => post<AddressStatus>('/api/access/address', { reach, url }),
+  workspace: (body: { name?: string; mode?: 'local' | 'team'; setupDone?: boolean }) => post<{ ok: boolean; mode: AccessMode; workspaceName: string }>('/api/access/workspace', body),
   revokeInvite: (id: string) => api<{ invites: InviteSummary[] }>(`/api/access/invites/${id}`, { method: 'DELETE' }),
   removeUser: (id: string) => api<{ users: AccessUser[] }>(`/api/access/users/${id}`, { method: 'DELETE' }),
   share: () => api<ShareStatus>('/api/access/share'),

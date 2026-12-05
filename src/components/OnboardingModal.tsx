@@ -20,7 +20,7 @@ const SUBTITLES: Record<ProviderKey, string> = {
   microsoft: 'Two-way mirror between Strata Files and a SharePoint or OneDrive library',
 };
 
-const ProviderRow: React.FC<{
+export const ProviderRow: React.FC<{
   status: ProviderStatus | undefined;
   providerKey: ProviderKey;
   name: string;
@@ -284,8 +284,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   },
                   {
                     id: 'sample' as const,
-                    title: 'Explore the Teenyverse sample workspace',
-                    desc: 'Jump straight into a running project with a Tasks board, Floorplan Blueprints, synced Drive Files and active Agent threads.',
+                    title: 'Open the example project',
+                    desc: 'A filled-in canvas with notes, a wireframe and a chat to look around before you start your own.',
                     icon: <Kanban className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
                   },
                 ].map((opt) => (
