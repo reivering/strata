@@ -227,6 +227,24 @@ describe('connectors', () => {
     expect((await t.del('/api/connectors/conn-github')).status).toBe(400);
   });
 
+  it('adds a Composio key from Connectors after checking it with Composio', async () => {
+    const fake = (async (url: string, init: RequestInit = {}) => {
+      const key = (init.headers as Record<string, string>)['x-api-key'];
+      if (!String(url).includes('composio.dev')) return new Response('{}');
+      return key === 'cmp_good_key_123' ? Response.json({ items: [{ slug: 'gmail', name: 'Gmail' }] }) : new Response('unauthorized', { status: 401 });
+    }) as unknown as typeof fetch;
+    const t = await makeApp({ fetch: fake });
+    const row = async () => (await t.get('/api/workspace')).data.connectors.find((c: { id: string }) => c.id === 'conn-composio');
+    expect((await row()).status).toBe('available');
+    expect((await t.post('/api/connectors/composio/key', { apiKey: 'cmp_bad_key_000' })).status).toBe(400);
+    expect((await row()).status).toBe('available');
+    expect((await t.post('/api/connectors/composio/key', { apiKey: 'cmp_good_key_123' })).status).toBe(200);
+    expect(await row()).toMatchObject({ status: 'connected', detail: 'Composio bridge active' });
+    expect((await t.get('/api/connectors/composio/toolkits')).data).toMatchObject({ enabled: true, toolkits: [{ slug: 'gmail' }] });
+    expect((await t.del('/api/connectors/composio/key')).status).toBe(200);
+    expect((await row()).status).toBe('available');
+  });
+
   it('reflects real credentials on native connectors', async () => {
     const t = await makeApp();
     let conns = (await t.get('/api/workspace')).data.connectors;
