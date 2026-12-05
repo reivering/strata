@@ -8,6 +8,7 @@ import { mimeFor } from '../app';
 import { assetDir, generateArtifact } from '../canvas/generate';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
+import { projectContext } from '../projectContext';
 import { kindFor, previewFor, writeStoredFile } from '../files/storage';
 import { mirrorAfterLocalChange } from '../integrations/mirror';
 import { uid } from '../util';
@@ -175,6 +176,35 @@ export function canvasRoutes(ctx: AppContext) {
         origin
       );
       changes.push(...gen.changes);
+    } else if (body.data.askModel) {
+      // A question, not a card: the agent answers in Room chat.
+      const modelId = body.data.askModel;
+      const reply: CanvasRoomMessage = {
+        id: uid('crm'),
+        projectId,
+        boardId: board.id,
+        senderName: (await ctx.runners.runner(modelId)).name,
+        senderType: 'agent',
+        modelId,
+        timestamp: 'Just now',
+        text: 'Thinking...',
+      };
+      changes.push(...(await commit(ctx, [upsert('roomMessages', reply)], origin)));
+      const history = (await ctx.store.all('roomMessages'))
+        .filter((m) => m.boardId === board.id && m.id !== reply.id)
+        .slice(-20)
+        .map((m) => `${m.senderName}: ${m.text}`)
+        .join('\n');
+      background(ctx, 'Room chat reply', async () => {
+        const res = await ctx.runners.run({
+          runnerId: modelId,
+          mode: 'chat',
+          system: await projectContext(ctx.store, projectId),
+          prompt: `You are in the team's Room chat on the canvas "${board.name}". Recent messages:\n${history}\n\nReply to the last message in a few plain sentences. Pick Note, Wireframe, Visual or File in the canvas bar when they want a card.`,
+          fallback: () => 'Local mode is on, so I cannot answer yet. Connect Claude, Codex or Gemini in AI accounts and setup.',
+        });
+        await commit(ctx, [upsert('roomMessages', { ...reply, text: res.text || 'No reply came back.' })]);
+      });
     }
     return c.json({ changes });
   });

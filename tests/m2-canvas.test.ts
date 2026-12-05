@@ -63,6 +63,20 @@ describe('live canvas generation', () => {
     expect(note.note).toContain('draft onboarding checklist');
   });
 
+  it('answers a plain question in Room chat without making a card', async () => {
+    const t = await makeApp();
+    const before = (await t.get('/api/workspace')).data;
+    const res = await t.post('/api/projects/new-project/canvas/room', { boardId: 'brd-onb-main', text: 'hi', senderName: 'Nuha', askModel: 'claude-opus' });
+    expect(res.status).toBe(200);
+    await t.settle();
+    const snap = (await t.get('/api/workspace')).data;
+    expect(snap.nodes.length).toBe(before.nodes.length);
+    const room = snap.roomMessages.filter((m: { boardId: string }) => m.boardId === 'brd-onb-main');
+    expect(room.at(-2)).toMatchObject({ senderType: 'human', text: 'hi' });
+    expect(room.at(-1)).toMatchObject({ senderType: 'agent', modelId: 'claude-opus' });
+    expect(room.at(-1).text).not.toBe('Thinking...');
+  });
+
   it('saves a generated file into Files with its bytes on disk', async () => {
     const t = await makeApp();
     const res = await generate(t, { prompt: 'Spec sheet', kind: 'file', fileFormat: 'txt' });

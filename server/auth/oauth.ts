@@ -519,9 +519,12 @@ export function authRoutes(auth: AuthService, store: Store, config: Config) {
       await auth.addAiAccount(key, 'api-key', { secret: body.apiKey.trim(), ...owner });
     } else if (body.method === 'token') {
       if (key !== 'claude') return c.json({ error: 'Subscription tokens are for Claude. Use an API key or ChatGPT sign-in instead.' }, 400);
-      if (!body.token || body.token.trim().length < 20) return c.json({ error: 'Paste the token that claude setup-token printed' }, 400);
+      const token = body.token?.trim() ?? '';
+      // The short code the browser shows during sign-in belongs in the terminal, not here.
+      if (!token.startsWith('sk-ant-') || token.length < 40)
+        return c.json({ error: 'That is not the token. The code from the browser goes back into the terminal running claude setup-token, which then prints a long token starting with sk-ant-oat. Paste that.' }, 400);
       if (!(await auth.cli('claude')).ok) return c.json({ error: 'The claude CLI is not installed on the server' }, 404);
-      await auth.addAiAccount(key, 'token', { secret: body.token.trim(), ...owner });
+      await auth.addAiAccount(key, 'token', { secret: token, ...owner });
     } else {
       if (actingMember.getStore()?.isOwner === false) return c.json({ error: ownerOnly }, 403);
       if (!(await auth.cli(AI_PROVIDERS[key].cli)).ok) return c.json({ error: `Install the ${AI_PROVIDERS[key].cli} CLI first` }, 404);
