@@ -941,6 +941,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           onStartOnboardingDemo={startOnboardingDemo}
           onOpenImportProject={() => setImportOpen(true)}
           onOpenMenu={() => setMenuOpen(true)}
+          onRename={(name) => ws.setProjects((prev) => prev.map((p) => (p.id === activeProject.id ? { ...p, name } : p)))}
         />
 
 
