@@ -13,6 +13,7 @@ import {
   Mic,
   Trash2,
   ArrowUp,
+  ArrowDown,
   X,
   RotateCcw,
   Eraser,
@@ -382,15 +383,53 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       setRoomUploading(false);
     }
   };
-  const [askAi, setAskAi] = useState(() => localStorage.getItem('strata.askAi') !== 'off');
-  useEffect(() => {
-    localStorage.setItem('strata.askAi', askAi ? 'on' : 'off');
-  }, [askAi]);
+  const roomScrollRef = useRef<HTMLDivElement>(null);
   const roomEndRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+  const prevRoomLenRef = useRef(roomMessages.length);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [unreadBelow, setUnreadBelow] = useState(0);
+
+  const scrollRoomToBottom = (smooth = false) => {
+    const el = roomScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    atBottomRef.current = true;
+    setScrolledUp(false);
+    setUnreadBelow(0);
+  };
+
+  const handleRoomScroll = () => {
+    const el = roomScrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    atBottomRef.current = nearBottom;
+    setScrolledUp(!nearBottom);
+    if (nearBottom) setUnreadBelow(0);
+  };
+
+  // Snap to bottom when switching boards or opening Room chat.
+  useEffect(() => {
+    if (!roomOpen) return;
+    prevRoomLenRef.current = roomMessages.length;
+    requestAnimationFrame(() => scrollRoomToBottom(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBoard.id, roomOpen]);
+
+  // WhatsApp-style smart scroll: only auto-scroll if already at the bottom; otherwise track unread count.
   const lastRoom = roomMessages[roomMessages.length - 1];
   useEffect(() => {
-    roomEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [roomMessages.length, lastRoom?.status, roomOpen]);
+    const added = roomMessages.length - prevRoomLenRef.current;
+    prevRoomLenRef.current = roomMessages.length;
+    if (atBottomRef.current) {
+      requestAnimationFrame(() => {
+        const el = roomScrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    } else if (added > 0) {
+      setUnreadBelow((u) => u + added);
+    }
+  }, [roomMessages.length, lastRoom?.status]);
   const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
   
   // Node feedback comment & manual add modal
@@ -561,10 +600,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const aiTag = text.match(/(?:^|\s)@(ai|claude|codex|gemini)\b/i)?.[1]?.toLowerCase();
     const taggedModel: AgentModelId | undefined =
       aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : undefined;
-    const wantsAi = solo || askAi || Boolean(aiTag);
+    const wantsAi = Boolean(aiTag);
     onSendRoomMessage(text, wantsAi, taggedModel ?? genModel, roomAttachments.length ? roomAttachments : undefined);
     setRoomInput('');
     setRoomAttachments([]);
+    atBottomRef.current = true;
+    setScrolledUp(false);
+    setUnreadBelow(0);
+    requestAnimationFrame(() => scrollRoomToBottom(true));
   };
 
   const handleRoomSubmit = (e: React.FormEvent) => {
@@ -1241,14 +1284,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <span className="text-[11.5px] text-muted truncate">{solo ? `You and ${runners[genModel]?.name}` : `Team and ${runners[genModel]?.name}`}</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-            {roomMessages.length === 0 && (
-              <p className="text-[12.5px] text-muted leading-relaxed">
-                {solo
-                  ? `Ask ${runners[genModel]?.name} anything about your idea. Answers stay here; add one to the canvas when it is worth keeping.`
-                  : `Talk with your team here. Turn on Ask AI to get ${runners[genModel]?.name} to answer too.`}
-              </p>
-            )}
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div ref={roomScrollRef} onScroll={handleRoomScroll} className="flex-1 overflow-y-auto p-3.5 space-y-3">
+              {roomMessages.length === 0 && (
+                <p className="text-[12.5px] text-muted leading-relaxed">
+                  {solo
+                    ? 'Talk through your idea here. Tag @ai, @claude, @codex, or @gemini whenever you want an AI to weigh in.'
+                    : 'Talk with your team here. Tag @ai, @claude, @codex, or @gemini whenever you want an AI to answer.'}
+                </p>
+              )}
             {roomMessages.map((msg) => {
               const cardExists = Boolean(msg.createdNodeId && nodes.some((n) => n.id === msg.createdNodeId));
               return (
@@ -1329,21 +1373,51 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               );
             })}
             <div ref={roomEndRef} />
+            </div>
+
+            {(scrolledUp || unreadBelow > 0) && (
+              <button
+                type="button"
+                onClick={() => scrollRoomToBottom(true)}
+                aria-label="Scroll to latest messages"
+                title="Jump to latest messages"
+                className="absolute right-3 bottom-3 z-20 h-9 px-3 rounded-full bg-elevated border border-strong shadow-lg text-primary hover:bg-selected flex items-center gap-1.5 text-[12px] font-medium cursor-pointer transition-all"
+              >
+                {unreadBelow > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                    {unreadBelow}
+                  </span>
+                )}
+                {typingNames.length > 0 && unreadBelow === 0 && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+                <ArrowDown className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            )}
           </div>
 
-          <div className="h-5 px-4 text-[11.5px] text-muted truncate" aria-live="polite">
-            {roomUploading
-              ? 'Uploading attachment...'
-              : typingNames.length === 1
-                ? `${typingNames[0]} is typing`
-                : typingNames.length === 2
-                  ? `${typingNames[0]} and ${typingNames[1]} are typing`
-                  : typingNames.length > 2
-                    ? 'Several people are typing'
-                    : ''}
+          <div className="min-h-6 px-3.5 py-0.5 text-[11.5px] text-secondary flex items-center gap-2 truncate shrink-0" aria-live="polite">
+            {roomUploading ? (
+              <span className="text-muted">Uploading attachment...</span>
+            ) : typingNames.length > 0 ? (
+              <>
+                <span className="flex gap-0.5 shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:120ms]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:240ms]" />
+                </span>
+                <span className="truncate">
+                  {typingNames.length === 1
+                    ? `${typingNames[0]} is typing...`
+                    : typingNames.length === 2
+                      ? `${typingNames[0]} and ${typingNames[1]} are typing...`
+                      : 'Several people are typing...'}
+                </span>
+              </>
+            ) : null}
           </div>
 
-          <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-2">
+          <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-1.5">
             <PendingAttachments
               items={roomAttachments}
               onRemove={(id) => setRoomAttachments((prev) => prev.filter((a) => a.id !== id))}
@@ -1385,11 +1459,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 currentUserId={currentUser.id}
                 includeAi
                 ariaLabel="Canvas room chat message"
-                placeholder={
-                  solo || askAi
-                    ? `Ask ${runners[genModel]?.name ?? 'the AI'}, @ tag, or drop files`
-                    : 'Message team (@ to tag, Shift+Enter newline)'
-                }
+                placeholder="Message chat — tag @ai, @claude, @codex, @gemini or @teammate"
                 className="w-full min-h-8 max-h-[180px] px-2.5 py-1.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
@@ -1400,20 +1470,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 Send
               </button>
             </div>
-            {!solo && (
-              <label className="flex items-center gap-2 text-[11.5px] text-secondary cursor-pointer select-none" data-guide="ask-ai">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={askAi}
-                  onClick={() => setAskAi((v) => !v)}
-                  className={`w-7 h-4 rounded-full border transition-colors relative cursor-pointer ${askAi ? 'bg-[var(--accent)] border-transparent' : 'bg-subtle border-hairline'}`}
-                >
-                  <span className={`absolute top-[1px] w-3 h-3 rounded-full bg-white transition-all ${askAi ? 'left-[13px]' : 'left-[1px]'}`} />
-                </button>
-                <span>Ask AI: {askAi ? `${runners[genModel]?.name} answers your messages` : 'only your team sees them'}</span>
-              </label>
-            )}
+            <div className="text-[11px] text-muted px-0.5">
+              Tag <span className="font-mono text-secondary">@ai</span>, <span className="font-mono text-secondary">@claude</span>, <span className="font-mono text-secondary">@codex</span>, or <span className="font-mono text-secondary">@gemini</span> to bring an AI in.
+            </div>
           </form>
         </aside>
       )}

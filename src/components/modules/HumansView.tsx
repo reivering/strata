@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FileText, Hash, Kanban, Paperclip, Plus, Sparkles, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileText, Hash, Kanban, Paperclip, Plus, Sparkles, Users, X } from 'lucide-react';
 import type { AgentModelId, AgentRunner, AgentRunnerStatus, ChatAttachment, HumanChannel, Member, ModuleId, Project } from '../../types/strata';
 import { channelsApi, type Author } from '../../lib/inbox';
 import { ApiError } from '../../lib/api';
@@ -53,7 +53,30 @@ export const HumansView: React.FC<HumansViewProps> = ({
   const [actInstruction, setActInstruction] = useState('');
   const [acting, setActing] = useState(false);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+  const prevLenRef = useRef(0);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [unreadBelow, setUnreadBelow] = useState(0);
+
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    atBottomRef.current = true;
+    setScrolledUp(false);
+    setUnreadBelow(0);
+  };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    atBottomRef.current = nearBottom;
+    setScrolledUp(!nearBottom);
+    if (nearBottom) setUnreadBelow(0);
+  };
 
   useEffect(() => {
     if (selectedId && channels.some((c) => c.id === selectedId)) setActiveId(selectedId);
@@ -74,8 +97,24 @@ export const HumansView: React.FC<HumansViewProps> = ({
   const active = channels.find((c) => c.id === activeId) || channels[0];
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [active?.id, active?.messages.length]);
+    prevLenRef.current = active?.messages.length ?? 0;
+    requestAnimationFrame(() => scrollToBottom(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id]);
+
+  useEffect(() => {
+    const len = active?.messages.length ?? 0;
+    const added = len - prevLenRef.current;
+    prevLenRef.current = len;
+    if (atBottomRef.current) {
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    } else if (added > 0) {
+      setUnreadBelow((u) => u + added);
+    }
+  }, [active?.messages.length]);
 
   const author: Author = { name: currentUser.name, handle: currentUser.handle, memberId: currentUser.id };
 
@@ -124,6 +163,10 @@ export const HumansView: React.FC<HumansViewProps> = ({
         ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
       });
       onApplyChanges(res.changes);
+      atBottomRef.current = true;
+      setScrolledUp(false);
+      setUnreadBelow(0);
+      requestAnimationFrame(() => scrollToBottom(true));
     } catch (err) {
       setInput(text);
       setAttachments(sentAttachments);
@@ -265,8 +308,9 @@ export const HumansView: React.FC<HumansViewProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-6">
-              <div className="max-w-[720px] mx-auto space-y-4">
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-5 py-6">
+                <div className="max-w-[720px] mx-auto space-y-4">
                 {active.messages.length === 0 ? (
                   <div className="py-10 text-center space-y-2">
                     <div className="text-[13.5px] font-medium text-primary">#{active.name}</div>
@@ -332,7 +376,25 @@ export const HumansView: React.FC<HumansViewProps> = ({
                   })
                 )}
                 <div ref={bottomRef} />
+                </div>
               </div>
+
+              {(scrolledUp || unreadBelow > 0) && (
+                <button
+                  type="button"
+                  onClick={() => scrollToBottom(true)}
+                  aria-label="Scroll to latest messages"
+                  title="Jump to latest messages"
+                  className="absolute right-6 bottom-4 z-20 h-9 px-3 rounded-full bg-elevated border border-strong shadow-lg text-primary hover:bg-selected flex items-center gap-1.5 text-[12px] font-medium cursor-pointer transition-all"
+                >
+                  {unreadBelow > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                      {unreadBelow}
+                    </span>
+                  )}
+                  <ArrowDown className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              )}
             </div>
 
             {/* Composer (drag-and-drop media + Shift+Enter newlines) */}
@@ -404,16 +466,6 @@ export const HumansView: React.FC<HumansViewProps> = ({
                     className="w-full min-h-8 max-h-[180px] py-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
                   />
                   <button
-                    type="button"
-                    disabled={sending || uploading || (!input.trim() && !attachments.length)}
-                    onClick={(e) => void handleSend(e, model)}
-                    title="Send and ask the selected AI to chime in"
-                    className="h-8 px-2.5 rounded-[8px] bg-subtle hover-surface border border-hairline text-[12px] text-secondary hover:text-primary flex items-center gap-1 cursor-pointer disabled:opacity-35 shrink-0"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span className="max-sm:hidden">Ask AI</span>
-                  </button>
-                  <button
                     type="submit"
                     disabled={sending || uploading || (!input.trim() && !attachments.length)}
                     aria-label="Send message"
@@ -427,7 +479,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                   <span className="text-[11.5px] text-muted">
                     {uploading
                       ? 'Uploading attachment...'
-                      : 'Messages stay human-only unless you tag @ai / @claude / @codex / @gemini or click Ask AI.'}
+                      : 'Tag @ai, @claude, @codex, or @gemini to bring an AI in · Shift+Enter for new line.'}
                   </span>
                   <ModelMenu value={model} onChange={setModel} runners={runners} />
                 </div>
