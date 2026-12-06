@@ -409,7 +409,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <div>
                 <h2 className="text-[18px] font-semibold text-primary">Connect your AI accounts</h2>
                 <p className="text-[13px] text-secondary mt-1 leading-relaxed">
-                  Strata detects the Claude, Codex and Gemini CLIs you are already signed in to and runs them inside your workspace on your existing plans. API keys work as a fallback.
+                  Strata detects signed-in Claude, Codex and Gemini CLIs on your computer, or lets you sign in directly with a Claude or ChatGPT subscription or API key. You can manage multiple accounts later in Settings.
                 </p>
               </div>
 

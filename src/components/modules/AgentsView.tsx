@@ -387,11 +387,13 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                 align="left"
                 showStatus={!compact}
                 runners={runners}
+                dataGuide="model"
                 onChange={(m) => m !== thread.runnerId && onChangeThreadRunner(thread.id, m)}
               />
 
               <button
                 type="button"
+                data-guide="agent-dispatch"
                 onClick={() => setDispatchMode((v) => !v)}
                 className={`h-7 px-2.5 rounded-[6px] border text-[12px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   dispatchMode

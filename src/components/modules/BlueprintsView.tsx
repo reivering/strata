@@ -104,7 +104,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
 
         {tab === 'floorplan' && (
           <span className="text-[12px] text-muted hidden sm:inline">
-            Double-click any box to zoom inside, or ask about the architecture below
+            Double-click any box to zoom inside, or use the Ask bar on the map
           </span>
         )}
 
@@ -122,7 +122,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
 
       {/* 1. Embedded interactive Floorplan map + Floating Fast Ask Bar */}
       {tab === 'floorplan' && (
-        <div className="flex-1 w-full h-full bg-canvas overflow-hidden relative">
+        <div data-guide="blueprints-map" className="flex-1 w-full h-full bg-canvas overflow-hidden relative">
           {!project.floorplanUrl && (!project.floorplanSlug || (project.isOnboarding && project.floorplanSlug === 'canvas-forge')) ? (
             <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
               <div className="text-[14px] font-medium text-primary">No architecture map yet</div>
@@ -151,7 +151,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
               />
 
               {/* Fast Ask Bar anchored at top-center clear of Floorplan bottom zoom & attribution controls */}
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 w-full max-w-[520px] px-4 z-20">
+              <div data-guide="blueprints-ask" className="absolute top-3 left-1/2 -translate-x-1/2 w-full max-w-[520px] px-4 z-20">
                 <form
                   onSubmit={handleFloorplanAsk}
                   className="rounded-[12px] bg-elevated/95 backdrop-blur border border-strong p-1.5 pl-3 flex items-center gap-2 shadow-sm"

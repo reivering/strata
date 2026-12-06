@@ -133,6 +133,7 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
       {!open && (
         <button
           type="button"
+          data-guide="astro"
           onClick={() => setOpen(true)}
           aria-label="Open Astro assistant"
           className="fixed bottom-4 left-[252px] max-md:left-3 z-30 h-9 px-3 rounded-full bg-elevated border border-strong hover:border-[var(--accent)] text-[12.5px] font-medium text-primary flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
@@ -145,6 +146,7 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
       {open && (
         <aside
           role="dialog"
+          data-guide="astro"
           aria-label="Astro workspace assistant"
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {

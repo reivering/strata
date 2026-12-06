@@ -748,7 +748,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             )}
 
             {activeTask.status === 'In review' && (
-              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-3">
+              <div data-guide="task-review" className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="space-y-0.5">
                     <span className="text-[13px] font-medium text-primary">Waiting for review</span>
@@ -848,7 +848,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             {/* Preview & Diff for active branch tasks outside In review */}
             {activeTask.status !== 'In review' && activeTask.status !== 'Done' && activeTask.branch && (
-              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2">
+              <div data-guide="task-review" className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-mono text-muted">{activeTask.branch}</span>
                   <button

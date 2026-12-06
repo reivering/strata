@@ -288,7 +288,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                 {active.topic && <div className="text-[11.5px] text-muted truncate">{active.topic}</div>}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              <div data-guide="humans-actions" className="flex items-center gap-1.5 shrink-0 flex-wrap">
                 <button
                   type="button"
                   onClick={() => openActWithSummary('context')}
@@ -445,6 +445,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                 </div>
               )}
               <form
+                data-guide="humans-input"
                 onSubmit={(e) => void handleSend(e)}
                 className="max-w-[720px] mx-auto rounded-[12px] bg-surface border border-hairline focus-within:border-strong p-2.5 space-y-2"
               >
@@ -486,7 +487,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                     includeAi
                     disabled={sending}
                     ariaLabel={`Message #${active.name}`}
-                    placeholder={`Message #${active.name} — @ to tag, Shift+Enter for new line, or drop files`}
+                    placeholder={`Message #${active.name}: @ to tag, Shift+Enter for new line, or drop files`}
                     className="w-full min-h-8 max-h-[180px] py-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
                   />
                   <button
