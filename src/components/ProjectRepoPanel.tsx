@@ -213,7 +213,9 @@ export const ProjectRepoPanel: React.FC<ProjectRepoPanelProps> = ({
                       onChange={(e) => setRepoUrlInput(e.target.value)}
                       placeholder="https://github.com/owner/repo"
                     />
-                    <p className="text-[11.5px] text-muted">Only available while the local repo still has its initial commit.</p>
+                    <p className="text-[11.5px] text-muted">
+                      Paste an empty GitHub repo to push your local code and branches, or a repo with code to link a new project.
+                    </p>
                   </div>
                 )}
 
@@ -224,7 +226,7 @@ export const ProjectRepoPanel: React.FC<ProjectRepoPanelProps> = ({
                     onClick={() => void handleConnectGitHub()}
                     className={primaryBtn}
                   >
-                    {busy === 'gh' ? 'Connecting...' : connectMode === 'create' ? 'Create and push' : 'Clone and link'}
+                    {busy === 'gh' ? 'Connecting...' : connectMode === 'create' ? 'Create and push' : 'Link and sync'}
                   </button>
                   <button type="button" onClick={() => setConnectOpen(false)} className={ghostBtn}>
                     Cancel

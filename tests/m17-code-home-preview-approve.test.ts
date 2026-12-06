@@ -772,4 +772,74 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(lastAgent.senderName).toBe('Claude Opus 5.5');
     expect(lastAgent.text).toContain('Claude Opus 5.5');
   });
+
+  it('restores built-in connectors on fresh installs and allows pushing local branches to an empty GitHub repo link', async () => {
+    const t = await freshApp();
+    // Wipe connectors table to simulate a fresh empty install
+    const existingConns = await t.ctx.store.all('connectors');
+    for (const c of existingConns) await t.ctx.store.remove('connectors', c.id);
+    expect((await t.ctx.store.all('connectors')).length).toBe(0);
+
+    // GET /api/workspace auto-restores all built-in connectors including GitHub
+    const ws = (await t.get('/api/workspace')).data;
+    expect(ws.connectors.some((c: { id: string }) => c.id === 'conn-github')).toBe(true);
+    expect(ws.connectors.some((c: { id: string }) => c.id === 'conn-gdrive')).toBe(true);
+
+    // Create a brand-new EMPTY bare remote (like a newly created repo on github.com)
+    const emptyBare = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-empty-bare-'));
+    cleanup.push(() => fs.rmSync(emptyBare, { recursive: true, force: true }));
+    execSync('git init --bare -q -b main', { cwd: emptyBare });
+
+    let createdPrs: { head: string; base: string; title: string }[] = [];
+    await t.ctx.auth.saveCredential('github', { method: 'oauth', accessToken: 'fake-gh-token', refreshToken: null, expiresAt: null, account: 'tester' });
+    t.ctx.githubClient = (() => ({
+      getRepo: async () => ({
+        owner: 'acme',
+        repo: 'gameday-new',
+        defaultBranch: 'main',
+        htmlUrl: 'https://github.com/acme/gameday-new',
+        cloneUrl: emptyBare,
+        private: true,
+      }),
+      createPull: async (_o: string, _r: string, head: string, base: string, title: string) => {
+        createdPrs.push({ head, base, title });
+        return { number: 1, title, head, base, sha: 'abc', merged: false, state: 'open', url: 'https://github.com/acme/gameday-new/pull/1' };
+      },
+    })) as never;
+
+    const proj = (await t.post('/api/projects', { name: 'GamedayLocal' })).data.project;
+    const task = {
+      id: 'T-960',
+      projectId: proj.id,
+      title: 'Phone join flow',
+      milestone: 'M1',
+      status: 'Ready' as const,
+      assigneeId: 'anan',
+      description: 'Add phone join',
+      checklist: [],
+      comments: [],
+      startWeek: 1,
+      durationWeeks: 1,
+    };
+    await commit(t.ctx, [upsert('tasks', task)]);
+    t.ctx.runners.run = (async (req: { cwd?: string }) => {
+      if (req.cwd) fs.writeFileSync(path.join(req.cwd, 'join.txt'), 'phone join\n');
+      return { text: 'Added phone join.', backend: 'codex-cli' };
+    }) as never;
+
+    await t.post(`/api/tasks/${task.id}/dispatch`, { runnerId: 'codex' });
+    await t.settle();
+
+    // Link the empty remote repo -> pushes main AND pushes agent/t-960 + opens PR #1!
+    const linked = await t.post(`/api/projects/${proj.id}/github/connect`, {
+      mode: 'link',
+      repoUrl: 'https://github.com/acme/gameday-new',
+    });
+    expect(linked.status).toBe(200);
+    const remoteHeads = execSync('git for-each-ref --format=%(refname:short) refs/heads', { cwd: emptyBare }).toString();
+    expect(remoteHeads).toContain('main');
+    expect(remoteHeads).toContain('agent/t-960');
+    expect(createdPrs.length).toBe(1);
+    expect(createdPrs[0].head).toBe('agent/t-960');
+  });
 });

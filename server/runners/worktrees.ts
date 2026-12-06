@@ -486,6 +486,13 @@ export async function addOriginAndPush(opts: {
   return { ok: true };
 }
 
+/** True when a remote git repository has zero branches/commits (safe to push local history to). */
+export async function isRemoteEmpty(cloneUrl: string, token?: string): Promise<boolean> {
+  const target = authUrl(cloneUrl, token);
+  const res = await git(['ls-remote', '--heads', target]);
+  return res.code === 0 && res.stdout.trim() === '';
+}
+
 /** Check whether a local project repo has any work (commits > 1, extra branches, active worktrees, or uncommitted edits). */
 export async function localRepoHasWork(repoPath: string): Promise<{ hasWork: boolean; reason?: string }> {
   const count = await commitCount(repoPath);

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { CanvasBoard, HumanChannel, Project } from '../../src/types/strata';
+import type { CanvasBoard, Change, HumanChannel, Project, TaskItem } from '../../src/types/strata';
 import { brief, checkPlan, clarify, draftPlan, forge, loadBoard, resetPreview, reviseBrief, revisePlan } from '../canvas/finalize';
 import { del } from '../db/store';
 import { actorId, ownerMemberId } from '../inbox';
@@ -11,10 +11,13 @@ import { compilePlan } from '../floorplan/compiler';
 import { ensureProjectRepoSaved, githubForProject } from '../integrations/repoFlow';
 import {
   addOriginAndPush,
+  baseBranch,
   deleteProjectEnvFile,
+  isRemoteEmpty,
   linkExistingRemote,
   listProjectEnvFiles,
   localRepoHasWork,
+  pushBranch,
   saveProjectEnvFile,
 } from '../runners/worktrees';
 import { parseRepo } from '../integrations/github';
@@ -151,24 +154,72 @@ export function projectRoutes(ctx: AppContext) {
     const { client, token } = await githubForProject(ctx, project);
     if (!client) return c.json({ error: 'Connect GitHub in Connectors first', needsGitHubAuth: true }, 409);
 
+    const pushActiveBranches = async (owner: string, repoNameStr: string): Promise<Change[]> => {
+      const base = await baseBranch(project.repoPath!).catch(() => 'main');
+      const projTasks = (await ctx.store.all('tasks')).filter(
+        (t) => t.projectId === project.id && t.branch && (t.status === 'In review' || t.status === 'In progress') && !t.pr
+      ) as TaskItem[];
+      const extraChanges: Change[] = [];
+      for (const t of projTasks) {
+        if (!t.branch) continue;
+        const pRes = await pushBranch({ dir: project.repoPath!, branch: t.branch, token }).catch(() => ({ ok: false }));
+        if (!pRes.ok) continue;
+        if (t.status === 'In review') {
+          try {
+            const pr = await client.createPull(owner, repoNameStr, t.branch, base, `${t.title} (${t.id})`, t.description || '');
+            extraChanges.push(
+              upsert('tasks', {
+                ...t,
+                pr: {
+                  number: pr.number,
+                  url: pr.url,
+                  checksPassing: true,
+                  checksStatus: 'passing',
+                  approvedBy: [],
+                  merged: false,
+                  state: 'open',
+                },
+              })
+            );
+          } catch {
+            /* branch pushed cleanly; PR can be opened on next sync or run */
+          }
+        }
+      }
+      return extraChanges;
+    };
+
     if (body.data.mode === 'create') {
       const repoName = slugify(body.data.repoName || project.name || project.id, 60) || project.id;
       const created = await client.createRepo(repoName, body.data.isPrivate, project.summary || '');
       const pushed = await addOriginAndPush({ repoPath: project.repoPath!, cloneUrl: created.cloneUrl, token });
       if (!pushed.ok) return c.json({ error: pushed.error || 'Could not push repository to GitHub' }, 502);
       const updated: Project = { ...project, repoUrl: created.htmlUrl };
-      const changes = await commit(ctx, [upsert('projects', updated)], origin);
+      const extra = await pushActiveBranches(created.owner, created.repo);
+      const changes = await commit(ctx, [upsert('projects', updated), ...extra], origin);
       return c.json({ project: updated, repo: created, changes });
     }
 
-    // Link existing repo: refuse whenever the local repo has commits (>1), task branches, worktrees, or local edits.
+    // Link existing repo:
+    // - If the GitHub repo is empty (0 commits), safely add origin and push local main + active task branches.
+    // - If the GitHub repo already has commits, refuse whenever the local repo has commits (>1), task branches, worktrees, or local edits.
     const parsed = parseRepo(body.data.repoUrl);
     if (!parsed) return c.json({ error: 'Enter a valid GitHub repository URL or owner/repo' }, 400);
+    const info = await client.getRepo(parsed.owner, parsed.repo);
+    const remoteEmpty = await isRemoteEmpty(info.cloneUrl, token);
+    if (remoteEmpty) {
+      const pushed = await addOriginAndPush({ repoPath: project.repoPath!, cloneUrl: info.cloneUrl, token });
+      if (!pushed.ok) return c.json({ error: pushed.error || 'Could not push repository to GitHub' }, 502);
+      const updated: Project = { ...project, repoUrl: info.htmlUrl };
+      const extra = await pushActiveBranches(parsed.owner, parsed.repo);
+      const changes = await commit(ctx, [upsert('projects', updated), ...extra], origin);
+      return c.json({ project: updated, repo: info, changes });
+    }
+
     const work = await localRepoHasWork(project.repoPath!);
     if (work.hasWork) {
       return c.json({ error: work.reason }, 409);
     }
-    const info = await client.getRepo(parsed.owner, parsed.repo);
     const linked = await linkExistingRemote({
       repoPath: project.repoPath!,
       cloneUrl: info.cloneUrl,

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { ConnectorItem } from '../../src/types/strata';
+import type { Change, ConnectorItem } from '../../src/types/strata';
+import { INITIAL_CONNECTORS } from '../../src/data/mockData';
 import { commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
 import { ComposioBridge } from '../integrations/composio';
@@ -16,11 +17,25 @@ const NATIVE: Record<string, { provider: 'github' | 'google' | 'microsoft'; deta
   'conn-sharepoint': { provider: 'microsoft', detail: 'Two-way document library mirror via Microsoft Graph delta' },
 };
 
-/** Keep native connector rows in step with real credentials (status is never just a toggle). */
+/** Keep built-in connectors present on fresh installs and in step with real credentials (status is never just a toggle). */
 export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
   const status = await ctx.auth.status();
-  const rows = await ctx.store.all('connectors');
-  const changes = [];
+  const existing = await ctx.store.all('connectors');
+  const existingIds = new Set(existing.map((r) => r.id));
+  const changes: Change[] = [];
+  const rows: ConnectorItem[] = [...existing];
+  // Fresh installs skip sample seeding, so ensure the built-in connector catalog always exists.
+  for (const base of INITIAL_CONNECTORS) {
+    if (!existingIds.has(base.id)) {
+      const seeded: ConnectorItem = {
+        ...base,
+        status: base.id === 'conn-mcp' ? 'connected' : 'available',
+        kind: base.category === 'MCP' ? 'mcp' : base.category === 'Bridge' ? 'composio' : 'native',
+      };
+      rows.push(seeded);
+      changes.push(upsert('connectors', seeded));
+    }
+  }
   for (const row of rows) {
     let next: ConnectorItem | undefined;
     const native = NATIVE[row.id];
@@ -33,7 +48,11 @@ export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
       const on = !!ctx.config.env.COMPOSIO_API_KEY;
       next = { ...row, kind: 'composio', status: on ? 'connected' : 'available', detail: on ? 'Composio bridge active via COMPOSIO_API_KEY' : 'Optional: set COMPOSIO_API_KEY in .env for 1-click OAuth to 250+ SaaS apps' };
     }
-    if (next && (next.status !== row.status || next.detail !== row.detail || next.kind !== row.kind)) changes.push(upsert('connectors', next));
+    if (next && (next.status !== row.status || next.detail !== row.detail || next.kind !== row.kind)) {
+      const idx = changes.findIndex((ch) => ch.op === 'upsert' && ch.collection === 'connectors' && ch.item.id === next!.id);
+      if (idx >= 0) changes[idx] = upsert('connectors', next);
+      else changes.push(upsert('connectors', next));
+    }
   }
   if (changes.length) await commit(ctx, changes);
 }
