@@ -112,6 +112,23 @@ describe('Spec: where code lives, Preview and Approve', () => {
     expect(d2.status).toBe(200);
     await t.settle();
     expect(t2SawT1File).toBe(true);
+
+    // Follow-up message inside an existing task thread MUST stay in task mode inside that task's worktree!
+    let followUpMode = '';
+    let followUpCwd = '';
+    t.ctx.runners.run = (async (req: { mode?: string; cwd?: string }) => {
+      followUpMode = req.mode ?? '';
+      followUpCwd = req.cwd ?? '';
+      return { text: 'Updated kart.txt in worktree.', backend: 'codex-cli' };
+    }) as never;
+    const fup = await t.post(`/api/threads/${d2.data.threadId}/messages`, {
+      text: 'Add sound effects to kart mode',
+      author: { name: 'Nana', memberId: 'anan' },
+    });
+    expect(fup.status).toBe(200);
+    await t.settle();
+    expect(followUpMode).toBe('task');
+    expect(followUpCwd).toContain(t2.id.toLowerCase());
   });
 
   it('aborts cleanly on local merge conflict, leaves base untouched, and resumes the agent', async () => {
@@ -432,33 +449,30 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(cliSnap.logs.join('\n')).toContain('CLI_OUTPUT_OK');
   });
 
-  it('supports Paperclip PKCE Claude OAuth, inline-only media drafts (not auto-saved to Files), Room chat replies, brief chat, and Astro actions', async () => {
+  it('supports claude setup-token account route (plus paste fallback), inline-only media drafts, Room chat replies, brief chat, and Astro actions', async () => {
+    const { parseClaudeSetup } = await import('../server/routes/accounts.js');
+    const parsedSetup = parseClaudeSetup(
+      'Open https://claude.ai/oauth/device and enter ABCD-EFGH\nToken: sk-ant-oat01-testtoken1234567890'
+    );
+    expect(parsedSetup.url).toBe('https://claude.ai/oauth/device');
+    expect(parsedSetup.code).toBe('ABCD-EFGH');
+    expect(parsedSetup.token).toBe('sk-ant-oat01-testtoken1234567890');
+
     const t = await freshApp();
     const ws0 = (await t.get('/api/workspace')).data;
     const projectId = ws0.projects[0].id as string;
     const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
     const initialFilesCount = ws0.files.filter((f: { projectId: string }) => f.projectId === projectId).length;
 
-    // 1. Paperclip-style Claude PKCE OAuth: generates authorize URL immediately + exchanges code
+    // 1. Official claude-token route: create account + paste token fallback stores secret and marks ready
     const acctRes = await t.post('/api/ai-accounts', { provider: 'claude', kind: 'claude-token', label: 'Anan Claude', personal: false });
     expect(acctRes.status).toBe(200);
     const acctId = acctRes.data.account.id as string;
-    const loginStart = await t.post(`/api/ai-accounts/${acctId}/claude-login`, {});
-    expect(loginStart.status).toBe(200);
-    expect(loginStart.data.url).toContain('https://claude.ai/oauth/authorize');
-    expect(loginStart.data.url).toContain('code_challenge=');
+    expect(acctRes.data.account.ready).toBe(false);
 
-    const origFetch = t.ctx.fetch;
-    t.ctx.fetch = (async (url: string) => {
-      if (String(url).includes('oauth/token')) {
-        return new Response(JSON.stringify({ access_token: 'sk-ant-oat01-exchanged-token-123456' }), { status: 200 });
-      }
-      return origFetch(url as never);
-    }) as typeof fetch;
-
-    const exchanged = await t.post(`/api/ai-accounts/${acctId}/claude-exchange`, { code: 'authcode123#state456' });
-    expect(exchanged.status).toBe(200);
-    expect(exchanged.data.account.ready).toBe(true);
+    const savedTok = await t.post(`/api/ai-accounts/${acctId}/token`, { secret: 'sk-ant-oat01-official-setup-token-123456' });
+    expect(savedTok.status).toBe(200);
+    expect(savedTok.data.account.ready).toBe(true);
 
     // 2. Inline-only generated media in card comments: attaches preview to comment and does NOT auto-clog Files!
     const node = ws0.nodes.find((n: { projectId: string }) => n.projectId === projectId);

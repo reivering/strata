@@ -255,51 +255,61 @@ export const ProviderRow: React.FC<{
                   >
                     {busy ? 'Starting Claude sign-in...' : 'Sign in with Claude in browser'}
                   </button>
-                  {claudeLogin?.state === 'waiting' && (
-                    <div className="space-y-2 text-[12px] text-secondary">
-                      {claudeLogin.url && (
-                        <div>
-                          <a href={claudeLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 font-medium">
-                            Sign in to Claude
-                          </a>{' '}
-                          then come back and paste the authorization code below:
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <input
-                          autoFocus
-                          value={secret}
-                          onChange={(e) => setSecret(e.target.value)}
-                          placeholder="Paste authorization code here"
-                          className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
-                        />
-                        <button
-                          type="button"
-                          disabled={busy || !secret.trim()}
-                          onClick={async () => {
-                            if (!claudeLogin?.accountId || !secret.trim()) return;
-                            setBusy(true);
-                            setError(null);
-                            try {
-                              await post(`/api/ai-accounts/${claudeLogin.accountId}/claude-exchange`, { code: secret.trim() });
-                              setClaudeLogin((cur) => (cur ? { ...cur, state: 'done' } : null));
-                              setSecret('');
-                              setKeyOpen(false);
-                              window.dispatchEvent(new Event(ACCOUNTS_EVENT));
-                            } catch (e) {
-                              setError(e instanceof ApiError ? e.message : (e as Error).message);
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                          className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
-                        >
-                          Submit code
-                        </button>
+                  {claudeLogin?.state === 'waiting' && claudeLogin.url && (
+                    <div className="space-y-1.5 text-[12px] text-secondary">
+                      <div>
+                        Open{' '}
+                        <a href={claudeLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 font-medium">
+                          Claude sign-in page
+                        </a>{' '}
+                        to finish signing in.
                       </div>
                     </div>
                   )}
-                  {claudeLogin?.state === 'failed' && <div className="text-[12px] text-red-400">{claudeLogin.error}</div>}
+                  {claudeLogin?.state === 'failed' && <div className="text-[12px] text-secondary">{claudeLogin.error}</div>}
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={secret}
+                      onChange={(e) => setSecret(e.target.value)}
+                      placeholder="Or paste token from claude setup-token"
+                      className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !secret.trim()}
+                      onClick={async () => {
+                        if (!secret.trim()) return;
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          if (claudeLogin?.accountId) {
+                            await post(`/api/ai-accounts/${claudeLogin.accountId}/token`, { secret: secret.trim() });
+                          } else {
+                            await post('/api/ai-accounts', {
+                              provider: 'claude',
+                              kind: 'claude-token',
+                              label: accountLabel.trim() || undefined,
+                              secret: secret.trim(),
+                              personal: false,
+                            });
+                          }
+                          setClaudeLogin((cur) => (cur ? { ...cur, state: 'done' } : { accountId: 'saved', state: 'done' }));
+                          setSecret('');
+                          setKeyOpen(false);
+                          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+                        } catch (e) {
+                          setError(e instanceof ApiError ? e.message : (e as Error).message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      Save token
+                    </button>
+                  </div>
                 </>
               )}
             </div>

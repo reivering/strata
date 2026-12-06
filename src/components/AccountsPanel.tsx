@@ -101,12 +101,14 @@ export function AccountsPanel({
     void load().catch((e) => setError(errText(e)));
   }, [load]);
 
-  // Auto-poll Codex device-auth while waiting on the connect screen
+  // Auto-poll CLI sign-ins (Codex device-auth & Claude setup-token) while waiting on the connect screen
   useEffect(() => {
-    if (view.screen !== 'connect' || view.provider !== 'codex' || !view.accountId || login.state !== 'waiting') return;
+    if (view.screen !== 'connect' || !view.accountId || login.state !== 'waiting') return;
+    if (view.provider !== 'codex' && view.provider !== 'claude') return;
     const accountId = view.accountId;
+    const endpoint = view.provider === 'claude' ? `/api/ai-accounts/${accountId}/claude-login` : `/api/ai-accounts/${accountId}/codex-login`;
     const t = setInterval(async () => {
-      const l = await api<LoginState>(`/api/ai-accounts/${accountId}/codex-login`).catch(() => null);
+      const l = await api<LoginState>(endpoint).catch(() => null);
       if (!l) return;
       if (l.state === 'done') {
         setLogin(l);
@@ -178,15 +180,26 @@ export function AccountsPanel({
     }
   };
 
-  const submitClaudeCode = async () => {
-    if (view.screen !== 'connect' || !view.accountId || !claudeCode.trim()) return;
+  const submitClaudeToken = async () => {
+    if (view.screen !== 'connect' || !claudeCode.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      await post(`/api/ai-accounts/${view.accountId}/claude-exchange`, { code: claudeCode.trim() });
-      // Save any updated label/scope if user edited them
-      if (connName.trim()) {
-        await api(`/api/ai-accounts/${view.accountId}`, { method: 'PATCH', json: { label: connName.trim() } }).catch(() => undefined);
+      let accountId = view.accountId;
+      if (!accountId) {
+        const r = await post<{ account: AccountView }>('/api/ai-accounts', {
+          provider: 'claude',
+          kind: 'claude-token',
+          label: connName.trim() || undefined,
+          secret: claudeCode.trim(),
+          personal: connPersonal,
+        });
+        accountId = r.account.id;
+      } else {
+        await post(`/api/ai-accounts/${accountId}/token`, { secret: claudeCode.trim() });
+        if (connName.trim()) {
+          await api(`/api/ai-accounts/${accountId}`, { method: 'PATCH', json: { label: connName.trim() } }).catch(() => undefined);
+        }
       }
       await load();
       window.dispatchEvent(new Event(ACCOUNTS_EVENT));
@@ -343,54 +356,61 @@ export function AccountsPanel({
 
             {view.provider === 'claude' ? (
               <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
-                {login.state === 'idle' ? (
+                <div className="space-y-2">
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void startOAuth()}
                     className="w-full h-9 rounded-[8px] btn-primary text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
                   >
-                    {busy ? 'Preparing sign-in...' : 'Sign in to Claude'}
+                    {busy ? 'Starting claude setup-token...' : login.state === 'waiting' ? 'Restart sign-in' : 'Run claude setup-token'}
                   </button>
-                ) : (
-                  <>
-                    <div className="text-[12.5px] text-secondary flex items-center gap-1.5 flex-wrap">
-                      <a
-                        href={login.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-primary underline underline-offset-2 inline-flex items-center gap-1 font-medium"
-                      >
-                        <span>Sign in to Claude</span>
-                        <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
-                      </a>
-                      <span>then come back and enter the authorization code</span>
+                  {login.state === 'waiting' && (
+                    <div className="space-y-2 text-[12.5px] text-secondary">
+                      {login.url ? (
+                        <div>
+                          Open{' '}
+                          <a
+                            href={login.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary underline underline-offset-2 inline-flex items-center gap-1 font-medium"
+                          >
+                            <span>Claude sign-in page</span>
+                            <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                          </a>
+                          {login.code ? ' and enter this code:' : ' to approve access. Strata saves the token automatically.'}
+                        </div>
+                      ) : (
+                        <div>Waiting for claude setup-token...</div>
+                      )}
+                      {login.code && <CopyField value={login.code} />}
                     </div>
-                    <input
-                      autoFocus
-                      value={claudeCode}
-                      onChange={(e) => setClaudeCode(e.target.value)}
-                      placeholder="Paste authorization code here"
-                      className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy || !claudeCode.trim()}
-                      onClick={() => void submitClaudeCode()}
-                      className="w-full h-9 rounded-[8px] btn-primary text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
-                    >
-                      {busy ? 'Verifying...' : 'Submit code'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void startOAuth()}
-                      className="text-[12px] text-muted hover:text-primary underline underline-offset-2 cursor-pointer"
-                    >
-                      Start sign-in again
-                    </button>
-                  </>
-                )}
+                  )}
+                  {login.state === 'failed' && <div className="text-[12px] text-secondary border-l-2 border-strong pl-2.5">{login.error}</div>}
+                </div>
+
+                <div className="pt-2 border-t border-hairline space-y-2">
+                  <div className="text-[11.5px] text-muted">
+                    Or run <code className="font-mono text-secondary">claude setup-token</code> in a terminal and paste the token below:
+                  </div>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={claudeCode}
+                    onChange={(e) => setClaudeCode(e.target.value)}
+                    placeholder="Paste Claude setup token (sk-ant-oat...)"
+                    className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !claudeCode.trim()}
+                    onClick={() => void submitClaudeToken()}
+                    className="w-full h-8 rounded-[8px] bg-subtle border border-hairline hover:border-strong text-[12px] font-medium text-primary cursor-pointer disabled:opacity-40"
+                  >
+                    {busy ? 'Saving...' : 'Save token'}
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
