@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api, ApiError, post } from '../lib/api';
 import { CopyField, Section } from './ShareModal';
+import { ACCOUNTS_EVENT } from './ModelMenu';
 
 type Provider = 'claude' | 'codex' | 'gemini';
 type Kind = 'api-key' | 'claude-token' | 'codex-home';
@@ -46,7 +47,17 @@ const errText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** Settings, AI accounts: several per provider, shared or your own, used in order with failover. */
-export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolean; isOwner: boolean; memberNames: Record<string, string> }) {
+export function AccountsPanel({
+  isTeam,
+  isOwner,
+  memberNames,
+  defaultName,
+}: {
+  isTeam: boolean;
+  isOwner: boolean;
+  memberNames: Record<string, string>;
+  defaultName?: string;
+}) {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [me, setMe] = useState('');
   const [provider, setProvider] = useState<Provider>('claude');
@@ -78,6 +89,7 @@ export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolea
         if (l && l.state !== 'waiting') {
           setLogins((s) => ({ ...s, [id]: l }));
           void load();
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
         }
       }
     }, 2000);
@@ -108,6 +120,7 @@ export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolea
       setLabel('');
       setSecret('');
       await load();
+      window.dispatchEvent(new Event(ACCOUNTS_EVENT));
       if (r.account.kind === 'codex-home') void signIn(r.account.id);
     } catch (e) {
       setError(errText(e));
@@ -121,6 +134,7 @@ export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolea
     try {
       await api(`/api/ai-accounts/${id}`, { method: 'DELETE' });
       await load();
+      window.dispatchEvent(new Event(ACCOUNTS_EVENT));
     } catch (e) {
       setError(errText(e));
     }
@@ -218,7 +232,12 @@ export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolea
           </select>
         </div>
         {help && <p className="text-[12px] text-muted">{help}</p>}
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name, for example Work or Personal" className="w-full h-8 px-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong" />
+        <input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder={defaultName ? `Name, e.g. ${defaultName}'s ${PROVIDERS.find((p) => p.id === provider)?.name}` : `Name, e.g. Anan's Claude or Company Claude`}
+          className="w-full h-8 px-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
+        />
         {kind !== 'codex-home' && (
           <input
             type="password"

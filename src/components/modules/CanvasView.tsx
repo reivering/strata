@@ -26,6 +26,7 @@ import {
   FolderInput,
   Maximize2,
   Paperclip,
+  Square,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -62,7 +63,7 @@ interface CanvasViewProps {
   onMoveNode: (nodeId: string, x: number, y: number) => void;
   onAddNode: (title: string, note: string, kind?: CanvasNodeKind) => void;
   onVoteNode: (nodeId: string) => void;
-  onCommentNode: (nodeId: string, text: string) => void;
+  onCommentNode: (nodeId: string, text: string, modelId?: AgentModelId) => void;
   onConnectNodes: (fromId: string, toId: string) => void;
   onGenerateCanvasCard: (
     prompt: string,
@@ -72,6 +73,7 @@ interface CanvasViewProps {
   ) => Promise<'answered' | 'card' | undefined> | void;
   onSaveCardToFiles: (node: CanvasNode) => void;
   onSendRoomMessage: (text: string, askAi: boolean, modelId: AgentModelId, attachments?: ChatAttachment[]) => void;
+  onCancelCanvasRun?: (target: { messageId?: string; nodeId?: string }) => void;
   onUploadChatFiles?: (files: File[]) => Promise<ChatAttachment[]>;
   /** Solo: the AI answers every Room chat message. Team: only when asked. */
   solo: boolean;
@@ -299,6 +301,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onGenerateCanvasCard,
   onSaveCardToFiles,
   onSendRoomMessage,
+  onCancelCanvasRun,
   onUploadChatFiles,
   onClearCanvas,
   onRestoreSampleCanvas,
@@ -600,11 +603,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setNewBoardOpen(false);
   };
 
+  const postComment = () => {
+    if (!selectedNode || !commentText.trim()) return;
+    onCommentNode(selectedNode.id, commentText.trim(), genModel);
+    setCommentText('');
+  };
+
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedNode || !commentText.trim()) return;
-    onCommentNode(selectedNode.id, commentText.trim());
-    setCommentText('');
+    postComment();
   };
 
   const openFinalizeFlow = () => {
@@ -884,6 +891,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <GeneratingPreview label={`Drafting ${node.kind === 'file' ? 'file' : node.kind}`} />
               )}
 
+              {node.status === 'generating' && onCancelCanvasRun && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCancelCanvasRun({ nodeId: node.id });
+                  }}
+                  className="h-7 px-2.5 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Cancel run</span>
+                </button>
+              )}
+
               {node.status !== 'generating' && node.kind === 'wireframe' &&
                 (node.assetUrl ? (
                   <AssetFrame url={node.assetUrl} title={node.title} />
@@ -1088,7 +1110,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     {selectedNode.comments.map((c) => (
                       <div key={c.id} className="p-2.5 rounded-[8px] bg-surface border border-hairline text-[12px]">
                         <div className="font-medium text-primary">{c.authorName}</div>
-                        <div className="text-secondary mt-0.5">{c.text}</div>
+                        <div className="text-secondary mt-0.5 whitespace-pre-wrap break-words">{c.text}</div>
                       </div>
                     ))}
                   </div>
@@ -1096,17 +1118,23 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleCommentSubmit} className="p-3 border-t border-hairline flex items-center gap-1.5 shrink-0 bg-elevated">
-              <input
+            <form onSubmit={handleCommentSubmit} className="p-3 border-t border-hairline flex items-end gap-1.5 shrink-0 bg-elevated">
+              <MentionInput
+                multiline
                 value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                aria-label="Reply to card"
-                placeholder={`Reply as ${currentUser.name}`}
-                className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong min-w-0"
+                onChange={setCommentText}
+                onSubmit={postComment}
+                members={members}
+                currentUserId={currentUser.id}
+                includeAi
+                ariaLabel="Reply to card"
+                placeholder={`Reply as ${currentUser.name} (@ to tag teammate or AI)`}
+                className="w-full min-h-8 max-h-[140px] px-2.5 py-1.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
                 type="submit"
-                className="h-8 px-2.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer shrink-0"
+                disabled={!commentText.trim()}
+                className="h-8 px-2.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer shrink-0 disabled:opacity-35"
               >
                 Post
               </button>
@@ -1221,7 +1249,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   : `Talk with your team here. Turn on Ask AI to get ${runners[genModel]?.name} to answer too.`}
               </p>
             )}
-            {roomMessages.map((msg) => (
+            {roomMessages.map((msg) => {
+              const cardExists = Boolean(msg.createdNodeId && nodes.some((n) => n.id === msg.createdNodeId));
+              return (
               <div key={msg.id} className="space-y-1">
                 <div className="flex items-center justify-between text-[11.5px]">
                   <span className="font-medium text-primary">
@@ -1231,13 +1261,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   <span className="text-muted">{msg.timestamp}</span>
                 </div>
                 {msg.status === 'thinking' ? (
-                  <div className="p-2.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-muted flex items-center gap-2" data-guide="ai-thinking">
-                    <span className="flex gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:150ms]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:300ms]" />
+                  <div className="p-2.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-muted flex items-center justify-between gap-2" data-guide="ai-thinking">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="flex gap-1 shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:150ms]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-pulse [animation-delay:300ms]" />
+                      </span>
+                      <span className="truncate">{msg.senderName} is thinking</span>
                     </span>
-                    <span>{msg.senderName} is thinking</span>
+                    {onCancelCanvasRun && (
+                      <button
+                        type="button"
+                        onClick={() => onCancelCanvasRun({ messageId: msg.id })}
+                        className="h-6 px-2 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                        title="Stop this AI run"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div
@@ -1264,7 +1307,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     Retry
                   </button>
                 )}
-                {msg.suggestedCard && !msg.createdNodeId && (
+                {msg.suggestedCard && !cardExists && (
                   <button
                     onClick={() => onAddSuggestedCard(msg.id)}
                     className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[11.5px] text-primary flex items-center gap-1.5 cursor-pointer"
@@ -1274,7 +1317,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     Add to canvas: {msg.suggestedCard.title}
                   </button>
                 )}
-                {msg.createdNodeId && (
+                {cardExists && msg.createdNodeId && (
                   <button
                     onClick={() => setSelectedId(msg.createdNodeId || null)}
                     className="text-[11.5px] text-secondary hover:text-primary underline underline-offset-2 cursor-pointer"
@@ -1283,7 +1326,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
             <div ref={roomEndRef} />
           </div>
 

@@ -45,6 +45,7 @@ import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, NEW_CANVAS_EVENT, type FinalizeApi } from './components/modules/CanvasView';
 import { uploadChatFiles } from './components/ChatAttachments';
+import { selectedAccountFor } from './components/ModelMenu';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { HumansView } from './components/modules/HumansView';
 import { ContextView } from './components/modules/ContextView';
@@ -430,13 +431,27 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     setCanvasNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, votes: n.votes + 1 } : n)));
   };
 
-  const handleCommentNode = (nodeId: string, text: string) => {
-    setCanvasNodes((prev) =>
-      prev.map((n) =>
-        n.id === nodeId
-          ? { ...n, comments: [...n.comments, { id: `cm-${Date.now()}`, authorId: currentUserId, authorName: currentUser.name, text }] }
-          : n
-      )
+  const handleCommentNode = async (nodeId: string, text: string, modelId: AgentModelId = 'claude-opus') => {
+    if (!live) {
+      setCanvasNodes((prev) =>
+        prev.map((n) =>
+          n.id === nodeId
+            ? { ...n, comments: [...n.comments, { id: `cm-${Date.now()}`, authorId: currentUserId, authorName: currentUser.name, text }] }
+            : n
+        )
+      );
+      return;
+    }
+    const aiTag = text.match(/(?:^|\s)@(ai|claude|codex|gemini)\b/i)?.[1]?.toLowerCase();
+    const targetModel: AgentModelId =
+      aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : modelId;
+    await call(() =>
+      post<WithChanges>(`/api/canvas/nodes/${encodeURIComponent(nodeId)}/comments`, {
+        text,
+        modelId: targetModel,
+        accountId: selectedAccountFor(targetModel),
+        author: { name: currentUser.name, memberId: currentUserId },
+      })
     );
   };
 
@@ -462,6 +477,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         prompt,
         kind,
         modelId,
+        accountId: selectedAccountFor(modelId),
         fileFormat: format,
         authorName: currentUser.name,
       })
@@ -488,8 +504,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         senderName: currentUser.name,
         askAi,
         modelId,
+        accountId: selectedAccountFor(modelId),
       })
     );
+  };
+
+  const handleCancelCanvasRun = async (target: { messageId?: string; nodeId?: string }) => {
+    const res = await call(() => post<WithChanges>('/api/canvas/cancel', target));
+    if (res) showNotice('Stopped AI run');
   };
 
   const handleUploadChatFiles = async (files: File[]): Promise<ChatAttachment[]> => {
@@ -1170,6 +1192,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onGenerateCanvasCard={handleGenerateCanvasCard}
                 onSaveCardToFiles={handleSaveCardToFiles}
                 onSendRoomMessage={handleSendRoomMessage}
+                onCancelCanvasRun={handleCancelCanvasRun}
                 onUploadChatFiles={handleUploadChatFiles}
                 onClearCanvas={handleClearCanvas}
                 onRestoreSampleCanvas={handleRestoreSampleCanvas}

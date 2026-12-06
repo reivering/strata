@@ -8,10 +8,52 @@ import { MODEL_CATALOG, REASONING_LEVELS, catalogFor, modelLabel, providerRunner
 type Provider = ProviderCatalog & { live?: boolean; selected: string; reasoning?: ReasoningEffort };
 type Runners = Record<string, AgentRunner & Partial<AgentRunnerStatus>>;
 
+export interface AiAccountSummary {
+  id: string;
+  provider: 'claude' | 'codex' | 'gemini';
+  label: string;
+  memberId?: string;
+  limitedUntil?: number;
+  ready: boolean;
+}
+
 let cached: Provider[] | null = null;
+let cachedAccounts: AiAccountSummary[] | null = null;
+let cachedMe = '';
 
 /** Picked models live on the server; tell every open picker and the workspace when one changes. */
 export const RUNNERS_EVENT = 'strata:runners';
+/** Dispatched when AI accounts are added, removed, or signed in so ModelMenu refreshes. */
+export const ACCOUNTS_EVENT = 'strata:accounts';
+
+const providerKeyOf = (runnerId: AgentModelId): 'claude' | 'codex' | 'gemini' =>
+  runnerId === 'codex' ? 'codex' : runnerId === 'gemini' ? 'gemini' : 'claude';
+
+/** Read the user's selected named AI login (if any) for a runner from localStorage. */
+export function selectedAccountFor(runnerId: AgentModelId): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const v = localStorage.getItem(`strata.aiAccount.${providerKeyOf(runnerId)}`);
+  return v || undefined;
+}
+
+export function setSelectedAccountFor(runnerId: AgentModelId, accountId: string | undefined) {
+  if (typeof window === 'undefined') return;
+  const key = `strata.aiAccount.${providerKeyOf(runnerId)}`;
+  if (accountId) localStorage.setItem(key, accountId);
+  else localStorage.removeItem(key);
+  window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+}
+
+async function loadAccounts(): Promise<{ accounts: AiAccountSummary[]; me: string }> {
+  try {
+    const res = await api<{ accounts: AiAccountSummary[]; me: string }>('/api/ai-accounts');
+    cachedAccounts = res.accounts ?? [];
+    cachedMe = res.me ?? '';
+  } catch {
+    cachedAccounts ??= [];
+  }
+  return { accounts: cachedAccounts, me: cachedMe };
+}
 
 async function loadProviders(): Promise<Provider[]> {
   try {
@@ -47,6 +89,13 @@ export function ModelMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [providers, setProviders] = useState<Provider[]>(cached ?? MODEL_CATALOG.map((p) => ({ ...p, selected: p.defaultModel })));
+  const [accounts, setAccounts] = useState<AiAccountSummary[]>(cachedAccounts ?? []);
+  const [me, setMe] = useState(cachedMe);
+  const [pickedAccounts, setPickedAccounts] = useState<Record<string, string | undefined>>(() => ({
+    claude: selectedAccountFor('claude-opus'),
+    codex: selectedAccountFor('codex'),
+    gemini: selectedAccountFor('gemini'),
+  }));
   const [focus, setFocus] = useState<AgentModelId>(providerRunner(value));
   const [custom, setCustom] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -55,10 +104,34 @@ export function ModelMenu({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
+    void loadAccounts().then((r) => {
+      setAccounts(r.accounts);
+      setMe(r.me);
+    });
+    const syncAccounts = () => {
+      setPickedAccounts({
+        claude: selectedAccountFor('claude-opus'),
+        codex: selectedAccountFor('codex'),
+        gemini: selectedAccountFor('gemini'),
+      });
+      void loadAccounts().then((r) => {
+        setAccounts(r.accounts);
+        setMe(r.me);
+      });
+    };
+    window.addEventListener(ACCOUNTS_EVENT, syncAccounts);
+    return () => window.removeEventListener(ACCOUNTS_EVENT, syncAccounts);
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     setFocus(providerRunner(value));
     setError(null);
     void loadProviders().then(setProviders);
+    void loadAccounts().then((r) => {
+      setAccounts(r.accounts);
+      setMe(r.me);
+    });
     const close = (e: MouseEvent) => {
       const t = e.target as Node;
       if (ref.current?.contains(t) || pop.current?.contains(t)) return;
@@ -161,6 +234,15 @@ export function ModelMenu({
 
   const label = runner?.name ?? modelLabel(catalogFor(value).defaultModel);
   const currentReasoning = runner?.reasoning ?? providers.find((p) => p.runnerId === providerRunner(value))?.reasoning ?? 'medium';
+  const activeProvKey = providerKeyOf(value);
+  const activeAccountId = pickedAccounts[activeProvKey];
+  const activeAccountLabel =
+    activeAccountId === 'machine'
+      ? 'This computer'
+      : accounts.find((a) => a.id === activeAccountId && a.provider === activeProvKey)?.label;
+  const focusProvKey = providerKeyOf(provider.runnerId);
+  const focusAccounts = accounts.filter((a) => a.provider === focusProvKey && a.ready);
+  const focusPickedAccount = pickedAccounts[focusProvKey];
 
   return (
     <div ref={ref} className="relative" data-guide={dataGuide}>
@@ -173,6 +255,11 @@ export function ModelMenu({
         <span className="text-muted">{catalogFor(value).provider}</span>
         <span>{label}</span>
         <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas text-muted">{reasoningLabel(currentReasoning)}</span>
+        {activeAccountLabel && (
+          <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas border border-hairline text-secondary max-w-[110px] truncate" title={`Using login: ${activeAccountLabel}`}>
+            {activeAccountLabel}
+          </span>
+        )}
         {showStatus && runner && <span className="text-muted hidden sm:inline">{runnerState(runner)}</span>}
         <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
       </button>
@@ -255,6 +342,54 @@ export function ModelMenu({
                   })}
                 </div>
               </div>
+              {focusAccounts.length > 0 && (
+                <div className="mt-1 pt-2 px-1.5 border-t border-hairline space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-muted px-1">
+                    <span>AI login</span>
+                    <span>Toggle saved account</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="AI account">
+                    <button
+                      type="button"
+                      aria-pressed={!focusPickedAccount}
+                      onClick={() => setSelectedAccountFor(provider.runnerId, undefined)}
+                      className={`h-7 px-2 rounded-[6px] text-[11.5px] cursor-pointer transition-colors ${
+                        !focusPickedAccount ? 'bg-selected text-primary font-medium border border-strong' : 'bg-canvas text-muted hover:text-primary border border-hairline'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    {focusAccounts.map((acc) => {
+                      const sel = focusPickedAccount === acc.id;
+                      const ownerTag = acc.memberId ? (acc.memberId === me ? 'Yours' : 'Personal') : 'Shared';
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          aria-pressed={sel}
+                          onClick={() => setSelectedAccountFor(provider.runnerId, acc.id)}
+                          title={`${acc.label} (${ownerTag})`}
+                          className={`h-7 px-2 rounded-[6px] text-[11.5px] cursor-pointer transition-colors max-w-[160px] truncate ${
+                            sel ? 'bg-selected text-primary font-medium border border-strong' : 'bg-canvas text-muted hover:text-primary border border-hairline'
+                          }`}
+                        >
+                          {acc.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      aria-pressed={focusPickedAccount === 'machine'}
+                      onClick={() => setSelectedAccountFor(provider.runnerId, 'machine')}
+                      className={`h-7 px-2 rounded-[6px] text-[11.5px] cursor-pointer transition-colors ${
+                        focusPickedAccount === 'machine' ? 'bg-selected text-primary font-medium border border-strong' : 'bg-canvas text-muted hover:text-primary border border-hairline'
+                      }`}
+                    >
+                      This PC
+                    </button>
+                  </div>
+                </div>
+              )}
               <form
                 className="mt-1 p-1.5 border-t border-hairline flex gap-1.5"
                 onSubmit={(e) => {

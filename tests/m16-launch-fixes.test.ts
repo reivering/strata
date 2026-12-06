@@ -386,4 +386,104 @@ describe('Launch fixes: reasoning, task approve, rename, real member filtering, 
     const attachMsg = ws1.roomMessages.find((m: { attachments?: { name: string }[] }) => m.attachments?.[0]?.name === 'mockup.png');
     expect(attachMsg).toBeTruthy();
   });
+
+  it('cancels in-flight Canvas runs, lets deleted suggested cards be re-added, supports @ai/@teammate card comments, and forwards accountId', async () => {
+    const t = await makeApp();
+    await t.ctx.store.setSetting('accessMode', 'team');
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
+
+    // 1. Cancel an in-flight Room chat run
+    let sawAbort = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    t.ctx.runners.run = (async (req: { signal?: AbortSignal }) => {
+      req.signal?.addEventListener('abort', () => {
+        sawAbort = true;
+        release();
+      });
+      await gate;
+      return { text: JSON.stringify({ reply: 'Should not land', card: null }), backend: 'local' };
+    }) as never;
+
+    const rAsk = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: '@claude long thinking query',
+      senderName: 'Anan',
+      askAi: true,
+    });
+    expect(rAsk.status).toBe(200);
+    const wsThinking = (await t.get('/api/workspace')).data;
+    const thinking = wsThinking.roomMessages.find((m: { status?: string }) => m.status === 'thinking');
+    expect(thinking).toBeTruthy();
+
+    const rCancel = await t.post('/api/canvas/cancel', { messageId: thinking.id });
+    expect(rCancel.status).toBe(200);
+    await t.settle();
+    expect(sawAbort).toBe(true);
+    const wsCancelled = (await t.get('/api/workspace')).data;
+    const stopped = wsCancelled.roomMessages.find((m: { id: string }) => m.id === thinking.id);
+    expect(stopped?.text).toBe('Stopped.');
+
+    // 2. Suggested card can be added, deleted, and added AGAIN!
+    let capturedAccountId: string | undefined;
+    t.ctx.runners.run = (async (req: { accountId?: string; runnerId: string }) => {
+      capturedAccountId = req.accountId;
+      return {
+        text: JSON.stringify({
+          reply: 'Great party game concept.',
+          card: { kind: 'note', title: 'Trivia Bluff Mode', note: 'Four players bluff answers on phones.' },
+        }),
+        backend: 'local',
+      };
+    }) as never;
+
+    await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: '@claude suggest a game card',
+      senderName: 'Anan',
+      askAi: true,
+      accountId: 'acct-anans-claude',
+    });
+    await t.settle();
+    expect(capturedAccountId).toBe('acct-anans-claude');
+
+    const wsSug = (await t.get('/api/workspace')).data;
+    const sugMsg = wsSug.roomMessages.find((m: { suggestedCard?: { title: string } }) => m.suggestedCard?.title === 'Trivia Bluff Mode');
+    expect(sugMsg).toBeTruthy();
+
+    const add1 = await t.post(`/api/canvas/room/${sugMsg.id}/add-card`, {});
+    expect(add1.status).toBe(200);
+    const firstNodeId = add1.data.node.id as string;
+
+    // Delete the card, then re-add it from the same Room chat message!
+    await t.del(`/api/collections/nodes/${firstNodeId}`);
+    const add2 = await t.post(`/api/canvas/room/${sugMsg.id}/add-card`, {});
+    expect(add2.status).toBe(200);
+    expect(add2.data.node.id).not.toBe(firstNodeId);
+    const secondNodeId = add2.data.node.id as string;
+
+    // 3. Card comment tagging @nuha and @codex notifies @nuha AND adds Codex AI reply on the card
+    let cardCommentRunner = '';
+    t.ctx.runners.run = (async (req: { runnerId: string }) => {
+      cardCommentRunner = req.runnerId;
+      return { text: 'Codex suggests adding a 15-second round timer.', backend: 'local' };
+    }) as never;
+
+    const cmRes = await t.post(`/api/canvas/nodes/${secondNodeId}/comments`, {
+      text: 'Hey @nuha and @codex what timer length works best?',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(cmRes.status).toBe(200);
+    await t.settle();
+    expect(cardCommentRunner).toBe('codex');
+
+    const wsAfterCm = (await t.get('/api/workspace')).data;
+    const updatedNode = wsAfterCm.nodes.find((n: { id: string }) => n.id === secondNodeId);
+    expect(updatedNode.comments.some((c: { text: string }) => c.text.includes('15-second round timer'))).toBe(true);
+    expect(wsAfterCm.inbox.some((i: { kind: string; recipientId: string; title: string }) => i.kind === 'mention' && i.recipientId === 'nuha' && i.title.includes('Trivia Bluff Mode'))).toBe(true);
+  });
 });

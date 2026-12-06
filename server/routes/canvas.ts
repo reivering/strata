@@ -7,7 +7,7 @@ import type { CanvasBoard, CanvasEdge, CanvasNode, CanvasRoomMessage, Change, Dr
 import { mimeFor } from '../app';
 import { assetDir, generateArtifact } from '../canvas/generate';
 import { background, commit, type AppContext } from '../context';
-import { upsert } from '../db/store';
+import { del, upsert } from '../db/store';
 import { kindFor, previewFor, writeStoredFile } from '../files/storage';
 import { mirrorAfterLocalChange } from '../integrations/mirror';
 import { tidyCopy, uid } from '../util';
@@ -17,12 +17,16 @@ import { actorId, allMembers, extractMentions, inboxItem, notify } from '../inbo
 import { tryDelegateReply } from './threads';
 
 const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
+/** Active AbortControllers for in-flight Canvas card generations & Room chat replies, keyed by entity id. */
+const activeRuns = new Map<string, AbortController>();
+
 const generateSchema = z.object({
   boardId: z.string(),
   prompt: z.string().min(1).max(2000),
   /** Leave out to let Strata work it out from the words. */
   kind: z.enum(['note', 'wireframe', 'visual', 'file']).optional(),
   modelId: modelIds.default('claude-opus'),
+  accountId: z.string().max(80).optional(),
   fileFormat: z.enum(['pdf', 'txt', 'md', 'csv', 'html']).optional(),
   authorName: z.string().max(60).default('Teammate'),
   /** Skip the echo of the prompt into Room chat when it was already posted there. */
@@ -85,10 +89,17 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
   }
   const out = await commit(ctx, changes, origin);
 
+  const controller = new AbortController();
+  activeRuns.set(node.id, controller);
   background(ctx, 'Canvas generation', async () => {
     let done: CanvasNode;
     try {
-      const art = await generateArtifact(ctx, { projectId, nodeId: node.id, prompt, kind: input.kind, format: input.fileFormat, modelId: input.modelId }, project.name);
+      const art = await generateArtifact(
+        ctx,
+        { projectId, nodeId: node.id, prompt, kind: input.kind, format: input.fileFormat, modelId: input.modelId, accountId: input.accountId, signal: controller.signal },
+        project.name
+      );
+      if (controller.signal.aborted) return;
       done = {
         ...node,
         note: input.kind === 'note' ? art.note : `Drafted by ${runner.name}: "${prompt}"`,
@@ -97,8 +108,12 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
         fileMeta: art.fileMeta,
       };
     } catch (e) {
+      if (controller.signal.aborted) return;
       done = { ...node, status: 'error', note: `Generation failed: ${(e as Error).message.slice(0, 160)}` };
+    } finally {
+      activeRuns.delete(node.id);
     }
+    if (controller.signal.aborted) return;
     // Keep any moves or comments teammates made while the card was generating.
     const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
     if (!latest) return;
@@ -129,7 +144,14 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
  * The AI answers in Room chat. A "thinking" message goes out at once so everyone sees it working;
  * it never places a card itself, only suggests one for someone to add.
  */
-export async function replyInRoom(ctx: AppContext, projectId: string, boardId: string, modelId: z.infer<typeof modelIds>, origin?: string) {
+export async function replyInRoom(
+  ctx: AppContext,
+  projectId: string,
+  boardId: string,
+  modelId: z.infer<typeof modelIds>,
+  origin?: string,
+  accountId?: string
+) {
   const runner = await ctx.runners.runner(modelId);
   const pending: CanvasRoomMessage = {
     id: uid('crm'),
@@ -143,6 +165,8 @@ export async function replyInRoom(ctx: AppContext, projectId: string, boardId: s
     status: 'thinking',
   };
   const changes = await commit(ctx, [upsert('roomMessages', pending)], origin);
+  const controller = new AbortController();
+  activeRuns.set(pending.id, controller);
   background(ctx, 'Room chat reply', async () => {
     let done: CanvasRoomMessage;
     try {
@@ -151,11 +175,14 @@ export async function replyInRoom(ctx: AppContext, projectId: string, boardId: s
       const cards = (await ctx.store.all('nodes')).filter((n) => n.boardId === boardId);
       const res = await ctx.runners.run({
         runnerId: modelId,
+        accountId,
+        signal: controller.signal,
         system: await projectContext(ctx.store, projectId, { maxChars: 8_000 }),
         prompt: `You are in the team's Room chat beside a design canvas. Answer the latest message in the chat, briefly and plainly, like a helpful teammate. Do not make a card. If a card would genuinely help (for example the answer is worth keeping on the canvas), suggest one.\n\nCards on the canvas:\n${cards.map((n) => `- [${n.kind}] ${n.title}: ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}\n\nChat so far:\n${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}\n\nReply with JSON only: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}`,
         fallback: () =>
           JSON.stringify({ reply: 'I can answer once an AI account is connected. Open Setup guide in the sidebar to connect Claude, ChatGPT or Gemini.', card: null }),
       });
+      if (controller.signal.aborted) return;
       const parsed = extractJson<{ reply?: string; card?: { kind?: string; title?: string; note?: string } | null }>(res.text);
       const text = tidyCopy(String(parsed?.reply ?? res.text ?? '')).slice(0, 4000) || 'I do not have an answer for that yet.';
       const card = parsed?.card && parsed.card.title ? parsed.card : undefined;
@@ -175,8 +202,12 @@ export async function replyInRoom(ctx: AppContext, projectId: string, boardId: s
           : {}),
       };
     } catch (e) {
+      if (controller.signal.aborted) return;
       done = { ...pending, status: 'error', text: `Could not answer: ${(e as Error).message.slice(0, 200)}` };
+    } finally {
+      activeRuns.delete(pending.id);
     }
+    if (controller.signal.aborted) return;
     await commit(ctx, [upsert('roomMessages', done)]);
   });
   return { message: pending, changes };
@@ -197,7 +228,7 @@ export function canvasRoutes(ctx: AppContext) {
         if (!board || board.projectId !== projectId) return c.json({ error: 'Board not found' }, 404);
         const ask: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: parsed.data.authorName, senderType: 'human', timestamp: 'Just now', text: parsed.data.prompt.replace(/^@ai\s*/i, '') };
         const changes = await commit(ctx, [upsert('roomMessages', ask)], origin);
-        const r = await replyInRoom(ctx, projectId, board.id, parsed.data.modelId, origin);
+        const r = await replyInRoom(ctx, projectId, board.id, parsed.data.modelId, origin, parsed.data.accountId);
         return c.json({ answered: true, changes: [...changes, ...r.changes] });
       }
       const res = await startGeneration(ctx, projectId, parsed.data, origin);
@@ -224,6 +255,7 @@ export function canvasRoutes(ctx: AppContext) {
         senderName: z.string().max(60).default('Teammate'),
         askAi: z.boolean().optional(),
         modelId: modelIds.optional(),
+        accountId: z.string().max(80).optional(),
         /** Older clients. */
         askModel: modelIds.optional(),
       })
@@ -311,18 +343,149 @@ export function canvasRoutes(ctx: AppContext) {
     const wantsAi = body.data.askAi || !!body.data.askModel || !!aiTag;
     if (wantsAi) {
       const targetModel = taggedModel ?? body.data.modelId ?? body.data.askModel ?? 'claude-opus';
-      const r = await replyInRoom(ctx, projectId, board.id, targetModel, origin);
+      const r = await replyInRoom(ctx, projectId, board.id, targetModel, origin, body.data.accountId);
       changes.push(...r.changes);
     }
     return c.json({ changes });
   });
 
-  /** Add a card the AI suggested in Room chat. */
+  /** Cancel an in-flight Canvas Room chat reply or Canvas card generation. */
+  app.post('/canvas/cancel', async (c) => {
+    const body = z
+      .object({ messageId: z.string().optional(), nodeId: z.string().optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || (!body.data.messageId && !body.data.nodeId)) {
+      return c.json({ error: 'Specify messageId or nodeId to cancel' }, 400);
+    }
+    const origin = c.req.header('x-strata-client');
+    const out: Change[] = [];
+    if (body.data.messageId) {
+      activeRuns.get(body.data.messageId)?.abort();
+      activeRuns.delete(body.data.messageId);
+      const msg = (await ctx.store.get('roomMessages', body.data.messageId)) as CanvasRoomMessage | undefined;
+      if (msg && msg.status === 'thinking') {
+        out.push(upsert('roomMessages', { ...msg, status: 'error', text: 'Stopped.' }));
+      }
+    }
+    if (body.data.nodeId) {
+      activeRuns.get(body.data.nodeId)?.abort();
+      activeRuns.delete(body.data.nodeId);
+      const node = (await ctx.store.get('nodes', body.data.nodeId)) as CanvasNode | undefined;
+      if (node && node.status === 'generating') {
+        out.push(del('nodes', node.id));
+        const edges = (await ctx.store.all('edges')).filter((e) => e.from === node.id || e.to === node.id);
+        for (const e of edges) out.push(del('edges', e.id));
+      }
+    }
+    const changes = out.length ? await commit(ctx, out, origin) : [];
+    return c.json({ ok: true, changes });
+  });
+
+  /** Comment on a canvas card: supports @teammate Inbox notifications AND @ai/@claude/@codex/@gemini replies on the card. */
+  app.post('/canvas/nodes/:nodeId/comments', async (c) => {
+    const node = (await ctx.store.get('nodes', c.req.param('nodeId'))) as CanvasNode | undefined;
+    if (!node) return c.json({ error: 'Card not found' }, 404);
+    const body = z
+      .object({
+        text: z.string().trim().min(1).max(4000),
+        modelId: modelIds.default('claude-opus'),
+        accountId: z.string().max(80).optional(),
+        author: z.object({ name: z.string().max(60).optional(), memberId: z.string().max(40).optional() }).default({}),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Write a comment' }, 400);
+    const me = await actorId(ctx, c, body.data.author.memberId).catch(() => body.data.author.memberId ?? 'teammate');
+    const roster = await allMembers(ctx);
+    const authorName = roster.find((m) => m.id === me)?.name ?? body.data.author.name ?? 'Teammate';
+    const origin = c.req.header('x-strata-client');
+
+    const comment = { id: uid('cm'), authorId: me, authorName, text: body.data.text };
+    const aiTag = body.data.text.match(/(?:^|\s)@(ai|claude|codex|gemini)\b/i)?.[1]?.toLowerCase();
+    const taggedModel: z.infer<typeof modelIds> | undefined =
+      aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : undefined;
+    const targetModel = taggedModel ?? body.data.modelId;
+
+    const pendingId = aiTag ? uid('cm') : undefined;
+    const runner = aiTag ? await ctx.runners.runner(targetModel) : undefined;
+    const nextComments = [
+      ...node.comments,
+      comment,
+      ...(pendingId && runner ? [{ id: pendingId, authorId: 'agent', authorName: `${runner.name} (AI)`, text: 'Thinking...' }] : []),
+    ];
+    const changes = await commit(ctx, [upsert('nodes', { ...node, comments: nextComments })], origin);
+
+    const mentioned = extractMentions(body.data.text, roster, me);
+    if (mentioned.length) {
+      changes.push(
+        ...(await notify(
+          ctx,
+          mentioned.map((m) =>
+            inboxItem({
+              projectId: node.projectId,
+              recipientId: m.id,
+              kind: 'mention',
+              title: `${authorName} tagged you on "${node.title}"`,
+              body: body.data.text,
+              boardId: node.boardId,
+              senderId: me,
+              senderName: authorName,
+            })
+          )
+        ))
+      );
+      for (const m of mentioned) {
+        background(ctx, 'Delegate card comment reply', async () => {
+          const reply = await tryDelegateReply(ctx, {
+            recipientId: m.id,
+            projectId: node.projectId,
+            senderName: authorName,
+            questionText: body.data.text,
+            sourceLabel: `Canvas card "${node.title}"`,
+          });
+          if (!reply) return;
+          const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
+          if (!latest) return;
+          await commit(ctx, [
+            upsert('nodes', {
+              ...latest,
+              comments: [...latest.comments, { id: uid('cm'), authorId: 'agent', authorName: `${m.name}'s AI`, text: reply.text }],
+            }),
+          ]);
+        });
+      }
+    }
+
+    if (aiTag && pendingId && runner) {
+      background(ctx, 'Canvas card AI comment', async () => {
+        let replyText = '';
+        try {
+          const res = await ctx.runners.run({
+            runnerId: targetModel,
+            accountId: body.data.accountId,
+            system: await projectContext(ctx.store, node.projectId, { maxChars: 8_000 }),
+            prompt: `You are replying in the comments of a Canvas card.\nCard title: ${node.title}\nCard type: ${node.kind}\nCard notes:\n${node.note}\n\nComments so far:\n${[...node.comments, comment].map((cm) => `${cm.authorName}: ${cm.text}`).join('\n')}\n\nReply directly, concisely, and helpfully to ${authorName}'s latest comment.`,
+            fallback: () => 'Connect an AI account in Setup guide or Settings -> AI accounts for live model replies on canvas cards.',
+          });
+          replyText = tidyCopy(res.text).slice(0, 3000) || 'No reply generated.';
+        } catch (e) {
+          replyText = `Could not reply: ${(e as Error).message.slice(0, 200)}`;
+        }
+        const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
+        if (!latest) return;
+        const updated = latest.comments.map((cm) => (cm.id === pendingId ? { ...cm, text: replyText } : cm));
+        await commit(ctx, [upsert('nodes', { ...latest, comments: updated })]);
+      });
+    }
+
+    return c.json({ changes });
+  });
+
+  /** Add a card the AI suggested in Room chat. Keeps `suggestedCard` so if deleted, you can add it again! */
   app.post('/canvas/room/:messageId/add-card', async (c) => {
     const msg = (await ctx.store.get('roomMessages', c.req.param('messageId'))) as CanvasRoomMessage | undefined;
     if (!msg?.suggestedCard) return c.json({ error: 'No card to add' }, 404);
     const origin = c.req.header('x-strata-client');
-    const { suggestedCard: card, ...plain } = msg;
+    const card = msg.suggestedCard;
     if (card.kind !== 'note') {
       const gen = await startGeneration(
         ctx,
@@ -330,7 +493,7 @@ export function canvasRoutes(ctx: AppContext) {
         { boardId: msg.boardId, prompt: `${card.title}. ${card.note}`, kind: card.kind, modelId: msg.modelId ?? 'claude-opus', authorName: 'Teammate', fromRoom: true },
         origin
       );
-      const changes = await commit(ctx, [upsert('roomMessages', { ...plain, createdNodeId: gen.node.id })], origin);
+      const changes = await commit(ctx, [upsert('roomMessages', { ...msg, createdNodeId: gen.node.id })], origin);
       return c.json({ node: gen.node, changes: [...gen.changes, ...changes] });
     }
     const nodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === msg.boardId);
@@ -351,7 +514,7 @@ export function canvasRoutes(ctx: AppContext) {
       milestone: project?.milestones[0] ?? '',
       comments: [],
     };
-    const changes = await commit(ctx, [upsert('nodes', node), upsert('roomMessages', { ...plain, createdNodeId: node.id })], origin);
+    const changes = await commit(ctx, [upsert('nodes', node), upsert('roomMessages', { ...msg, createdNodeId: node.id })], origin);
     return c.json({ node, changes });
   });
 

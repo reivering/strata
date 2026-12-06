@@ -22,6 +22,8 @@ export interface RunRequest {
   fallback?: () => string;
   /** Whose AI accounts to try first. Defaults to the person making the request. */
   memberId?: string;
+  /** Optional explicit AI account id (or 'machine' for this computer's default CLI) to try first. */
+  accountId?: string;
   /** Optional reasoning effort override; falls back to the provider's saved preference. */
   reasoning?: ReasoningEffort;
 }
@@ -142,16 +144,30 @@ export class Orchestrator {
   }
 
   /** The person's own accounts, then shared accounts, then the default sign-in. */
-  private async attempts(runnerId: AgentModelId, memberId?: string): Promise<Attempt[]> {
+  private async attempts(runnerId: AgentModelId, memberId?: string, preferredAccountId?: string): Promise<Attempt[]> {
     if (this.config.runnerMode === 'local') return [{ backend: 'local' }];
     const provider = providerOf(runnerId);
     const out: Attempt[] = [];
-    for (const a of (await this.accounts?.usable(provider, memberId ?? actingMember.getStore())) ?? []) {
+    const usable = (await this.accounts?.usable(provider, memberId ?? actingMember.getStore())) ?? [];
+    if (preferredAccountId && preferredAccountId !== 'machine') {
+      const picked = usable.find((a) => a.id === preferredAccountId);
+      if (picked) {
+        const at = await this.attemptFor(picked);
+        if (at) out.push(at);
+      }
+    }
+    const def = await this.backendFor(runnerId);
+    if (preferredAccountId === 'machine' && def !== 'local') {
+      out.push({ backend: def });
+    }
+    for (const a of usable) {
+      if (a.id === preferredAccountId) continue;
       const at = await this.attemptFor(a);
       if (at) out.push(at);
     }
-    const def = await this.backendFor(runnerId);
-    if (def !== 'local' && (!this.accounts?.defaultLimitedUntil(provider) || !out.length)) out.push({ backend: def });
+    if (preferredAccountId !== 'machine' && def !== 'local' && (!this.accounts?.defaultLimitedUntil(provider) || !out.length)) {
+      out.push({ backend: def });
+    }
     return out.length ? out : [{ backend: 'local' }];
   }
 
@@ -275,7 +291,7 @@ export class Orchestrator {
   async run(req: RunRequest): Promise<RunResult> {
     const fullPrompt = req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
     const provider = providerOf(req.runnerId);
-    const attempts = await this.attempts(req.runnerId, req.memberId);
+    const attempts = await this.attempts(req.runnerId, req.memberId, req.accountId);
     let text = '';
     const push = (d: string) => {
       text += d;
@@ -283,6 +299,7 @@ export class Orchestrator {
     };
     let lastError = '';
     for (let i = 0; i < attempts.length; i++) {
+      if (req.signal?.aborted) return { text, backend: attempts[i].backend, error: 'Cancelled' };
       const at = attempts[i];
       let error: string | undefined;
       try {

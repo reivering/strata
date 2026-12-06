@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { accessApi, type AccessSession } from '../../lib/access';
 import { ApiError } from '../../lib/api';
 import { LogoMark } from '../LogoMark';
+import { AccountsPanel } from '../AccountsPanel';
 
 type Route = { kind: 'app' } | { kind: 'invite'; token: string } | { kind: 'claim'; code: string };
 
@@ -203,11 +204,55 @@ export function JoinPage({ token, onDone }: { token: string; onDone: () => Promi
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => accessApi.join({ token, name, email, password }), onDone);
+  const [joined, setJoined] = useState(false);
+  const { busy, error, submit } = useSubmit(
+    () => accessApi.join({ token, name, email, password }),
+    () => setJoined(true)
+  );
 
   useEffect(() => {
     accessApi.inviteInfo(token).then(setInfo, () => setInfo({ valid: false }));
   }, [token]);
+
+  if (joined) {
+    const first = name.trim().split(/\s+/)[0] || 'You';
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
+        <div className="w-full max-w-[540px] space-y-6">
+          <div className="flex items-center gap-2.5">
+            <LogoMark />
+            <span className="text-[14px] font-semibold text-primary">Strata</span>
+          </div>
+          <div>
+            <h1 className="text-[20px] font-semibold text-primary">Connect your AI accounts (optional)</h1>
+            <p className="text-[13px] text-secondary mt-1.5 leading-relaxed">
+              Welcome, {first}. You can sign in with your own ChatGPT, Claude, or Gemini account so your runs use your login (and switch between logins anytime on Canvas) — or skip and use the team’s shared AI.
+            </p>
+          </div>
+          <div className="p-4 rounded-[12px] bg-surface border border-hairline max-h-[55vh] overflow-y-auto">
+            <AccountsPanel isTeam isOwner={false} memberNames={{}} defaultName={first} />
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void onDone()}
+              className="h-9 px-4 rounded-[8px] border border-hairline text-[13px] text-secondary hover:text-primary cursor-pointer"
+            >
+              Skip for now
+            </button>
+            <button
+              type="button"
+              onClick={() => void onDone()}
+              className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Enter workspace</span>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!info) return <div className="h-screen bg-canvas" />;
   if (!info.valid) {

@@ -13,6 +13,8 @@ export interface GenerateInput {
   kind: CanvasNodeKind;
   format?: GeneratedFileFormat;
   modelId: AgentModelId;
+  accountId?: string;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedArtifact {
@@ -138,6 +140,8 @@ export async function generateArtifact(ctx: AppContext, input: GenerateInput, pr
   };
   const res = await ctx.runners.run({
     runnerId: input.modelId,
+    accountId: input.accountId,
+    signal: input.signal,
     system,
     prompt: `${INSTRUCTIONS[key]}\n\nRequest: ${input.prompt}`,
     fallback,
