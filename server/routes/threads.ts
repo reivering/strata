@@ -69,12 +69,12 @@ async function patchMessage(ctx: AppContext, threadId: string, messageId: string
   const t = (await ctx.store.get('threads', threadId)) as ThreadRow | undefined;
   if (!t) return;
   const messages = t.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m));
-  await commit(ctx, [upsert('threads', { ...t, ...threadPatch, messages, updatedAt: 'Just now' })]);
+  await commit(ctx, [upsert('threads', { ...t, ...threadPatch, messages, updatedAt: new Date().toISOString() })]);
 }
 
 async function appendMessages(ctx: AppContext, threadId: string, msgs: ChatMessage[], threadPatch: Partial<ThreadRow> = {}, origin?: string) {
   const t = (await ctx.store.get('threads', threadId)) as ThreadRow;
-  return commit(ctx, [upsert('threads', { ...t, ...threadPatch, updatedAt: 'Just now', messages: [...t.messages, ...msgs] })], origin);
+  return commit(ctx, [upsert('threads', { ...t, ...threadPatch, updatedAt: new Date().toISOString(), messages: [...t.messages, ...msgs] })], origin);
 }
 
 function transcript(thread: AgentThread, max = 12): string {
@@ -278,7 +278,7 @@ export async function answerQuestion(
         upsert('contextDocs', {
           ...doc,
           suggestions: [
-            { id: uid('sug'), author: opts.byAi ? `${name}'s AI` : name, createdAt: 'Just now', beforeText: '', afterText: option ? option.summary : freeText!, reason: `Answered in Agents thread: ${q.prompt}`, status: 'pending' },
+            { id: uid('sug'), author: opts.byAi ? `${name}'s AI` : name, createdAt: new Date().toISOString(), beforeText: '', afterText: option ? option.summary : freeText!, reason: `Answered in Agents thread: ${q.prompt}`, status: 'pending' },
             ...doc.suggestions,
           ],
         })
@@ -298,10 +298,10 @@ export async function answerQuestion(
     id: uid('m'),
     role: 'human',
     senderName: opts.byAi ? `${name}'s AI` : name,
-    timestamp: 'Just now',
+    timestamp: new Date().toISOString(),
     text: opts.byAi ? `AI answer for ${name}: ${ruling}` : `${name} answered: ${ruling}`,
   };
-  out.push(upsert('threads', { ...thread, status: 'active', updatedAt: 'Just now', messages: [...thread.messages.map((m) => (m.id === msg!.id ? { ...m, question: resolved } : m)), said] }));
+  out.push(upsert('threads', { ...thread, status: 'active', updatedAt: new Date().toISOString(), messages: [...thread.messages.map((m) => (m.id === msg!.id ? { ...m, question: resolved } : m)), said] }));
   const changes = await commit(ctx, out, opts.origin);
   changes.push(...(await closeItems(ctx, (i) => i.kind === 'question' && i.messageId === opts.messageId, opts.actorId)));
 
@@ -377,7 +377,7 @@ export async function resumeAgent(ctx: AppContext, opts: { threadId?: string; ta
     role: 'agent',
     senderName: (await ctx.runners.runner(full.runnerId)).name,
     runnerId: full.runnerId,
-    timestamp: 'Just now',
+    timestamp: new Date().toISOString(),
     text: '',
     streaming: true,
     linkedTaskId: taskId,
@@ -548,9 +548,9 @@ export function threadRoutes(ctx: AppContext) {
       runnerId: body.data.runnerId,
       ...(body.data.reasoning ? { reasoning: body.data.reasoning } : {}),
       status: 'active',
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [
-        { id: uid('m'), role: 'agent', senderName: runner.name, runnerId: runner.id, timestamp: 'Just now', text: `Connected to ${project.name} Context, Blueprints, Files and Tasks. What should we build next?` },
+        { id: uid('m'), role: 'agent', senderName: runner.name, runnerId: runner.id, timestamp: new Date().toISOString(), text: `Connected to ${project.name} Context, Blueprints, Files and Tasks. What should we build next?` },
       ],
     };
     const changes = await commit(ctx, [upsert('threads', thread)], c.req.header('x-strata-client'));
@@ -653,7 +653,7 @@ export function threadRoutes(ctx: AppContext) {
       role: 'human',
       senderName: body.data.author.name,
       senderHandle: body.data.author.handle,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: body.data.text.trim(),
       ...(attachments ? { attachments } : {}),
     };
@@ -662,7 +662,7 @@ export function threadRoutes(ctx: AppContext) {
       role: 'agent',
       senderName: body.data.model ? modelLabel(body.data.model) : (await ctx.runners.runner(runner)).name,
       runnerId: runner,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: '',
       streaming: true,
       linkedTaskId: effectiveTaskId,
@@ -720,13 +720,13 @@ export function threadRoutes(ctx: AppContext) {
       role: 'agent',
       senderName: (await ctx.runners.runner(next)).name,
       runnerId: next,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: '',
       streaming: true,
       linkedTaskId: thread.linkedTaskId,
     };
     const messages = [...thread.messages.map((m) => (m.quotaWarning ? { ...m, quotaWarning: { ...m.quotaWarning, handedOffTo: next } } : m)), agent];
-    out.push(upsert('threads', { ...thread, runnerId: next, updatedAt: 'Just now', messages }));
+    out.push(upsert('threads', { ...thread, runnerId: next, updatedAt: new Date().toISOString(), messages }));
     if (thread.linkedTaskId) {
       const task = (await ctx.store.get('tasks', thread.linkedTaskId)) as TaskItem | undefined;
       if (task) {
@@ -782,7 +782,7 @@ export function threadRoutes(ctx: AppContext) {
       linkedTaskId: task.id,
       branch,
       status: 'active',
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [],
     };
     const me = await actorId(ctx, c, body.data.author.memberId);
@@ -796,7 +796,7 @@ export function threadRoutes(ctx: AppContext) {
       role: 'agent',
       senderName: body.data.model ? modelLabel(body.data.model) : (await ctx.runners.runner(runner)).name,
       runnerId: runner,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: `Started working on ${task.id}: "${task.title}". Reading linked Context and Blueprints now.`,
       streaming: true,
       linkedTaskId: task.id,
@@ -831,12 +831,12 @@ export function threadRoutes(ctx: AppContext) {
     if (!thread) {
       const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
       if (!project) return c.json({ error: 'Project not found' }, 404);
-      thread = { id: uid('th'), projectId, title: 'Blueprint questions', runnerId: 'claude-opus', status: 'active', updatedAt: 'Just now', messages: [] };
+      thread = { id: uid('th'), projectId, title: 'Blueprint questions', runnerId: 'claude-opus', status: 'active', updatedAt: new Date().toISOString(), messages: [] };
       changes.push(...(await commit(ctx, [upsert('threads', thread)], origin)));
     }
     const text = body.data.focus ? `About ${body.data.focus}: ${body.data.question}` : body.data.question;
-    const human: ChatMessage = { id: uid('m'), role: 'human', senderName: body.data.author.name, senderHandle: body.data.author.handle, timestamp: 'Just now', text };
-    const agent: ChatMessage = { id: uid('m'), role: 'agent', senderName: (await ctx.runners.runner(thread.runnerId)).name, runnerId: thread.runnerId, timestamp: 'Just now', text: '', streaming: true };
+    const human: ChatMessage = { id: uid('m'), role: 'human', senderName: body.data.author.name, senderHandle: body.data.author.handle, timestamp: new Date().toISOString(), text };
+    const agent: ChatMessage = { id: uid('m'), role: 'agent', senderName: (await ctx.runners.runner(thread.runnerId)).name, runnerId: thread.runnerId, timestamp: new Date().toISOString(), text: '', streaming: true };
     changes.push(...(await appendMessages(ctx, thread.id, [human, agent], {}, origin)));
     streamReply(ctx, {
       threadId: thread.id,

@@ -87,7 +87,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
     changes.push(upsert('edges', edge));
   }
   if (!input.fromRoom) {
-    const msg: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: input.authorName, senderType: 'human', timestamp: 'Just now', text: prompt };
+    const msg: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: input.authorName, senderType: 'human', timestamp: new Date().toISOString(), text: prompt };
     changes.push(upsert('roomMessages', msg));
   }
   const out = await commit(ctx, changes, origin);
@@ -128,7 +128,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
       senderName: runner.name,
       senderType: 'agent',
       modelId: input.modelId,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text:
         done.status === 'error'
           ? `Could not generate "${node.title}". ${done.note}`
@@ -163,7 +163,7 @@ export async function replyInRoom(
     senderName: runner.name,
     senderType: 'agent',
     modelId,
-    timestamp: 'Just now',
+    timestamp: new Date().toISOString(),
     text: '',
     status: 'thinking',
   };
@@ -257,7 +257,7 @@ export function canvasRoutes(ctx: AppContext) {
       if (!parsed.data.kind && inferIntent(parsed.data.prompt).action === 'answer') {
         const board = (await ctx.store.get('boards', parsed.data.boardId)) as CanvasBoard | undefined;
         if (!board || board.projectId !== projectId) return c.json({ error: 'Board not found' }, 404);
-        const ask: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: parsed.data.authorName, senderType: 'human', timestamp: 'Just now', text: parsed.data.prompt.replace(/^@ai\s*/i, '') };
+        const ask: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: parsed.data.authorName, senderType: 'human', timestamp: new Date().toISOString(), text: parsed.data.prompt.replace(/^@ai\s*/i, '') };
         const changes = await commit(ctx, [upsert('roomMessages', ask)], origin);
         const r = await replyInRoom(ctx, projectId, board.id, parsed.data.modelId, origin, parsed.data.accountId);
         return c.json({ answered: true, changes: [...changes, ...r.changes] });
@@ -302,7 +302,7 @@ export function canvasRoutes(ctx: AppContext) {
       boardId: board.id,
       senderName: body.data.senderName,
       senderType: 'human',
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: body.data.text,
       ...(body.data.replyTo ? { replyTo: body.data.replyTo } : {}),
       ...(body.data.attachments?.length ? { attachments: body.data.attachments } : {}),
@@ -347,7 +347,7 @@ export function canvasRoutes(ctx: AppContext) {
             boardId: board.id,
             senderName: `${m.name}'s AI`,
             senderType: 'agent',
-            timestamp: 'Just now',
+            timestamp: new Date().toISOString(),
             text: reply.text,
           };
           await commit(ctx, [upsert('roomMessages', aiMsg)]);
@@ -604,7 +604,7 @@ IMPORTANT:
       name: node.fileMeta.filename,
       kind: kindFor(node.fileMeta.filename),
       sizeLabel: node.fileMeta.sizeLabel,
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       updatedBy: (await ctx.runners.runner(node.generatedByModel ?? 'claude-opus')).name ?? updatedBy ?? 'Agent',
       syncState: mirrored ? 'syncing' : 'local',
       previewText: previewFor(node.fileMeta.filename, data) ?? `${node.title}\n\n${node.fileMeta.excerpt}`,
@@ -646,7 +646,7 @@ IMPORTANT:
       name: filename,
       kind: kindFor(filename),
       sizeLabel: `${Math.max(1, Math.round(data.length / 1024))} KB`,
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       updatedBy: body.data.updatedBy || 'Teammate',
       syncState: mirrored ? 'syncing' : 'local',
       previewText: previewFor(filename, data) ?? filename,

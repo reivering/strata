@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, X, MessageSquare, Download, Save } from 'lucide-react';
 import { ContextDoc, Member } from '../../types/strata';
 import { MentionInput } from '../MentionInput';
+import { formatExactTime, formatRelativeTime, parseIsoTimestamp } from '../../lib/time';
 
 interface ContextViewProps {
   docs: ContextDoc[];
@@ -50,9 +51,9 @@ export const ContextView: React.FC<ContextViewProps> = ({
     .sort((a, b) => {
       if (navOrder === 'A-Z') return a.title.localeCompare(b.title);
       if (navOrder === 'Recent') {
-        const aRecent = /just now/i.test(a.updatedAt) ? 1 : 0;
-        const bRecent = /just now/i.test(b.updatedAt) ? 1 : 0;
-        if (bRecent !== aRecent) return bRecent - aRecent;
+        const aMs = parseIsoTimestamp(a.updatedAt) ?? (/just now/i.test(a.updatedAt) ? Date.now() : 0);
+        const bMs = parseIsoTimestamp(b.updatedAt) ?? (/just now/i.test(b.updatedAt) ? Date.now() : 0);
+        if (bMs !== aMs) return bMs - aMs;
         return b.updatedAt.localeCompare(a.updatedAt);
       }
       return 0;
@@ -242,7 +243,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
           <>
             <div className="min-h-11 px-6 max-md:px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 flex-wrap shrink-0">
               <div className="text-[12px] text-muted truncate">
-                Updated {active.updatedAt} by {active.updatedBy}
+                Updated {formatRelativeTime(active.updatedAt)} by {active.updatedBy}
                 {dirty && <span className="ml-2 text-primary font-medium">· Unsaved changes</span>}
                 {!dirty && saveState === 'saved' && <span className="ml-2 text-secondary">· Saved</span>}
               </div>
@@ -403,7 +404,9 @@ export const ContextView: React.FC<ContextViewProps> = ({
               <div key={c.id} className="p-3 rounded-[8px] bg-surface border border-hairline space-y-1.5">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-medium text-primary">{c.author}</span>
-                  <span className="text-muted">{c.timestamp}</span>
+                  <span className="text-muted" title={formatExactTime(c.timestamp)}>
+                    {formatRelativeTime(c.timestamp)}
+                  </span>
                 </div>
                 {c.quote && <div className="text-[12px] text-muted border-l-2 border-strong pl-2">{c.quote}</div>}
                 <div className="text-[12.5px] text-secondary leading-relaxed">{c.body}</div>

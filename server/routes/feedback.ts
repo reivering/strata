@@ -24,7 +24,7 @@ export function feedbackApi(ctx: AppContext) {
     if (!row) return c.json({ error: 'Invalid reporting key' }, 401);
     const body = z.object({ content: z.string().min(1).max(10_000), reporter: z.string().max(120).default('API'), quote: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'content is required' }, 400);
-    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: row.projectId, reporter: body.data.reporter, createdAt: 'Just now', status: 'To process', content: body.data.content, quote: body.data.quote };
+    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: row.projectId, reporter: body.data.reporter, createdAt: new Date().toISOString(), status: 'To process', content: body.data.content, quote: body.data.quote };
     await commit(ctx, [upsert('feedback', item)]);
     return c.json({ id: item.id }, 201);
   });
@@ -49,7 +49,7 @@ export function feedbackRoutes(ctx: AppContext) {
   app.post('/feedback', async (c) => {
     const body = z.object({ projectId: z.string(), reporter: z.string().min(1).max(120), content: z.string().min(1).max(10_000) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid feedback' }, 400);
-    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: body.data.projectId, reporter: body.data.reporter, createdAt: 'Just now', status: 'To process', content: body.data.content };
+    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: body.data.projectId, reporter: body.data.reporter, createdAt: new Date().toISOString(), status: 'To process', content: body.data.content };
     return c.json({ item, changes: await commit(ctx, [upsert('feedback', item)], c.req.header('x-strata-client')) });
   });
 

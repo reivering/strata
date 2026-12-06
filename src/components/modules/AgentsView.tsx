@@ -27,6 +27,7 @@ import {
   ModuleId,
 } from '../../types/strata';
 import { RichText } from '../RichText';
+import { formatExactTime, formatRelativeTime, useRelativeTimeTick } from '../../lib/time';
 
 interface AgentChatPaneProps {
   thread: AgentThread;
@@ -76,6 +77,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   const [attachError, setAttachError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const now = useRelativeTimeTick();
 
   const attachFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter((f) => f.size > 0);
@@ -233,7 +235,9 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                     {msg.senderHandle && <span className="text-muted font-normal">{msg.senderHandle}</span>}
                     {msg.simulated && <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-subtle text-muted font-normal">Simulated (local)</span>}
                   </span>
-                  <span className="text-muted">{msg.timestamp}</span>
+                  <span className="text-muted shrink-0" title={formatExactTime(msg.timestamp, msg.id)}>
+                    {formatRelativeTime(msg.timestamp, now, msg.id)}
+                  </span>
                 </div>
 
                 <div
@@ -367,21 +371,21 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
             className="w-full bg-transparent text-[13.5px] text-primary placeholder:text-muted outline-none resize-none leading-relaxed"
           />
 
-          <div className="flex items-center justify-between gap-2 relative">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 relative">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <button
                 type="button"
                 disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach images or files"
-                className="w-7 h-7 rounded-[6px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer disabled:opacity-40"
+                className="w-7 h-7 rounded-[6px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
               >
                 <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
               <ModelMenu
                 value={thread.runnerId}
                 align="left"
-                showStatus
+                showStatus={!compact}
                 runners={runners}
                 onChange={(m) => m !== thread.runnerId && onChangeThreadRunner(thread.id, m)}
               />
@@ -389,7 +393,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
               <button
                 type="button"
                 onClick={() => setDispatchMode((v) => !v)}
-                className={`h-7 px-2.5 rounded-[6px] border text-[12px] transition-colors cursor-pointer ${
+                className={`h-7 px-2.5 rounded-[6px] border text-[12px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   dispatchMode
                     ? 'bg-accent-soft border-[var(--accent)] text-primary'
                     : 'bg-transparent border-hairline text-muted hover:text-primary'
@@ -399,15 +403,15 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="hidden sm:inline text-[11px] text-muted">
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              <span className="hidden lg:inline text-[11px] text-muted whitespace-nowrap">
                 {uploading ? 'Uploading...' : sending ? 'Sending...' : `Sending as ${currentUser.name}`}
               </span>
               <button
                 type="submit"
                 aria-label="Send message to agent"
                 disabled={(!input.trim() && !pendingAttachments.length) || uploading || sending}
-                className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
+                className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-35"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
               </button>
@@ -458,6 +462,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   onAnswerQuestion,
   onNavigate,
 }) => {
+  const now = useRelativeTimeTick();
   const activeThread = threads.find((t) => t.id === activeThreadId) || threads[0];
 
   return (
@@ -503,8 +508,10 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                   ) : null}
                 </div>
                 <div className="flex items-center justify-between mt-1 text-[11.5px] text-muted">
-                  <span>{runner?.name}</span>
-                  <span>{isRunning ? 'Working...' : th.updatedAt}</span>
+                  <span className="truncate">{runner?.name}</span>
+                  <span className="shrink-0" title={formatExactTime(th.updatedAt, th.messages[th.messages.length - 1]?.id ?? th.id)}>
+                    {isRunning ? 'Working...' : formatRelativeTime(th.updatedAt, now, th.messages[th.messages.length - 1]?.id ?? th.id)}
+                  </span>
                 </div>
               </button>
             );

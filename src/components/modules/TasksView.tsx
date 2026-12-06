@@ -3,6 +3,7 @@ import { MentionInput } from '../MentionInput';
 import { DiffDrawer } from '../DiffDrawer';
 import { PreviewPanel } from '../PreviewPanel';
 import { post } from '../../lib/api';
+import { formatExactTime, formatRelativeTime } from '../../lib/time';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Kanban,
@@ -1031,7 +1032,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <div key={c.id} className="p-3 rounded-[8px] bg-surface border border-hairline space-y-1">
                         <div className="flex items-center justify-between text-[12px]">
                           <span className="font-medium text-primary">{author?.name || c.authorId}</span>
-                          <span className="text-muted">{c.timestamp}</span>
+                          <span className="text-muted" title={formatExactTime(c.timestamp, c.id)}>
+                            {formatRelativeTime(c.timestamp, undefined, c.id)}
+                          </span>
                         </div>
                         <p className="text-[12.5px] text-secondary leading-relaxed">{c.body}</p>
                       </div>

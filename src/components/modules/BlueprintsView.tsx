@@ -133,6 +133,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
           ) : (
             <>
               <iframe
+                key={project.floorplanUrl ?? project.floorplanSlug}
                 ref={iframeRef}
                 title={`${project.name} Floorplan`}
                 src={`${project.floorplanUrl ?? `/floorplan/${project.floorplanSlug}/index.html`}#tour=0&ask=host`}

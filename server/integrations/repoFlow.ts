@@ -1,7 +1,9 @@
 /* Shared Git + GitHub lifecycle: real project repos, worktrees, auto-commit/PR, merge & two-way PR sync. */
+import fs from 'node:fs';
 import type { AgentThread, Change, ChatMessage, Project, TaskComment, TaskItem } from '../../src/types/strata';
-import { commit, type AppContext } from '../context';
+import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
+import { compileRepo } from '../floorplan/compiler';
 import { allMembers, closeItems, inboxItem, memberName, notify, ownerMemberId, projectLeadId, recipientFor } from '../inbox';
 import {
   baseBranch,
@@ -18,6 +20,7 @@ import {
   pushBranch,
   readPrTemplate,
   removeWorktree,
+  syncBaseFromOrigin,
   type BranchDiff,
   type GitAuthor,
 } from '../runners/worktrees';
@@ -25,6 +28,50 @@ import { uid } from '../util';
 import { GitHubClient, parseRepo } from './github';
 
 type ThreadRow = AgentThread & { worktreePath?: string };
+
+const floorplanRunning = new Set<string>();
+
+/** Re-scan the project's real repository with Floorplan in the background after any merge into base. */
+export function refreshProjectFloorplan(ctx: AppContext, project?: Project): void {
+  if (!project?.repoPath) return;
+  if (floorplanRunning.has(project.id)) return;
+  const slug = project.floorplanSlug || project.id;
+  floorplanRunning.add(project.id);
+  background(ctx, 'Floorplan rescan after merge', async () => {
+    try {
+      const latest = ((await ctx.store.get('projects', project.id)) as Project | undefined) ?? project;
+      if (!latest.repoPath || !fs.existsSync(latest.repoPath)) return;
+      const res = await compileRepo({
+        root: ctx.config.root,
+        dataDir: ctx.config.dataDir,
+        slug: latest.floorplanSlug || slug,
+        repoPath: latest.repoPath,
+        name: latest.name,
+        summary: latest.summary || `${latest.name} repository`,
+      });
+      if (!res.ok || !res.url) return;
+      const versionedUrl = `${res.url}?v=${Date.now()}`;
+      const out: Change[] = [
+        upsert('projects', { ...latest, floorplanSlug: res.slug, floorplanUrl: versionedUrl }),
+      ];
+      const bps = (await ctx.store.all('blueprints')).filter((b) => b.projectId === latest.id);
+      if (bps[0]) {
+        out.push(
+          upsert('blueprints', {
+            ...bps[0],
+            updatedAt: new Date().toISOString(),
+            ...(res.files.length ? { files: res.files.slice(0, 12) } : {}),
+          })
+        );
+      }
+      await commit(ctx, out);
+    } catch {
+      /* non-fatal background rescan */
+    } finally {
+      floorplanRunning.delete(project.id);
+    }
+  });
+}
 
 export const CONFLICT_RESUME_PROMPT =
   'The base branch moved. Merge it into your branch, fix the conflicts and run the tests.';
@@ -254,11 +301,11 @@ async function reportGitError(ctx: AppContext, task: TaskItem, thread: ThreadRow
       id: uid('m'),
       role: 'agent',
       senderName: 'Strata',
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: message,
       linkedTaskId: task.id,
     };
-    await commit(ctx, [upsert('threads', { ...latest, updatedAt: 'Just now', messages: [...latest.messages, errMsg] })]);
+    await commit(ctx, [upsert('threads', { ...latest, updatedAt: new Date().toISOString(), messages: [...latest.messages, errMsg] })]);
   }
   await notify(ctx, [
     inboxItem({
@@ -382,6 +429,9 @@ export async function approveTaskMerge(
 
     if (project?.repoPath) {
       await fetchOrigin(project.repoPath, token).catch(() => undefined);
+      if (project.repoManaged) {
+        await syncBaseFromOrigin(project.repoPath).catch(() => undefined);
+      }
     }
     if (thread?.worktreePath) {
       await removeWorktree(project?.repoPath, thread.worktreePath).catch(() => undefined);
@@ -389,7 +439,7 @@ export async function approveTaskMerge(
     const comment: TaskComment = {
       id: uid('cm'),
       authorId: opts.actorId,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       body: opts.note?.trim() ? `Approved and merged PR #${task.pr.number}: ${opts.note.trim()}` : `Approved and merged PR #${task.pr.number}.`,
     };
     const out: Change[] = [
@@ -419,6 +469,7 @@ export async function approveTaskMerge(
         ]))
       );
     }
+    refreshProjectFloorplan(ctx, project);
     return { ok: true, changes, note: `Merged ${repo.owner}/${repo.repo}#${task.pr.number} on GitHub.`, remote: true };
   }
 
@@ -441,7 +492,7 @@ export async function approveTaskMerge(
         const conflictComment: TaskComment = {
           id: uid('cm'),
           authorId: opts.actorId,
-          timestamp: 'Just now',
+          timestamp: new Date().toISOString(),
           body: 'Merge conflict with the base branch. Resumed the agent to resolve conflicts and re-run tests.',
         };
         const updatedTask: TaskItem = { ...task, status: 'In progress', comments: [...task.comments, conflictComment] };
@@ -469,7 +520,7 @@ export async function approveTaskMerge(
   const comment: TaskComment = {
     id: uid('cm'),
     authorId: opts.actorId,
-    timestamp: 'Just now',
+    timestamp: new Date().toISOString(),
     body: opts.note?.trim() ? `Approved: ${opts.note.trim()}` : 'Approved and merged.',
   };
   const out: Change[] = [
@@ -499,6 +550,7 @@ export async function approveTaskMerge(
       ]))
     );
   }
+  refreshProjectFloorplan(ctx, project);
   return { ok: true, changes, note: branch ? `Merged ${branch} into the project repository.` : 'Approved and marked done.', remote: false };
 }
 
@@ -553,7 +605,7 @@ export async function syncProjectPullRequests(
         id: uid('m'),
         role: 'human',
         senderName: rev.user,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text: `GitHub review (changes requested): ${body}`,
         linkedTaskId: t.id,
       });
@@ -579,7 +631,7 @@ export async function syncProjectPullRequests(
         id: uid('m'),
         role: 'human',
         senderName: rc.user,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text: `GitHub comment on ${loc}: ${rc.body}`,
         linkedTaskId: t.id,
       });
@@ -605,7 +657,7 @@ export async function syncProjectPullRequests(
         id: uid('m'),
         role: 'agent',
         senderName: 'Strata',
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text: `PR #${detail.number} was closed on GitHub without merging.`,
         linkedTaskId: t.id,
       });
@@ -614,7 +666,13 @@ export async function syncProjectPullRequests(
     // Merged outside Strata
     if (detail.merged && !t.pr?.merged) {
       await ctx.previews?.stopByTarget(t.id).catch(() => undefined);
-      if (project.repoPath) await fetchOrigin(project.repoPath, token).catch(() => undefined);
+      if (project.repoPath) {
+        await fetchOrigin(project.repoPath, token).catch(() => undefined);
+        if (project.repoManaged) {
+          await syncBaseFromOrigin(project.repoPath).catch(() => undefined);
+        }
+        refreshProjectFloorplan(ctx, project);
+      }
       if (thread?.worktreePath) {
         await removeWorktree(project.repoPath, thread.worktreePath).catch(() => undefined);
       }
@@ -650,7 +708,7 @@ export async function syncProjectPullRequests(
         upsert('threads', {
           ...thread,
           ...(detail.merged ? { worktreePath: undefined } : {}),
-          ...(newThreadMsgs.length ? { updatedAt: 'Just now', messages: [...thread.messages, ...newThreadMsgs] } : {}),
+          ...(newThreadMsgs.length ? { updatedAt: new Date().toISOString(), messages: [...thread.messages, ...newThreadMsgs] } : {}),
         })
       );
     }

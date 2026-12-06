@@ -42,7 +42,7 @@ export function inboxRoutes(ctx: AppContext) {
     const origin = c.req.header('x-strata-client');
     const { text, target } = body.data;
     const sender = await memberName(ctx, me);
-    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: text };
+    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: new Date().toISOString(), body: text };
     const next: TaskItem = { ...task, comments: [...task.comments, comment], sendTarget: target };
     const changes = await commit(ctx, [upsert('tasks', next)], origin);
     let agent: string | undefined;
@@ -98,7 +98,7 @@ export function inboxRoutes(ctx: AppContext) {
         if (!reply) return;
         const latest = (await ctx.store.get('tasks', task.id)) as TaskItem | undefined;
         if (!latest) return;
-        const aiComment: TaskComment = { id: uid('cm'), authorId: m.id, timestamp: 'Just now', body: `[${m.name}'s AI] ${reply.text}` };
+        const aiComment: TaskComment = { id: uid('cm'), authorId: m.id, timestamp: new Date().toISOString(), body: `[${m.name}'s AI] ${reply.text}` };
         await commit(ctx, [upsert('tasks', { ...latest, comments: [...latest.comments, aiComment] })]);
         await closeItems(ctx, (i) => i.kind === 'mention' && i.taskId === task.id && i.recipientId === m.id, m.id);
         await notify(ctx, [
@@ -171,7 +171,7 @@ export function inboxRoutes(ctx: AppContext) {
     }
     const name = await memberName(ctx, me);
     const note = body.data.note!.trim();
-    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Requested changes: ${note}` };
+    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: new Date().toISOString(), body: `Requested changes: ${note}` };
     const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'In progress', comments: [...task.comments, comment] })], origin);
     changes.push(...(await closeItems(ctx, (i) => i.kind === 'review' && i.taskId === task.id, me, origin)));
     if (task.assigneeId !== me) {
@@ -216,15 +216,15 @@ export function inboxRoutes(ctx: AppContext) {
         out.push(
           upsert('channels', {
             ...ch,
-            updatedAt: 'Just now',
-            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: 'Just now', text }],
+            updatedAt: new Date().toISOString(),
+            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: new Date().toISOString(), text }],
           })
         );
       }
     } else if (item.taskId) {
       const task = (await ctx.store.get('tasks', item.taskId)) as TaskItem | undefined;
       if (task) {
-        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: 'Just now', body: text }] }));
+        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: new Date().toISOString(), body: text }] }));
       }
     } else if (item.boardId) {
       const msg: CanvasRoomMessage = {
@@ -233,7 +233,7 @@ export function inboxRoutes(ctx: AppContext) {
         boardId: item.boardId,
         senderName: name,
         senderType: 'human',
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text,
       };
       out.push(upsert('roomMessages', msg));
@@ -294,10 +294,10 @@ export function inboxRoutes(ctx: AppContext) {
         out.push(
           upsert('threads', {
             ...thread,
-            updatedAt: 'Just now',
+            updatedAt: new Date().toISOString(),
             messages: [
               ...thread.messages,
-              { id: uid('m'), role: 'human' as const, senderName: name, timestamp: 'Just now', text: `Override of AI answer: ${overrideText}` },
+              { id: uid('m'), role: 'human' as const, senderName: name, timestamp: new Date().toISOString(), text: `Override of AI answer: ${overrideText}` },
             ],
           })
         );
@@ -309,8 +309,8 @@ export function inboxRoutes(ctx: AppContext) {
         out.push(
           upsert('channels', {
             ...ch,
-            updatedAt: 'Just now',
-            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: 'Just now', text: `Override of my AI's answer: ${overrideText}` }],
+            updatedAt: new Date().toISOString(),
+            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: new Date().toISOString(), text: `Override of my AI's answer: ${overrideText}` }],
           })
         );
       }
@@ -318,7 +318,7 @@ export function inboxRoutes(ctx: AppContext) {
     if (item.taskId) {
       const task = (await ctx.store.get('tasks', item.taskId)) as TaskItem | undefined;
       if (task) {
-        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Override of AI answer: ${overrideText}` }] }));
+        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: new Date().toISOString(), body: `Override of AI answer: ${overrideText}` }] }));
       }
     }
     const docs = (await ctx.store.all('contextDocs')).filter((d) => d.projectId === item.projectId);
@@ -328,7 +328,7 @@ export function inboxRoutes(ctx: AppContext) {
         upsert('contextDocs', {
           ...doc,
           suggestions: [
-            { id: uid('sug'), author: name, createdAt: 'Just now', beforeText: item.body ?? '', afterText: overrideText, reason: `Overrode AI delegate ruling: ${item.aiMeta?.questionPrompt ?? item.title}`, status: 'pending' as const },
+            { id: uid('sug'), author: name, createdAt: new Date().toISOString(), beforeText: item.body ?? '', afterText: overrideText, reason: `Overrode AI delegate ruling: ${item.aiMeta?.questionPrompt ?? item.title}`, status: 'pending' as const },
             ...doc.suggestions,
           ],
         })

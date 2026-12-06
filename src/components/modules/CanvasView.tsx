@@ -4,6 +4,7 @@ import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
 import { MessageAttachments, PendingAttachments } from '../ChatAttachments';
 import { confirmDialog } from '../../lib/confirm';
+import { formatExactTime, formatRelativeTime, useRelativeTimeTick } from '../../lib/time';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -336,6 +337,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
   const [glowId, setGlowId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<{ id: string; senderName: string; text: string } | null>(null);
+  const now = useRelativeTimeTick();
   // On narrow screens Room chat opens over the canvas, so it starts closed there.
   const [roomOpen, setRoomOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   const [roomWidth, setRoomWidth] = useState<number>(() => {
@@ -1459,7 +1461,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <span>Reply</span>
                       </button>
                     )}
-                    <span className="text-muted">{msg.timestamp}</span>
+                    <span className="text-muted" title={formatExactTime(msg.timestamp, msg.id)}>
+                      {formatRelativeTime(msg.timestamp, now, msg.id)}
+                    </span>
                   </div>
                 </div>
                 {msg.status === 'thinking' ? (

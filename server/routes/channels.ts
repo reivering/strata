@@ -37,7 +37,7 @@ async function patchChannelMessage(ctx: AppContext, channelId: string, messageId
   const ch = (await ctx.store.get('channels', channelId)) as HumanChannel | undefined;
   if (!ch) return;
   const messages = ch.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m));
-  await commit(ctx, [upsert('channels', { ...ch, messages, updatedAt: 'Just now' })]);
+  await commit(ctx, [upsert('channels', { ...ch, messages, updatedAt: new Date().toISOString() })]);
 }
 
 export function channelRoutes(ctx: AppContext) {
@@ -61,7 +61,7 @@ export function channelRoutes(ctx: AppContext) {
       projectId,
       name: slug,
       topic: body.data.topic || undefined,
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [],
     };
     const changes = await commit(ctx, [upsert('channels', channel)], c.req.header('x-strata-client'));
@@ -105,7 +105,7 @@ export function channelRoutes(ctx: AppContext) {
       senderId: me,
       senderName,
       senderHandle,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: body.data.text,
       ...(body.data.attachments?.length ? { attachments: body.data.attachments } : {}),
       ...(mentioned.length ? { mentions: mentioned.map((m) => m.id) } : {}),
@@ -121,7 +121,7 @@ export function channelRoutes(ctx: AppContext) {
         role: 'agent',
         senderName: runnerInfo.name,
         runnerId: summon,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text: '',
         streaming: true,
       };
@@ -130,7 +130,7 @@ export function channelRoutes(ctx: AppContext) {
 
     const updatedChannel: HumanChannel = {
       ...ch,
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [...ch.messages, ...appended],
     };
     const changes = await commit(ctx, [upsert('channels', updatedChannel)], origin);
@@ -173,10 +173,10 @@ export function channelRoutes(ctx: AppContext) {
             role: 'agent',
             senderName: `${m.name}'s AI (${reply.delegateModel})`,
             byDelegateFor: m.name,
-            timestamp: 'Just now',
+            timestamp: new Date().toISOString(),
             text: reply.text,
           };
-          await commit(ctx, [upsert('channels', { ...latest, updatedAt: 'Just now', messages: [...latest.messages, delegateMsg] })]);
+          await commit(ctx, [upsert('channels', { ...latest, updatedAt: new Date().toISOString(), messages: [...latest.messages, delegateMsg] })]);
           await notify(ctx, [
             inboxItem({
               projectId: ch.projectId,
@@ -306,7 +306,7 @@ export function channelRoutes(ctx: AppContext) {
           projectId: ch.projectId,
           section: 'Product Overview',
           title: `Decisions from #${ch.name}`,
-          updatedAt: 'Just now',
+          updatedAt: new Date().toISOString(),
           updatedBy: senderName,
           summary: `Team decisions recorded from #${ch.name}.`,
           blocks: [{ heading: `#${ch.name}`, body: body.data.instruction }],
@@ -316,12 +316,12 @@ export function channelRoutes(ctx: AppContext) {
       } else {
         doc = {
           ...doc,
-          updatedAt: 'Just now',
+          updatedAt: new Date().toISOString(),
           suggestions: [
             {
               id: uid('sug'),
               author: senderName,
-              createdAt: 'Just now',
+              createdAt: new Date().toISOString(),
               beforeText: '',
               afterText: body.data.instruction,
               reason: `Decision from Humans #${ch.name}`,
@@ -335,13 +335,13 @@ export function channelRoutes(ctx: AppContext) {
         id: uid('hm'),
         role: 'agent',
         senderName: 'Strata',
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         text: `Proposed a tracked Context update on "${doc.title}": ${body.data.instruction}`,
         linkedContextId: doc.id,
       };
       const changes = await commit(
         ctx,
-        [upsert('contextDocs', doc), upsert('channels', { ...ch, updatedAt: 'Just now', messages: [...ch.messages, noteMsg] })],
+        [upsert('contextDocs', doc), upsert('channels', { ...ch, updatedAt: new Date().toISOString(), messages: [...ch.messages, noteMsg] })],
         origin
       );
       return c.json({ changes, contextId: doc.id });
@@ -383,14 +383,14 @@ export function channelRoutes(ctx: AppContext) {
       branch: wt.branch,
       worktreePath: wt.path,
       status: 'active',
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [
         {
           id: agentMsgId,
           role: 'agent',
           senderName: runnerInfo.name,
           runnerId: body.data.runnerId,
-          timestamp: 'Just now',
+          timestamp: new Date().toISOString(),
           text: `Dispatched from #${ch.name} for ${taskId}.`,
           streaming: true,
           linkedTaskId: taskId,
@@ -402,13 +402,13 @@ export function channelRoutes(ctx: AppContext) {
       role: 'agent',
       senderName: runnerInfo.name,
       runnerId: body.data.runnerId,
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       text: `Dispatched ${taskId} ("${title}") on branch ${wt.branch} based on this discussion.`,
       linkedTaskId: taskId,
     };
     const changes = await commit(
       ctx,
-      [upsert('tasks', task), upsert('threads', thread), upsert('channels', { ...ch, updatedAt: 'Just now', messages: [...ch.messages, channelNote] })],
+      [upsert('tasks', task), upsert('threads', thread), upsert('channels', { ...ch, updatedAt: new Date().toISOString(), messages: [...ch.messages, channelNote] })],
       origin
     );
     streamReply(ctx, {

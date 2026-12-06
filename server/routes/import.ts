@@ -69,7 +69,7 @@ export function bundleChanges(
       projectId,
       section: 'Product Overview',
       title: 'Migrated chat context',
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       updatedBy: author,
       summary: bundle.summary ?? 'Rulings, conventions and open work migrated from an existing Claude or Codex session.',
       blocks,
@@ -116,7 +116,7 @@ export function bundleChanges(
           role: 'agent' as const,
           senderName: runnerName,
           runnerId: 'claude-opus' as const,
-          timestamp: 'Just now',
+          timestamp: new Date().toISOString(),
           text: `Migrated open question${q.owner ? ` (owner: ${q.owner})` : ''}:`,
           question: {
             id: uid('q'),
@@ -144,14 +144,14 @@ export function bundleChanges(
       title: 'Migrated open questions',
       runnerId: 'claude-opus',
       status: bundle.openQuestions.length ? 'waiting-input' : 'active',
-      updatedAt: 'Just now',
+      updatedAt: new Date().toISOString(),
       messages: [
         {
           id: uid('m'),
           role: 'agent',
           senderName: runnerName,
           runnerId: 'claude-opus',
-          timestamp: 'Just now',
+          timestamp: new Date().toISOString(),
           text: [
             'Imported from your previous session.',
             bundle.openQuestions.length ? `\nOpen questions:\n${bundle.openQuestions.map((q) => `- ${q.question}${q.owner ? ` (owner: ${q.owner})` : ''}`).join('\n')}` : '',
@@ -209,7 +209,7 @@ export function importRoutes(ctx: AppContext) {
       cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Not linked' },
     };
     const board: CanvasBoard = { id: uid('brd'), projectId: id, name: 'Imported codebase', scope: 'initial' };
-    const channel: HumanChannel = { id: uid('ch'), projectId: id, name: 'general', topic: `Team dev chat for ${project.name}`, updatedAt: 'Just now', messages: [] };
+    const channel: HumanChannel = { id: uid('ch'), projectId: id, name: 'general', topic: `Team dev chat for ${project.name}`, updatedAt: new Date().toISOString(), messages: [] };
     let n = (await ctx.store.all('tasks')).reduce((m, t) => Math.max(m, Number(t.id.match(/^T-(\d+)$/)?.[1] ?? 0)), 100);
     const changes: Change[] = [
       upsert('projects', project),
@@ -240,7 +240,7 @@ export function importRoutes(ctx: AppContext) {
         projectId: id,
         section: 'Product Overview',
         title: `${project.name} codebase overview`,
-        updatedAt: 'Just now',
+        updatedAt: new Date().toISOString(),
         updatedBy: 'Floorplan',
         summary,
         blocks: [
@@ -256,7 +256,7 @@ export function importRoutes(ctx: AppContext) {
         projectId: id,
         category: 'Containers',
         title: `${project.name} system map`,
-        updatedAt: 'Just now',
+        updatedAt: new Date().toISOString(),
         summary: res.ok ? 'Scanned with Floorplan from the imported repository.' : `Floorplan scan could not finish: ${res.error ?? 'unknown error'}`,
         files: res.files.slice(0, 12),
         body: `Top-level areas: ${top.join(', ') || 'root files only'}.`,

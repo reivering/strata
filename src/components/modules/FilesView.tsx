@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatExactTime, formatRelativeTime } from '../../lib/time';
 import {
   Folder,
   FileText,
@@ -370,7 +371,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
                           </div>
                         </td>
                         <td className="py-2.5 px-4 text-secondary">{item.updatedBy}</td>
-                        <td className="py-2.5 px-4 text-muted">{item.updatedAt}</td>
+                        <td className="py-2.5 px-4 text-muted" title={formatExactTime(item.updatedAt)}>
+                          {formatRelativeTime(item.updatedAt)}
+                        </td>
                         <td className="py-2.5 px-4 font-mono text-[12px] tabular-nums text-muted">
                           {item.sizeLabel}
                         </td>
@@ -420,8 +423,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
                     </div>
                     <div>
                       <div className="text-[13px] font-medium text-primary truncate">{item.name}</div>
-                      <div className="text-[11.5px] text-muted mt-0.5">
-                        {item.updatedBy} · {item.updatedAt}
+                      <div className="text-[11.5px] text-muted mt-0.5" title={formatExactTime(item.updatedAt)}>
+                        {item.updatedBy} · {formatRelativeTime(item.updatedAt)}
                       </div>
                     </div>
                   </div>
@@ -453,7 +456,12 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <div className="space-y-1 text-[12px] text-muted">
                 <div>Type: <span className="text-secondary uppercase font-mono">{selectedFile.kind}</span></div>
                 <div>Size: <span className="text-secondary font-mono">{selectedFile.sizeLabel}</span></div>
-                <div>Updated: <span className="text-secondary">{selectedFile.updatedAt} by {selectedFile.updatedBy}</span></div>
+                <div>
+                  Updated:{' '}
+                  <span className="text-secondary" title={formatExactTime(selectedFile.updatedAt)}>
+                    {formatRelativeTime(selectedFile.updatedAt)} by {selectedFile.updatedBy}
+                  </span>
+                </div>
                 <div>Mirror status: <span className="text-secondary capitalize">{selectedFile.syncState}</span></div>
               </div>
 

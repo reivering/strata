@@ -529,7 +529,7 @@ export async function forge(
     projectId: pid,
     section: b.isFeature ? 'Feature Context' : 'Product Overview',
     title: b.isFeature ? b.board.name : `${name} project brief`,
-    updatedAt: 'Just now',
+    updatedAt: new Date().toISOString(),
     updatedBy: opts.author,
     summary: opts.brief.summary,
     blocks: [
@@ -545,7 +545,7 @@ export async function forge(
     projectId: pid,
     category: b.isFeature ? 'Feature Blueprints' : 'Containers',
     title: b.isFeature ? `Feature blueprint: ${b.board.name}` : `${name} system architecture`,
-    updatedAt: 'Just now',
+    updatedAt: new Date().toISOString(),
     summary: b.isFeature
       ? `Planned additions for ${b.board.name}${mainBp && mainBp.id !== bpId ? `, built on ${mainBp.title}` : ''}.`
       : 'Generated from your collaborative canvas and mapped in Floorplan.',

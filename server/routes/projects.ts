@@ -70,8 +70,8 @@ export function projectRoutes(ctx: AppContext) {
     };
     const { project } = await ensureProjectRepoSaved(ctx, baseProject, leadMemberId);
     const board: CanvasBoard = { id: uid('brd'), projectId: project.id, name: 'Main canvas', scope: 'initial' };
-    const channel: HumanChannel = { id: uid('ch'), projectId: project.id, name: 'general', topic: `Team dev chat for ${name}`, updatedAt: 'Just now', messages: [] };
-    const thread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus' as const, status: 'idle' as const, updatedAt: 'Just now', messages: [] };
+    const channel: HumanChannel = { id: uid('ch'), projectId: project.id, name: 'general', topic: `Team dev chat for ${name}`, updatedAt: new Date().toISOString(), messages: [] };
+    const thread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus' as const, status: 'idle' as const, updatedAt: new Date().toISOString(), messages: [] };
     const changes = await commit(ctx, [upsert('projects', project), upsert('boards', board), upsert('channels', channel), upsert('threads', thread)], c.req.header('x-strata-client'));
     return c.json({ project, board, channel, thread, changes });
   });

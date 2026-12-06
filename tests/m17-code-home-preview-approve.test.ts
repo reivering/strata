@@ -24,6 +24,7 @@ afterEach(async () => {
 async function freshApp(env?: Record<string, string>): Promise<TestApp> {
   const t = await makeApp(env ? { config: { env } } : {});
   cleanup.push(async () => {
+    await t.settle().catch(() => undefined);
     await t.ctx.previews?.stopAll();
   });
   return t;
@@ -918,5 +919,13 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     const humanMsg = updatedTh.messages.find((m: { role: string }) => m.role === 'human');
     expect(humanMsg.attachments?.length).toBe(1);
     expect(humanMsg.attachments[0].name).toBe('blaster-sketch.png');
+    // Real ISO timestamps (never hardcoded "Just now") and live relative formatting
+    expect(humanMsg.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const { formatRelativeTime } = await import('../src/lib/time');
+    const baseNow = Date.parse('2026-12-06T12:00:00.000Z');
+    expect(formatRelativeTime('2026-12-06T11:59:40.000Z', baseNow)).toBe('Just now');
+    expect(formatRelativeTime('2026-12-06T11:45:00.000Z', baseNow)).toBe('15m ago');
+    expect(formatRelativeTime('2026-12-06T09:00:00.000Z', baseNow)).toBe('3h ago');
+    expect(formatRelativeTime('2026-12-05T12:00:00.000Z', baseNow)).toBe('Yesterday');
   });
 });

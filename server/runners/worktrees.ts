@@ -149,6 +149,15 @@ export async function fetchOrigin(repoPath: string, token?: string): Promise<{ o
   return { ok: true };
 }
 
+/** Fast-forward a Strata-managed local base branch from `origin/<base>` after a GitHub PR merge. */
+export async function syncBaseFromOrigin(repoPath: string, base?: string): Promise<boolean> {
+  const targetBase = base || (await baseBranch(repoPath));
+  const co = await git(['checkout', targetBase], repoPath);
+  if (co.code !== 0) return false;
+  const ff = await git(['merge', '--ff-only', `refs/remotes/origin/${targetBase}`], repoPath);
+  return ff.code === 0;
+}
+
 /** Validate a relative env file path (e.g. `.env`, `.env.local`, `apps/web/.env`) so it never escapes the project. */
 function safeEnvName(name: string): string {
   const clean = name.trim().replace(/\\/g, '/').replace(/^\/+/, '');

@@ -284,7 +284,7 @@ export function ModelMenu({
             {activeAccountLabel}
           </span>
         )}
-        {showStatus && runner && <span className="text-muted hidden sm:inline">{runnerState(runner)}</span>}
+        {showStatus && runner && <span className="text-muted hidden xl:inline shrink-0">{runnerState(runner)}</span>}
         <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
       </button>
 

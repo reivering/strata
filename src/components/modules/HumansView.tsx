@@ -4,6 +4,7 @@ import type { AgentModelId, AgentRunner, AgentRunnerStatus, ChatAttachment, Huma
 import { channelsApi, type Author } from '../../lib/inbox';
 import { ApiError, post } from '../../lib/api';
 import { ModelMenu } from '../ModelMenu';
+import { formatExactTime, formatRelativeTime, useRelativeTimeTick } from '../../lib/time';
 import { MentionInput } from '../MentionInput';
 import { MessageAttachments, PendingAttachments, uploadChatFiles } from '../ChatAttachments';
 import { RichText } from '../RichText';
@@ -38,6 +39,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
 }) => {
   const [activeId, setActiveId] = useState(selectedId || channels[0]?.id || '');
   const [input, setInput] = useState('');
+  const now = useRelativeTimeTick();
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -333,7 +335,9 @@ export const HumansView: React.FC<HumansViewProps> = ({
                               </span>
                             )}
                           </span>
-                          <span className="text-muted">{msg.timestamp}</span>
+                          <span className="text-muted shrink-0" title={formatExactTime(msg.timestamp, msg.id)}>
+                            {formatRelativeTime(msg.timestamp, now, msg.id)}
+                          </span>
                         </div>
 
                         <div
@@ -344,7 +348,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                           }`}
                         >
                           {msg.text ? (isAgent ? <RichText text={msg.text} /> : msg.text) : msg.streaming ? <span className="text-muted animate-pulse">Thinking...</span> : null}
-                          <MessageAttachments items={msg.attachments} />
+                          <MessageAttachments items={msg.attachments} projectId={project.id} />
                           {msg.streaming && (
                             <div className="mt-2 flex items-center justify-end">
                               <button
