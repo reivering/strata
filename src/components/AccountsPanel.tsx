@@ -20,6 +20,7 @@ interface AccountView {
 
 interface LoginState {
   state: 'idle' | 'waiting' | 'done' | 'failed';
+  accountId?: string;
   url?: string;
   code?: string;
   error?: string;
@@ -116,7 +117,7 @@ export function AccountsPanel({
         window.dispatchEvent(new Event(ACCOUNTS_EVENT));
         setView({ screen: 'list' });
       } else if (l.state === 'failed') {
-        setLogin(l);
+        setLogin((cur) => ({ ...cur, ...l }));
       } else if (l.url || l.code) {
         setLogin((cur) => ({ ...cur, ...l }));
       }
@@ -144,13 +145,13 @@ export function AccountsPanel({
 
   const triggerProviderSignIn = async (provider: Provider, accountId: string) => {
     setError(null);
-    setLogin({ state: 'waiting' });
+    setLogin({ state: 'waiting', accountId });
     try {
       const endpoint = provider === 'claude' ? `/api/ai-accounts/${accountId}/claude-login` : `/api/ai-accounts/${accountId}/codex-login`;
       const l = await post<LoginState>(endpoint, {});
-      setLogin(l);
+      setLogin({ ...l, accountId });
     } catch (e) {
-      setLogin({ state: 'failed', error: errText(e) });
+      setLogin({ state: 'failed', accountId, error: errText(e) });
     }
   };
 
@@ -159,7 +160,7 @@ export function AccountsPanel({
     setBusy(true);
     setError(null);
     try {
-      let accountId = view.accountId;
+      let accountId = view.accountId ?? login.accountId;
       if (!accountId) {
         const r = await post<{ account: AccountView }>('/api/ai-accounts', {
           provider: view.provider,
@@ -168,7 +169,7 @@ export function AccountsPanel({
           personal: connPersonal,
         });
         accountId = r.account.id;
-        setView({ ...view, accountId });
+        setView((cur) => (cur.screen === 'connect' ? { ...cur, accountId } : cur));
         await load();
         window.dispatchEvent(new Event(ACCOUNTS_EVENT));
       }
@@ -186,7 +187,7 @@ export function AccountsPanel({
     setError(null);
     try {
       const value = claudeCode.trim();
-      let accountId = view.accountId;
+      let accountId = view.accountId ?? login.accountId;
       if (!accountId) {
         if (!/^sk-ant-oat/i.test(value)) {
           setError('Click Sign in to Claude first, then paste the authorization code here.');

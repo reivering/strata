@@ -42,13 +42,14 @@ export function parseDeviceAuth(text: string): { url?: string; code?: string } {
   return { url, code };
 }
 
-export function parseClaudeSetup(text: string): { url?: string; code?: string; token?: string; needsCode?: boolean } {
+export function parseClaudeSetup(text: string): { url?: string; code?: string; token?: string; needsCode?: boolean; oauthError?: string } {
   const clean = stripAnsi(text);
   const url = clean.match(/https:\/\/(?:claude\.ai|claude\.com|console\.anthropic\.com|platform\.claude\.com)\/[^\s"'<>]+/)?.[0]?.replace(/[).,]+$/, '');
   const code = clean.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/)?.[1];
   const token = clean.match(/\b(sk-ant-oat[A-Za-z0-9_-]{16,})\b/)?.[1];
   const needsCode = /paste code here/i.test(clean);
-  return { url, code, token, needsCode };
+  const oauthError = clean.match(/OAuth error:\s*([^\n]+)/i)?.[1]?.trim();
+  return { url, code, token, needsCode, oauthError };
 }
 
 export function accountRoutes(
@@ -200,6 +201,12 @@ export function accountRoutes(
           Object.assign(state, { state: 'done' });
           killClaudePty(a.id);
         });
+      } else if (parsed.oauthError && state.state === 'waiting') {
+        Object.assign(state, {
+          state: 'failed',
+          error: `Claude rejected the code (${parsed.oauthError}). Click Start sign-in again for a fresh link.`,
+        });
+        killClaudePty(a.id);
       }
     };
     child.stdout?.on('data', onData);
@@ -266,13 +273,17 @@ export function accountRoutes(
     }
 
     try {
-      pty.child.stdin?.write(`${code}\r`);
+      // Ink treats a single chunk containing `\r` as a multi-char paste without submitting.
+      // Write the code first, pause 250ms, then send `\r` (Enter) as its own keystroke!
+      pty.child.stdin?.write(code);
+      await new Promise((r) => setTimeout(r, 250));
+      pty.child.stdin?.write('\r');
     } catch (e) {
       return c.json({ error: `Could not send code to Claude CLI: ${(e as Error).message}` }, 500);
     }
 
-    // Wait up to 12 seconds for `claude setup-token` to exchange the code and emit the long-lived token.
-    for (let i = 0; i < 120 && logins.get(a.id)?.state === 'waiting'; i++) {
+    // Wait up to 20 seconds for `claude setup-token` to exchange the code and emit the long-lived token.
+    for (let i = 0; i < 200 && logins.get(a.id)?.state === 'waiting'; i++) {
       await new Promise((r) => setTimeout(r, 100));
     }
     const finalState = logins.get(a.id);
