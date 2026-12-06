@@ -23,7 +23,7 @@ export const inboxApi = {
   requestChanges: (taskId: string, note: string, author: Author) =>
     post<WithChanges & { agent?: AgentOutcome }>(`/api/tasks/${enc(taskId)}/review`, { action: 'request-changes', note, author }),
   approveTask: (taskId: string, author: Author, note?: string) =>
-    post<WithChanges>(`/api/tasks/${enc(taskId)}/review`, { action: 'approve', note, author }),
+    post<WithChanges & { note?: string; remote?: boolean }>(`/api/tasks/${enc(taskId)}/review`, { action: 'approve', note, author }),
   held: (taskId: string, action: 'approve' | 'discard', author: Author, prompt?: string) =>
     post<WithChanges & { agent?: AgentOutcome }>(`/api/tasks/${enc(taskId)}/held`, { action, prompt, author }),
   prefs: () => api<{ prefs: InboxPrefs; team: { askBeforeResume: boolean }; isOwner: boolean }>('/api/inbox/prefs'),

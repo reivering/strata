@@ -1,5 +1,8 @@
 import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
+import { DiffDrawer } from '../DiffDrawer';
+import { PreviewPanel } from '../PreviewPanel';
+import { post } from '../../lib/api';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Kanban,
@@ -16,11 +19,14 @@ import {
   CheckSquare,
   Square,
   ChevronDown,
+  FileCode,
+  ExternalLink,
 } from 'lucide-react';
 import {
   AgentModelId,
   AgentRunner,
   AgentRunnerStatus,
+  Change,
   Member,
   MemberId,
   ModuleId,
@@ -42,7 +48,8 @@ interface TasksViewProps {
   onAddChecklistItem: (taskId: string, text: string) => void;
   onAddTaskComment: (taskId: string, body: string, target: SendTarget) => void;
   onRequestChanges: (taskId: string, note: string) => void;
-  onApproveTask?: (taskId: string) => void;
+  onApproveTask?: (taskId: string) => Promise<{ ok: boolean; error?: string } | void>;
+  onApplyChanges?: (changes: Change[]) => void;
   onHeldRun: (taskId: string, action: 'approve' | 'discard', prompt?: string) => void;
   /** Team mode shows reviewers and sending to the assignee. */
   isTeam: boolean;
@@ -101,6 +108,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onAddTaskComment,
   onRequestChanges,
   onApproveTask,
+  onApplyChanges,
   onHeldRun,
   isTeam,
   onCreateTask,
@@ -144,6 +152,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [sendMenu, setSendMenu] = useState(false);
   const [changesNote, setChangesNote] = useState<string | null>(null);
   const [heldEdit, setHeldEdit] = useState<string | null>(null);
+  const [diffTaskId, setDiffTaskId] = useState<string | null>(null);
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  const [mainPreviewOpen, setMainPreviewOpen] = useState(false);
+
+  // Spec §5: refresh GitHub PR state when Tasks opens.
+  useEffect(() => {
+    if (!project.repoUrl) return;
+    post<{ changes?: Change[] }>(`/api/projects/${encodeURIComponent(project.id)}/github/sync`, {})
+      .then((res) => {
+        if (res.changes?.length) onApplyChanges?.(res.changes);
+      })
+      .catch(() => undefined);
+  }, [project.id, project.repoUrl, onApplyChanges]);
+
+  useEffect(() => {
+    setApproveError(null);
+  }, [openId]);
 
   useEffect(() => {
     if (selectedId && tasks.some((w) => w.id === selectedId)) {
@@ -238,20 +264,37 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setNewMilestone(project.milestones[0] || 'Milestone 1');
-            setNewAssignee(currentUser.id);
-            setNewDueDate(defaultDueIso(7));
-            setAddingOpen(true);
-          }}
-          className="h-8 px-3 rounded-[8px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>New task</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {project.repoPath && (
+            <button
+              type="button"
+              onClick={() => setMainPreviewOpen((v) => !v)}
+              className="h-8 px-3 rounded-[8px] bg-subtle border border-hairline hover:border-strong text-[12px] text-primary cursor-pointer shrink-0"
+            >
+              Preview main
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setNewMilestone(project.milestones[0] || 'Milestone 1');
+              setNewAssignee(currentUser.id);
+              setNewDueDate(defaultDueIso(7));
+              setAddingOpen(true);
+            }}
+            className="h-8 px-3 rounded-[8px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>New task</span>
+          </button>
+        </div>
       </div>
+
+      {mainPreviewOpen && project.repoPath && (
+        <div className="px-6 py-3 border-b border-hairline bg-surface/60">
+          <PreviewPanel projectId={project.id} label="Start preview of main" />
+        </div>
+      )}
 
       {/* 1. Trello-style Kanban Board (Default) */}
       {view === 'board' && (
@@ -704,18 +747,57 @@ export const TasksView: React.FC<TasksViewProps> = ({
             )}
 
             {activeTask.status === 'In review' && (
-              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2.5">
+              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[13px] text-primary">Waiting for review</span>
-                  {changesNote === null && (
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-0.5">
+                    <span className="text-[13px] font-medium text-primary">Waiting for review</span>
+                    {activeTask.pr?.blockedReason && (
+                      <div className="text-[12px] text-secondary">{activeTask.pr.blockedReason}</div>
+                    )}
+                  </div>
+                  {activeTask.pr?.url && (
+                    <a
+                      href={activeTask.pr.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[12px] text-secondary hover:text-primary inline-flex items-center gap-1"
+                    >
+                      <span>Open on GitHub</span>
+                      <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                    </a>
+                  )}
+                </div>
+
+                {changesNote === null && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {activeTask.branch && (
+                        <button
+                          type="button"
+                          onClick={() => setDiffTaskId(activeTask.id)}
+                          className="h-8 px-3 rounded-[7px] bg-subtle border border-hairline hover:border-strong text-[12px] text-primary inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FileCode className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>View changes</span>
+                        </button>
+                      )}
                       {onApproveTask && (
                         <button
                           type="button"
-                          onClick={() => onApproveTask(activeTask.id)}
-                          className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer"
+                          disabled={approveBusy}
+                          onClick={async () => {
+                            setApproveBusy(true);
+                            setApproveError(null);
+                            try {
+                              const res = await onApproveTask(activeTask.id);
+                              if (res && !res.ok && res.error) setApproveError(res.error);
+                            } finally {
+                              setApproveBusy(false);
+                            }
+                          }}
+                          className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
                         >
-                          Approve &amp; mark done
+                          {approveBusy ? 'Merging...' : 'Approve'}
                         </button>
                       )}
                       <button
@@ -726,8 +808,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         Request changes
                       </button>
                     </div>
-                  )}
-                </div>
+                    {activeTask.branch && <PreviewPanel projectId={project.id} taskId={activeTask.id} label="Preview" />}
+                  </div>
+                )}
+                {approveError && (
+                  <div className="text-[12px] text-red-400 border-l-2 border-red-400 pl-2.5">{approveError}</div>
+                )}
                 {changesNote !== null && (
                   <form
                     onSubmit={(e) => {
@@ -756,6 +842,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     </div>
                   </form>
                 )}
+              </div>
+            )}
+
+            {/* Preview & Diff for active branch tasks outside In review */}
+            {activeTask.status !== 'In review' && activeTask.status !== 'Done' && activeTask.branch && (
+              <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-mono text-muted">{activeTask.branch}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDiffTaskId(activeTask.id)}
+                    className="h-7 px-2.5 rounded-[6px] border border-hairline hover:border-strong text-[11.5px] text-secondary hover:text-primary inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileCode className="w-3 h-3" strokeWidth={1.5} />
+                    <span>View changes</span>
+                  </button>
+                </div>
+                <PreviewPanel projectId={project.id} taskId={activeTask.id} label="Preview" />
               </div>
             )}
 
@@ -1022,6 +1126,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {diffTaskId && (
+        <DiffDrawer
+          taskId={diffTaskId}
+          taskTitle={tasks.find((t) => t.id === diffTaskId)?.title ?? diffTaskId}
+          onClose={() => setDiffTaskId(null)}
+        />
       )}
     </div>
   );

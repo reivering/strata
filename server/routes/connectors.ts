@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { ConnectorItem, Project, TaskItem } from '../../src/types/strata';
+import type { ConnectorItem } from '../../src/types/strata';
 import { commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
 import { ComposioBridge } from '../integrations/composio';
-import { GitHubClient, parseRepo } from '../integrations/github';
 import { McpClient } from '../integrations/mcpClient';
+import { approveTaskMerge, CONFLICT_RESUME_PROMPT, syncProjectPullRequests } from '../integrations/repoFlow';
+import { actorId } from '../inbox';
+import { resumeAgent } from './threads';
 import { uid } from '../util';
 
 const NATIVE: Record<string, { provider: 'github' | 'google' | 'microsoft'; detail: string }> = {
@@ -34,12 +36,6 @@ export async function refreshNativeConnectors(ctx: AppContext): Promise<void> {
     if (next && (next.status !== row.status || next.detail !== row.detail || next.kind !== row.kind)) changes.push(upsert('connectors', next));
   }
   if (changes.length) await commit(ctx, changes);
-}
-
-async function githubFor(ctx: AppContext, project: Project) {
-  const repo = parseRepo(project.repoUrl);
-  const token = await ctx.auth.accessToken('github');
-  return { repo, client: token ? new GitHubClient(token, ctx.fetch) : undefined };
 }
 
 export function connectorRoutes(ctx: AppContext) {
@@ -117,46 +113,28 @@ export function connectorRoutes(ctx: AppContext) {
     }
   });
 
-  /** Match open pull requests to tasks by branch and refresh CI and approval state. */
+  /** Two-way GitHub PR sync: state, checks, approvals, review comments & conflict flags. */
   app.post('/projects/:projectId/github/sync', async (c) => {
-    const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
-    if (!project) return c.json({ error: 'Project not found' }, 404);
-    const { repo, client } = await githubFor(ctx, project);
-    if (!repo) return c.json({ error: 'Link a GitHub repository to this project first' }, 400);
-    if (!client) return c.json({ error: 'Connect GitHub in Connectors first', mode: 'local' }, 409);
-    const pulls = await client.pulls(repo.owner, repo.repo, 'all');
-    const tasks = (await ctx.store.all('tasks')).filter((t) => t.projectId === project.id && t.branch);
-    const changes = [];
-    for (const t of tasks) {
-      const pr = pulls.find((p) => p.head === t.branch);
-      if (!pr) continue;
-      const checks = await client.checksPassing(repo.owner, repo.repo, pr.sha).catch(() => false);
-      changes.push(
-        upsert('tasks', {
-          ...t,
-          status: pr.merged ? 'Done' : t.status === 'Done' ? t.status : 'In review',
-          pr: { number: pr.number, title: pr.title, checksPassing: checks, approvedBy: t.pr?.approvedBy ?? [], merged: pr.merged },
-        })
-      );
-    }
-    return c.json({ matched: changes.length, changes: await commit(ctx, changes, c.req.header('x-strata-client')) });
+    const res = await syncProjectPullRequests(ctx, c.req.param('projectId'), c.req.header('x-strata-client'));
+    if (res.error) return c.json({ error: res.error, mode: res.status === 409 ? 'local' : undefined }, (res.status ?? 500) as 400 | 404 | 409 | 500);
+    return c.json({ matched: res.matched, changes: res.changes });
   });
 
-  /** Direct merge from the Tasks board. Without a GitHub link it records the merge locally. */
+  /** Direct merge from the Tasks board (uses real GitHub API merge or real local git merge). */
   app.post('/tasks/:taskId/merge', async (c) => {
-    const task = (await ctx.store.get('tasks', c.req.param('taskId'))) as TaskItem | undefined;
-    if (!task?.pr) return c.json({ error: 'This task has no pull request' }, 400);
-    if (task.pr.merged) return c.json({ error: 'Already merged' }, 409);
-    const project = (await ctx.store.get('projects', task.projectId)) as Project;
-    const { repo, client } = await githubFor(ctx, project);
-    let note = 'Merged in Strata. Link a GitHub repository and connect GitHub to merge on GitHub.';
-    if (repo && client) {
-      const res = await client.merge(repo.owner, repo.repo, task.pr.number);
-      if (!res.merged) return c.json({ error: res.message }, 409);
-      note = `Merged ${repo.owner}/${repo.repo}#${task.pr.number} on GitHub.`;
-    }
-    const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'Done', pr: { ...task.pr, merged: true } })], c.req.header('x-strata-client'));
-    return c.json({ changes, note, remote: !!(repo && client) });
+    const taskId = c.req.param('taskId');
+    const me = await actorId(ctx, c);
+    const origin = c.req.header('x-strata-client');
+    const res = await approveTaskMerge(ctx, {
+      taskId,
+      actorId: me,
+      origin,
+      onConflictResume: async (t, actor) => {
+        await resumeAgent(ctx, { taskId: t.id, actorId: actor, prompt: CONFLICT_RESUME_PROMPT, manual: true, origin });
+      },
+    });
+    if (!res.ok) return c.json({ error: res.error, conflict: res.conflict, blocked: res.blocked, changes: res.changes ?? [] }, res.status);
+    return c.json({ changes: res.changes, note: res.note, remote: res.remote });
   });
 
   return app;

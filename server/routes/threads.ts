@@ -8,7 +8,8 @@ import { extractJson, projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
 
 const activeThreadRuns = new Map<string, AbortController>();
-import { changedFiles, ensureWorktree, branchFor } from '../runners/worktrees';
+import { baseBranch, changedFiles, branchFor } from '../runners/worktrees';
+import { extractStartCommand, finalizeTaskRun, prepareTaskWorktree, TASK_WORKTREE_INSTRUCTION } from '../integrations/repoFlow';
 import { isoDate, tidyCopy, uid } from '../util';
 import type { Change } from '../../src/types/strata';
 import {
@@ -114,7 +115,11 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
   {
     const thread = (await ctx.store.get('threads', opts.threadId)) as ThreadRow;
     const system = `${await projectContext(ctx.store, thread.projectId)}\n\n${QUESTION_RULE}${
-      thread.branch ? `\nYou are working on branch ${thread.branch}${opts.mode === 'task' ? ' inside an isolated git worktree. Make the change, run the relevant tests and summarize what you did.' : '.'}` : ''
+      thread.branch
+        ? opts.mode === 'task'
+          ? `\n${TASK_WORKTREE_INSTRUCTION(thread.branch)}`
+          : `\nYou are discussing work on branch ${thread.branch}.`
+        : ''
     }`;
     let text = '';
     let last = 0;
@@ -160,7 +165,14 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     const { text: bodyRaw, question: raw } = extractQuestion(afterActions);
     const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
     const body = bodyRaw && summaryLines ? `${bodyRaw}\n\n${summaryLines}` : summaryLines || bodyRaw;
-    const files = opts.mode === 'task' && thread.worktreePath ? await changedFiles(thread.worktreePath) : [];
+    const projectForRun = (await ctx.store.get('projects', thread.projectId)) as Project | undefined;
+    // Parse an agent-supplied `Start command: <cmd>` line into project.previewCommand if empty.
+    const detectedStartCmd = opts.mode === 'task' ? extractStartCommand(bodyRaw || res.text || '') : undefined;
+    if (detectedStartCmd && projectForRun && !projectForRun.previewCommand) {
+      await commit(ctx, [upsert('projects', { ...projectForRun, previewCommand: detectedStartCmd })]);
+    }
+    const base = projectForRun?.repoPath ? await baseBranch(projectForRun.repoPath).catch(() => undefined) : undefined;
+    const files = opts.mode === 'task' && thread.worktreePath ? await changedFiles(thread.worktreePath, base) : [];
     const quotaHit = !!res.error && QUOTA_RE.test(res.error);
     const simulated = !!res.simulated && files.length === 0;
     const taskId = opts.taskId ?? thread.linkedTaskId;
@@ -194,13 +206,16 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       ]);
     }
     if (task) {
-      const toReview = !question && !simulated && opts.mode === 'task' && !res.error && task.status === 'In progress';
-      const next: TaskItem = question ? { ...task, blockedQuestion: question.prompt } : toReview ? { ...task, status: 'In review' } : task;
-      if (next !== task) await commit(ctx, [upsert('tasks', next)]);
-      if (toReview) {
-        await notify(ctx, [
-          inboxItem({ projectId: task.projectId, recipientId: await recipientFor(ctx, task), kind: 'review', title: `Ready for review: ${task.title}`, body: task.id, taskId: task.id, threadId: thread.id }),
-        ]);
+      if (question) {
+        await commit(ctx, [upsert('tasks', { ...task, blockedQuestion: question.prompt })]);
+      } else if (!simulated && opts.mode === 'task' && !res.error) {
+        const latestThread = ((await ctx.store.get('threads', thread.id)) as ThreadRow | undefined) ?? thread;
+        await finalizeTaskRun(ctx, {
+          task,
+          thread: latestThread,
+          summary: bodyRaw || body || '',
+          actorId: opts.memberId ?? task.assigneeId,
+        });
       }
     }
     return !!question;
@@ -499,10 +514,10 @@ async function nextTaskId(ctx: AppContext): Promise<string> {
   return `T-${n + 1}`;
 }
 
-/** Create the isolated worktree for a task and record it on the thread. */
-async function prepareWorktree(ctx: AppContext, thread: ThreadRow, task: TaskItem): Promise<ThreadRow> {
+/** Create the isolated worktree for a task from the project's real repository and record it on the thread. */
+async function prepareWorktree(ctx: AppContext, thread: ThreadRow, task: TaskItem, actor?: string, origin?: string): Promise<ThreadRow> {
   const project = (await ctx.store.get('projects', task.projectId)) as Project;
-  const wt = await ensureWorktree({ dataDir: ctx.config.dataDir, projectId: task.projectId, taskId: task.id, repoPath: project.repoPath, branch: task.branch });
+  const wt = await prepareTaskWorktree(ctx, project, task, actor, origin);
   return { ...thread, branch: wt.branch, worktreePath: wt.path };
 }
 
@@ -566,7 +581,7 @@ export function threadRoutes(ctx: AppContext) {
         durationWeeks: 2,
       };
       changes.push(...(await commit(ctx, [upsert('tasks', task)], origin)));
-      thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, task);
+      thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, task, assigneeId, origin);
     }
     const human: ChatMessage = {
       id: uid('m'),
@@ -689,7 +704,8 @@ export function threadRoutes(ctx: AppContext) {
       updatedAt: 'Just now',
       messages: [],
     };
-    thread = await prepareWorktree(ctx, thread, { ...task, branch });
+    const me = await actorId(ctx, c, body.data.author.memberId);
+    thread = await prepareWorktree(ctx, thread, { ...task, branch }, me, origin);
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',

@@ -350,9 +350,15 @@ export interface TaskItem {
   pr?: {
     number: number;
     title: string;
+    url?: string;
+    state?: 'open' | 'closed' | 'merged';
     checksPassing: boolean;
+    checksStatus?: 'passing' | 'running' | 'failing';
     approvedBy: MemberId[];
     merged: boolean;
+    mergeableState?: string;
+    blockedReason?: string;
+    syncedCommentIds?: string[];
   };
   handoffNote?: {
     fromRunner: AgentModelId;
@@ -395,6 +401,10 @@ export interface Project {
   floorplanUrl?: string;
   repoUrl?: string;
   repoPath?: string;
+  /** True when Strata created and manages the local git repo in dataDir/repos/. */
+  repoManaged?: boolean;
+  /** Saved start command for Preview when auto-detection cannot infer one. */
+  previewCommand?: string;
   milestones: string[];
   isOnboarding: boolean;
   /** Appointed project head/lead who receives escalations by default; falls back to workspace owner. */

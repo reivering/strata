@@ -26,6 +26,8 @@ import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
 import { importRoutes } from './routes/import';
 import { feedbackApi, feedbackRoutes } from './routes/feedback';
+import { previewRoutes } from './routes/preview';
+import { PreviewManager } from './preview/manager';
 import { syncRoots } from './integrations/mirror';
 
 export interface CreateOptions {
@@ -82,14 +84,31 @@ export async function createApp(opts: CreateOptions = {}) {
   let ctx: AppContext;
   const auth = new AuthService(store, config, fetchFn, opts.detectCli, () => syncRoots(ctx));
   const accounts = new AccountPool(store, config.dataDir);
+  const access = new AccessService(store, config);
+  const address = new AddressService(store, config, fetchFn, opts.tailscaleStatus);
+  const previews = new PreviewManager({
+    isTeam: async () => (await access.mode()) !== 'local',
+    teamHost: async () => {
+      const info = await address.info().catch(() => null);
+      if (info?.url) {
+        try {
+          return new URL(info.url).hostname;
+        } catch {
+          /* fallback */
+        }
+      }
+      return 'localhost';
+    },
+    bindHost: process.env.HOST === '127.0.0.1' ? '0.0.0.0' : process.env.HOST || '0.0.0.0',
+  });
   ctx = {
     config,
     store,
     hub: new Hub(),
     auth,
-    access: new AccessService(store, config),
+    access,
     share: new ShareService(config),
-    address: new AddressService(store, config, fetchFn, opts.tailscaleStatus),
+    address,
     runners: new Orchestrator(
       auth,
       config,
@@ -100,6 +119,7 @@ export async function createApp(opts: CreateOptions = {}) {
     ),
     accounts,
     mail: new MailService(store, config.env, opts.mailTransport),
+    previews,
     fetch: fetchFn,
     jobs: new Set(),
   };
@@ -146,6 +166,7 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api', fileRoutes(ctx));
   app.route('/api', connectorRoutes(ctx));
   app.route('/api', importRoutes(ctx));
+  app.route('/api', previewRoutes(ctx));
   app.route('/api', feedbackRoutes(ctx));
   app.route('/v2', feedbackApi(ctx));
 

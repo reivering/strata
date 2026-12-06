@@ -7,7 +7,8 @@ import { upsert } from '../db/store';
 import { actorId, allMembers, extractMentions, inboxItem, memberName, notify } from '../inbox';
 import { projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
-import { branchFor, ensureWorktree } from '../runners/worktrees';
+import { branchFor } from '../runners/worktrees';
+import { prepareTaskWorktree } from '../integrations/repoFlow';
 import { isoDate, tidyCopy, uid } from '../util';
 import { streamReply, tryDelegateReply } from './threads';
 
@@ -369,7 +370,7 @@ export function channelRoutes(ctx: AppContext) {
       startWeek: 1,
       durationWeeks: 2,
     };
-    const wt = await ensureWorktree({ dataDir: ctx.config.dataDir, projectId: ch.projectId, taskId, repoPath: project?.repoPath, branch });
+    const wt = await prepareTaskWorktree(ctx, project, task, me, origin);
     const runnerInfo = await ctx.runners.runner(body.data.runnerId);
     const agentMsgId = uid('m');
     const thread: AgentThread & { worktreePath?: string } = {

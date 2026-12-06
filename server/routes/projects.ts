@@ -8,7 +8,17 @@ import { planImpact } from '../../src/lib/plan';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { compilePlan } from '../floorplan/compiler';
-import { uid } from '../util';
+import { ensureProjectRepoSaved, githubForProject } from '../integrations/repoFlow';
+import {
+  addOriginAndPush,
+  commitCount,
+  deleteProjectEnvFile,
+  listProjectEnvFiles,
+  replaceRepoWithClone,
+  saveProjectEnvFile,
+} from '../runners/worktrees';
+import { parseRepo } from '../integrations/github';
+import { slugify, uid } from '../util';
 import { INITIAL_CANVAS_BOARDS, INITIAL_CANVAS_EDGES, INITIAL_CANVAS_MESSAGES, INITIAL_CANVAS_NODES, INITIAL_PROJECTS } from '../../src/data/mockData';
 
 const modelId = z.enum(['claude-opus', 'codex', 'gemini', 'fable']).default('claude-opus');
@@ -39,13 +49,14 @@ const fail = (e: unknown) => ({ error: (e as Error).message, status: ((e as { st
 export function projectRoutes(ctx: AppContext) {
   const app = new Hono();
 
-  /** A blank project: one empty canvas, one general Humans channel, and one empty agent chat. */
+  /** A blank project: one empty canvas, one real git repo, one general Humans channel, and one empty agent chat. */
   app.post('/projects', async (c) => {
     const body = z.object({ name: z.string().trim().max(80).optional() }).safeParse(await c.req.json().catch(() => ({})));
     const name = (body.success && body.data.name) || 'Untitled project';
     const leadMemberId = await actorId(ctx, c).catch(() => ownerMemberId(ctx));
-    const project: Project = {
-      id: uid('prj'),
+    const projectId = uid('prj');
+    const baseProject: Project = {
+      id: projectId,
       name,
       summary: 'A blank canvas. Add notes, sketches and files, then finalize into milestones.',
       floorplanSlug: '',
@@ -54,6 +65,7 @@ export function projectRoutes(ctx: AppContext) {
       leadMemberId,
       cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Not linked' },
     };
+    const { project } = await ensureProjectRepoSaved(ctx, baseProject, leadMemberId);
     const board: CanvasBoard = { id: uid('brd'), projectId: project.id, name: 'Main canvas', scope: 'initial' };
     const channel: HumanChannel = { id: uid('ch'), projectId: project.id, name: 'general', topic: `Team dev chat for ${name}`, updatedAt: 'Just now', messages: [] };
     const thread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus' as const, status: 'idle' as const, updatedAt: 'Just now', messages: [] };
@@ -61,21 +73,110 @@ export function projectRoutes(ctx: AppContext) {
     return c.json({ project, board, channel, thread, changes });
   });
 
-  /** Rename a project or appoint its Project Lead / Head. */
+  /** Rename a project, appoint its Project Lead, or update its saved Preview start command. */
   app.patch('/projects/:projectId', async (c) => {
     const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
     if (!project) return c.json({ error: 'Project not found' }, 404);
     const body = z
-      .object({ name: z.string().trim().min(1).max(80).optional(), leadMemberId: z.string().max(60).optional() })
+      .object({
+        name: z.string().trim().min(1).max(80).optional(),
+        leadMemberId: z.string().max(60).optional(),
+        previewCommand: z.string().max(300).optional(),
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid project update' }, 400);
     const next: Project = {
       ...project,
       ...(body.data.name ? { name: body.data.name } : {}),
       ...(body.data.leadMemberId !== undefined ? { leadMemberId: body.data.leadMemberId || undefined } : {}),
+      ...(body.data.previewCommand !== undefined ? { previewCommand: body.data.previewCommand.trim() || undefined } : {}),
     };
     const changes = await commit(ctx, [upsert('projects', next)], c.req.header('x-strata-client'));
     return c.json({ project: next, changes });
+  });
+
+  /** Project env files copied into every task worktree and excluded via .git/info/exclude. */
+  app.get('/projects/:projectId/env-files', async (c) => {
+    const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    return c.json({ files: listProjectEnvFiles(ctx.config.dataDir, project.id) });
+  });
+
+  app.put('/projects/:projectId/env-files', async (c) => {
+    const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const body = z
+      .object({ name: z.string().trim().min(1).max(120).default('.env'), content: z.string().max(100_000) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid env file' }, 400);
+    try {
+      saveProjectEnvFile(ctx.config.dataDir, project.id, body.data.name, body.data.content);
+      return c.json({ ok: true, files: listProjectEnvFiles(ctx.config.dataDir, project.id) });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  });
+
+  app.delete('/projects/:projectId/env-files', async (c) => {
+    const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const name = c.req.query('name');
+    if (!name) return c.json({ error: 'Specify file name' }, 400);
+    try {
+      deleteProjectEnvFile(ctx.config.dataDir, project.id, name);
+      return c.json({ ok: true, files: listProjectEnvFiles(ctx.config.dataDir, project.id) });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  });
+
+  /** Connect GitHub for a project: create a new private repo or link an existing repo while still on its first commit. */
+  app.post('/projects/:projectId/github/connect', async (c) => {
+    const project0 = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
+    if (!project0) return c.json({ error: 'Project not found' }, 404);
+    const body = z
+      .object({
+        mode: z.enum(['create', 'link']),
+        repoName: z.string().trim().max(100).optional(),
+        repoUrl: z.string().trim().max(300).optional(),
+        isPrivate: z.boolean().default(true),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid GitHub connection request' }, 400);
+
+    const me = await actorId(ctx, c).catch(() => undefined);
+    const origin = c.req.header('x-strata-client');
+    const ensured = await ensureProjectRepoSaved(ctx, project0, me, origin);
+    const project = ensured.project;
+    const { client, token } = await githubForProject(ctx, project);
+    if (!client) return c.json({ error: 'Connect GitHub in Connectors first', needsGitHubAuth: true }, 409);
+
+    if (body.data.mode === 'create') {
+      const repoName = slugify(body.data.repoName || project.name || project.id, 60) || project.id;
+      const created = await client.createRepo(repoName, body.data.isPrivate, project.summary || '');
+      const pushed = await addOriginAndPush({ repoPath: project.repoPath!, cloneUrl: created.cloneUrl, token });
+      if (!pushed.ok) return c.json({ error: pushed.error || 'Could not push repository to GitHub' }, 502);
+      const updated: Project = { ...project, repoUrl: created.htmlUrl };
+      const changes = await commit(ctx, [upsert('projects', updated)], origin);
+      return c.json({ project: updated, repo: created, changes });
+    }
+
+    // Link existing repo: only allowed while the Strata-managed local repo still has just its first commit.
+    const parsed = parseRepo(body.data.repoUrl);
+    if (!parsed) return c.json({ error: 'Enter a valid GitHub repository URL or owner/repo' }, 400);
+    const count = await commitCount(project.repoPath!);
+    if (project.repoManaged && count > 1) {
+      return c.json(
+        { error: 'This local project already has commits. Create a new GitHub repo to push your existing work instead.' },
+        409
+      );
+    }
+    const info = await client.getRepo(parsed.owner, parsed.repo);
+    const cloned = await replaceRepoWithClone({ repoPath: project.repoPath!, cloneUrl: info.cloneUrl, token });
+    if (!cloned.ok) return c.json({ error: cloned.error || 'Could not clone GitHub repository' }, 502);
+    const updated: Project = { ...project, repoUrl: info.htmlUrl };
+    const changes = await commit(ctx, [upsert('projects', updated)], origin);
+    return c.json({ project: updated, repo: info, changes });
   });
 
   /** The example canvas, only when someone asks for it. A fresh install starts empty. */
@@ -206,6 +307,11 @@ export function projectRoutes(ctx: AppContext) {
         plan: body.data.plan,
       });
       const changes = await commit(ctx, res.changes, c.req.header('x-strata-client'));
+      const forgedProject = (await ctx.store.get('projects', b.project.id)) as Project | undefined;
+      if (forgedProject && !forgedProject.repoPath) {
+        const ensured = await ensureProjectRepoSaved(ctx, forgedProject, assigneeId, c.req.header('x-strata-client'));
+        changes.push(...ensured.changes);
+      }
       if (res.floorplan) {
         const fp = res.floorplan;
         background(ctx, 'Floorplan compile', async () => {

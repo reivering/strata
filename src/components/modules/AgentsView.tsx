@@ -1,5 +1,7 @@
 import { ModelMenu } from '../ModelMenu';
 import { MessageAttachments } from '../ChatAttachments';
+import { DiffDrawer } from '../DiffDrawer';
+import { PreviewPanel } from '../PreviewPanel';
 import { post } from '../../lib/api';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -49,6 +51,8 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
 }) => {
   const [input, setInput] = useState('');
   const [dispatchMode, setDispatchMode] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const currentRunner = runners[thread.runnerId] || runners['claude-opus'];
@@ -80,6 +84,25 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {thread.linkedTaskId && thread.branch && (
+            <>
+              <button
+                type="button"
+                onClick={() => setDiffOpen(true)}
+                className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1 text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                <FileCode className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>View changes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen((v) => !v)}
+                className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Preview
+              </button>
+            </>
+          )}
           {thread.linkedTaskId && (
             <button
               onClick={() => onNavigate('tasks', thread.linkedTaskId)}
@@ -91,6 +114,16 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
           )}
         </div>
       </div>
+
+      {previewOpen && thread.linkedTaskId && (
+        <div className="px-5 py-3 border-b border-hairline bg-surface/60">
+          <PreviewPanel projectId={thread.projectId} taskId={thread.linkedTaskId} label="Start preview" />
+        </div>
+      )}
+
+      {diffOpen && thread.linkedTaskId && (
+        <DiffDrawer taskId={thread.linkedTaskId} taskTitle={thread.title} onClose={() => setDiffOpen(false)} />
+      )}
 
       {/* Messages stream */}
       <div className="flex-1 overflow-y-auto px-5 py-6">

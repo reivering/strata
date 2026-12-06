@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy, User, Users, X } from 'lucide-react';
 import { accessApi, type AccessSession, type AccessUser, type AddressStatus, type InviteSummary } from '../lib/access';
 import { ApiError } from '../lib/api';
 import { AddressPicker } from './access/AddressPicker';
 
-export type SettingsTab = 'workspace' | 'team' | 'accounts' | 'agents' | 'email';
+export type SettingsTab = 'workspace' | 'project' | 'team' | 'accounts' | 'agents' | 'email';
 
 interface Props {
   open: boolean;
@@ -12,7 +12,8 @@ interface Props {
   onClose: () => void;
   onChanged: () => Promise<void>;
   tab?: SettingsTab;
-  /** Extra tabs that live elsewhere: email setup and agent preferences. */
+  /** Extra tabs that live elsewhere: project repo/env/preview, email setup and agent preferences. */
+  projectPanel?: ReactNode;
   emailPanel?: ReactNode;
   agentsPanel?: ReactNode;
   accountsPanel?: ReactNode;
@@ -72,8 +73,9 @@ const ghostBtn = 'h-8 px-3 rounded-[8px] border border-hairline text-[12px] text
 const primaryBtn = 'h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40 shrink-0';
 
 /** Settings: solo or team, where the team opens Strata, invites and people, plus email and agents. */
-export function ShareModal({ open, session, onClose, onChanged, tab: initialTab = 'workspace', emailPanel, agentsPanel, accountsPanel, onOpenAiSetup }: Props) {
+export function ShareModal({ open, session, onClose, onChanged, tab: initialTab = 'workspace', projectPanel, emailPanel, agentsPanel, accountsPanel, onOpenAiSetup }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const wasOpenRef = useRef(false);
   const [people, setPeople] = useState<{ users: AccessUser[]; invites: InviteSummary[] }>({ users: [], invites: [] });
   const [address, setAddress] = useState<AddressStatus | null>(null);
   const [name, setName] = useState(session.workspaceName ?? '');
@@ -96,13 +98,19 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    setTab(initialTab);
-    setError(null);
-    setNewInvite(null);
-    setInviteNote(null);
-    setName(session.workspaceName ?? '');
-    void load();
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setTab(initialTab);
+      setError(null);
+      setNewInvite(null);
+      setInviteNote(null);
+      setName(session.workspaceName ?? '');
+      void load();
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -128,6 +136,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
 
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'workspace', label: 'Workspace' },
+    { id: 'project', label: 'Project' },
     { id: 'team', label: 'Team and invites' },
     { id: 'accounts', label: 'AI accounts' },
     { id: 'agents', label: 'Agents' },
@@ -374,6 +383,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                 {emailPanel ?? <p className="text-[12.5px] text-secondary">Email setup is not available.</p>}
               </div>
             )}
+            {tab === 'project' && (projectPanel ?? <p className="text-[12.5px] text-secondary">Project settings are not available.</p>)}
             {tab === 'accounts' && (accountsPanel ?? <p className="text-[12.5px] text-secondary">AI accounts are not available.</p>)}
             {tab === 'agents' && (agentsPanel ?? <p className="text-[12.5px] text-secondary">Agent settings are not available.</p>)}
           </div>

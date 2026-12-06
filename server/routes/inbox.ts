@@ -19,6 +19,7 @@ import {
 } from '../inbox';
 import { uid } from '../util';
 import { aiAnswer, answerQuestion, resumeAgent, tryDelegateReply } from './threads';
+import { approveTaskMerge, CONFLICT_RESUME_PROMPT, getTaskDiff } from '../integrations/repoFlow';
 
 const author = z.object({ name: z.string().max(60).optional(), memberId: z.string().max(40).optional() }).default({});
 const json = async (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
@@ -123,7 +124,14 @@ export function inboxRoutes(ctx: AppContext) {
     return c.json({ changes, agent });
   });
 
-  /** Reviewer approves a task or asks for changes. */
+  /** View changes: returns file summary + unified diff (`git diff <base>...<branch>`) for a task. */
+  app.get('/tasks/:taskId/diff', async (c) => {
+    const res = await getTaskDiff(ctx, c.req.param('taskId'));
+    if ('error' in res) return c.json({ error: res.error }, res.status as 400 | 404 | 500);
+    return c.json(res);
+  });
+
+  /** Reviewer approves a task (real local or GitHub merge) or asks for changes. */
   app.post('/tasks/:taskId/review', async (c) => {
     const body = z
       .object({
@@ -137,25 +145,31 @@ export function inboxRoutes(ctx: AppContext) {
     const task = (await ctx.store.get('tasks', c.req.param('taskId'))) as TaskItem | undefined;
     if (!task) return c.json({ error: 'Task not found' }, 404);
     const me = await actorId(ctx, c, body.data.author.memberId);
+    const origin = c.req.header('x-strata-client');
+
+    if (body.data.action === 'approve') {
+      const res = await approveTaskMerge(ctx, {
+        taskId: task.id,
+        actorId: me,
+        note: body.data.note,
+        origin,
+        onConflictResume: async (t, actor) => {
+          await resumeAgent(ctx, { taskId: t.id, actorId: actor, prompt: CONFLICT_RESUME_PROMPT, manual: true, origin });
+        },
+      });
+      if (!res.ok) {
+        return c.json({ error: res.error, conflict: res.conflict, blocked: res.blocked, changes: res.changes ?? [] }, res.status);
+      }
+      return c.json({ changes: res.changes, note: res.note, remote: res.remote });
+    }
+
     const reviewer = await recipientFor(ctx, task);
     const owner = await ownerMemberId(ctx);
     const lead = await projectLeadId(ctx, task.projectId);
     if (me !== reviewer && me !== task.reviewerId && me !== owner && me !== lead && me !== task.assigneeId) {
       return c.json({ error: 'Only the reviewer, project lead, assignee, or owner can review this' }, 403);
     }
-    const origin = c.req.header('x-strata-client');
     const name = await memberName(ctx, me);
-
-    if (body.data.action === 'approve') {
-      const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: body.data.note?.trim() ? `Approved: ${body.data.note.trim()}` : 'Approved and marked done.' };
-      const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'Done', comments: [...task.comments, comment] })], origin);
-      changes.push(...(await closeItems(ctx, (i) => i.kind === 'review' && i.taskId === task.id, me, origin)));
-      if (task.assigneeId !== me) {
-        changes.push(...(await notify(ctx, [inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${name} approved ${task.id}`, body: task.title, taskId: task.id })])));
-      }
-      return c.json({ changes });
-    }
-
     const note = body.data.note!.trim();
     const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Requested changes: ${note}` };
     const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'In progress', comments: [...task.comments, comment] })], origin);

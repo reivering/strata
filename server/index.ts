@@ -4,6 +4,7 @@ import { WebSocketServer } from 'ws';
 import { attachStatic, createApp } from './app';
 import { authorize, peerOfReq } from './access/routes';
 import { loadDotEnv } from './config';
+import { syncProjectPullRequests } from './integrations/repoFlow';
 import { uid } from './util';
 
 loadDotEnv(process.cwd());
@@ -57,7 +58,21 @@ server.on('upgrade', async (req, socket, head) => {
   });
 });
 
+// Refresh GitHub PR state every 60 seconds while anyone is connected.
+const prSyncTimer = setInterval(async () => {
+  if (ctx.hub.size === 0) return;
+  const projects = await ctx.store.all('projects').catch(() => []);
+  for (const p of projects) {
+    if (p.repoUrl) {
+      await syncProjectPullRequests(ctx, p.id).catch(() => undefined);
+    }
+  }
+}, 60_000);
+prSyncTimer.unref();
+
 const shutdown = async () => {
+  clearInterval(prSyncTimer);
+  await ctx.previews?.stopAll().catch(() => undefined);
   await ctx.share.stopAll().catch(() => undefined);
   wss.close();
   server.close();

@@ -9,6 +9,8 @@ import type { Hub } from './events';
 import type { Orchestrator } from './runners/orchestrator';
 import type { AccountPool } from './runners/accounts';
 import type { MailService } from './access/mail';
+import type { GitHubClient } from './integrations/github';
+import type { PreviewManager } from './preview/manager';
 
 export interface AppContext {
   config: Config;
@@ -21,6 +23,9 @@ export interface AppContext {
   runners: Orchestrator;
   accounts: AccountPool;
   mail: MailService;
+  previews?: PreviewManager;
+  /** Optional override for tests to inject a mocked GitHubClient. */
+  githubClient?: (token: string) => GitHubClient;
   fetch: typeof fetch;
   /** Background jobs (generation, agent runs, syncs) so tests can await them. */
   jobs: Set<Promise<unknown>>;

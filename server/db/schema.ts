@@ -10,6 +10,8 @@ export const projects = sqliteTable('projects', {
   floorplanUrl: text('floorplan_url'),
   repoUrl: text('repo_url'),
   repoPath: text('repo_path'),
+  repoManaged: integer('repo_managed', { mode: 'boolean' }),
+  previewCommand: text('preview_command'),
   milestones: json<string[]>('milestones').notNull(),
   isOnboarding: integer('is_onboarding', { mode: 'boolean' }).notNull().default(false),
   leadMemberId: text('lead_member_id'),

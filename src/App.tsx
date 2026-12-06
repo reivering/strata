@@ -35,6 +35,7 @@ import { ShareModal } from './components/ShareModal';
 import { InboxPanel } from './components/InboxPanel';
 import { InboxPrefsPanel } from './components/InboxPrefsPanel';
 import { AccountsPanel } from './components/AccountsPanel';
+import { ProjectRepoPanel } from './components/ProjectRepoPanel';
 import { MailPanel } from './components/MailPanel';
 import { inboxApi, outcomeText } from './lib/inbox';
 import { Guide } from './components/guide/Guide';
@@ -927,9 +928,19 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (res) showNotice(outcomeText(res.agent) ? `Changes requested. ${outcomeText(res.agent)}` : 'Changes requested');
   };
 
-  const handleApproveTask = async (taskId: string) => {
-    const res = await call(() => inboxApi.approveTask(taskId, author));
-    if (res) showNotice(`Approved ${taskId} and marked Done`);
+  const handleApproveTask = async (taskId: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await inboxApi.approveTask(taskId, author);
+      if (res?.changes?.length) ws.apply(res.changes);
+      showNotice(res?.note || `Approved ${taskId} and merged`, undefined, 'success');
+      return { ok: true };
+    } catch (e) {
+      const err = e as Error & { body?: { error?: string; changes?: Change[] } };
+      if (err.body?.changes?.length) ws.apply(err.body.changes);
+      const msg = err.body?.error || err.message || 'Could not approve task';
+      showNotice(msg, undefined, 'error');
+      return { ok: false, error: msg };
+    }
   };
 
   const handleHeldRun = async (taskId: string, action: 'approve' | 'discard', prompt?: string) => {
@@ -1298,6 +1309,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onAddTaskComment={handleAddTaskComment}
                 onRequestChanges={handleRequestChanges}
                 onApproveTask={handleApproveTask}
+                onApplyChanges={ws.apply}
                 onHeldRun={handleHeldRun}
                 isTeam={!!session && session.mode !== 'local'}
                 onCreateTask={handleCreateTask}
@@ -1530,6 +1542,17 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           open={shareOpen}
           session={session}
           onClose={() => setShareOpen(false)}
+          projectPanel={
+            <ProjectRepoPanel
+              project={activeProject}
+              githubProvider={providers.find((p) => p.key === 'github')}
+              onApplyChanges={ws.apply}
+              onOpenConnectors={() => {
+                setShareOpen(false);
+                setConnectorsOpen(true);
+              }}
+            />
+          }
           agentsPanel={<InboxPrefsPanel isTeam={session.mode !== 'local'} />}
           emailPanel={<MailPanel isOwner={!session.user || session.user.role === 'owner'} ownerEmail={session.user?.email} />}
           accountsPanel={

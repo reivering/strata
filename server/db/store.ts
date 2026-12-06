@@ -66,6 +66,8 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         'floorplanUrl',
         'repoUrl',
         'repoPath',
+        'repoManaged',
+        'previewCommand',
         'milestones',
         'isOnboarding',
         'leadMemberId',
