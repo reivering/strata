@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { RUNNERS } from '../../src/data/mockData';
@@ -164,7 +165,8 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     }
     const { text: bodyRaw, question: raw } = extractQuestion(afterActions);
     const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
-    const body = bodyRaw && summaryLines ? `${bodyRaw}\n\n${summaryLines}` : summaryLines || bodyRaw;
+    const bodyBase = bodyRaw && summaryLines ? `${bodyRaw}\n\n${summaryLines}` : summaryLines || bodyRaw;
+    const body = res.permissionNotice ? `${res.permissionNotice}\n\n${bodyBase || 'Done.'}` : bodyBase;
     const projectForRun = (await ctx.store.get('projects', thread.projectId)) as Project | undefined;
     // Parse an agent-supplied `Start command: <cmd>` line into project.previewCommand if empty.
     const detectedStartCmd = opts.mode === 'task' ? extractStartCommand(bodyRaw || res.text || '') : undefined;
@@ -583,6 +585,15 @@ export function threadRoutes(ctx: AppContext) {
       changes.push(...(await commit(ctx, [upsert('tasks', task)], origin)));
       thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, task, assigneeId, origin);
     }
+    const me = await actorId(ctx, c, body.data.author.memberId);
+    const effectiveTaskId = taskId ?? thread.linkedTaskId;
+    // Follow-up messages inside an existing task thread must stay in task mode inside that task's worktree!
+    if (effectiveTaskId && (!thread.worktreePath || !fs.existsSync(thread.worktreePath))) {
+      const existingTask = (await ctx.store.get('tasks', effectiveTaskId)) as TaskItem | undefined;
+      if (existingTask) {
+        thread = await prepareWorktree(ctx, thread, existingTask, me, origin);
+      }
+    }
     const human: ChatMessage = {
       id: uid('m'),
       role: 'human',
@@ -599,7 +610,7 @@ export function threadRoutes(ctx: AppContext) {
       timestamp: 'Just now',
       text: '',
       streaming: true,
-      linkedTaskId: taskId ?? thread.linkedTaskId,
+      linkedTaskId: effectiveTaskId,
     };
     changes.push(...(await appendMessages(ctx, thread.id, [human, agent], { runnerId: runner, linkedTaskId: thread.linkedTaskId, branch: thread.branch, worktreePath: thread.worktreePath, status: 'active' }, origin)));
     const history = transcript(thread);
@@ -607,8 +618,10 @@ export function threadRoutes(ctx: AppContext) {
       threadId: thread.id,
       messageId: agent.id,
       runner,
-      mode: taskId ? 'task' : 'chat',
-      taskId,
+      reasoning,
+      memberId: me,
+      mode: effectiveTaskId && thread.worktreePath ? 'task' : 'chat',
+      taskId: effectiveTaskId,
       prompt: `${history ? `Conversation so far:\n${history}\n\n` : ''}${body.data.author.name}: ${body.data.text}`,
     });
     return c.json({ changes, taskId, agentMessageId: agent.id });

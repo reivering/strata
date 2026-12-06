@@ -36,6 +36,8 @@ interface Attempt {
   env?: Record<string, string>;
 }
 
+export const FULL_PERMS_NOTICE = 'Running with full permissions because auto mode is not available.';
+
 export interface RunResult {
   text: string;
   backend: Backend;
@@ -44,6 +46,8 @@ export interface RunResult {
   simulated?: boolean;
   /** The stored account that answered, when one did. */
   accountId?: string;
+  /** Set when a task run had to fall back from auto mode to full permissions. */
+  permissionNotice?: string;
 }
 
 type FetchFn = typeof fetch;
@@ -308,7 +312,13 @@ export class Orchestrator {
         else {
           if (res.final && !text) push(res.final);
           else if (res.final && res.final.length > text.length) text = res.final;
-          return { text: tidyCopy(text.trim()), backend: at.backend, ...(at.backend === 'local' ? { simulated: true } : {}), ...(at.accountId ? { accountId: at.accountId } : {}) };
+          return {
+            text: tidyCopy(text.trim()),
+            backend: at.backend,
+            ...(at.backend === 'local' ? { simulated: true } : {}),
+            ...(at.accountId ? { accountId: at.accountId } : {}),
+            ...(res.permissionNotice ? { permissionNotice: res.permissionNotice } : {}),
+          };
         }
       } catch (e) {
         error = (e as Error).message;
@@ -325,7 +335,12 @@ export class Orchestrator {
     return { text: tidyCopy(text.trim()), backend: 'local', simulated: true, error: lastError };
   }
 
-  private async dispatch(at: Attempt, req: RunRequest, fullPrompt: string, push: (d: string) => void): Promise<{ final?: string; error?: string }> {
+  private async dispatch(
+    at: Attempt,
+    req: RunRequest,
+    fullPrompt: string,
+    push: (d: string) => void
+  ): Promise<{ final?: string; error?: string; permissionNotice?: string }> {
     switch (at.backend) {
       case 'claude-cli':
         return this.claudeCli(req, fullPrompt, push, at.env);
@@ -352,45 +367,73 @@ export class Orchestrator {
 
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli'), '--effort', effort];
-    if (req.mode === 'task') {
-      // Task runs execute inside the task's isolated worktree so agents can install dependencies and run tests.
-      args.push('--permission-mode', 'bypassPermissions');
-    } else {
-      // Never use `--permission-mode plan` for chat/canvas/humans/comments — it makes Claude refuse actions and write plan files!
-      // Instead disable local filesystem tools so chat runs stay read-only while freely emitting ```strata-action blocks.
-      args.push('--tools', '');
+    const model = await this.model(req.runnerId, 'cli');
+    const runOnce = async (taskModeFlag: 'auto' | 'bypassPermissions') => {
+      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--effort', effort];
+      if (req.mode === 'task') {
+        args.push('--permission-mode', taskModeFlag);
+      } else {
+        // Chat mode stays read-only with tools disabled so Claude never enters plan mode while emitting strata-action blocks.
+        args.push('--tools', '');
+      }
+      let final: string | undefined;
+      let error: string | undefined;
+      let streamed = false;
+      const out = await streamLines('claude', args, {
+        env,
+        cwd: req.cwd,
+        input: prompt,
+        signal: req.signal,
+        onLine: (line) => {
+          const r = parseClaudeLine(line);
+          if (r.delta) {
+            streamed = true;
+            push(r.delta);
+          }
+          if (r.final) final = r.final;
+          if (r.error) error = r.error;
+        },
+      });
+      if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `claude exited with ${out.code}`);
+      return { final, error, code: out.code, streamed };
+    };
+
+    if (req.mode !== 'task') {
+      const r = await runOnce('auto');
+      return { final: r.final, error: r.error };
     }
-    let final: string | undefined;
-    let error: string | undefined;
-    const out = await streamLines('claude', args, {
-      env,
-      cwd: req.cwd,
-      input: prompt,
-      signal: req.signal,
-      onLine: (line) => {
-        const r = parseClaudeLine(line);
-        if (r.delta) push(r.delta);
-        if (r.final) final = r.final;
-        if (r.error) error = r.error;
-      },
-    });
-    if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `claude exited with ${out.code}`);
-    return { final, error };
+
+    // Task mode: try `--permission-mode auto` first; if the CLI rejects it, fall back to bypassPermissions with a clear notice.
+    const first = await runOnce('auto');
+    const autoRejected =
+      !first.streamed &&
+      !first.final &&
+      first.code !== 0 &&
+      !!first.error &&
+      /auto|permission[- ]mode|invalid|unknown|not available|unsupported|unrecognized/i.test(first.error);
+    if (!autoRejected) {
+      return { final: first.final, error: first.error };
+    }
+    const fallback = await runOnce('bypassPermissions');
+    return { final: fallback.final, error: fallback.error, permissionNotice: FULL_PERMS_NOTICE };
   }
 
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const codexEffort = effort === 'max' ? 'xhigh' : effort;
-    const sandboxMode =
-      req.mode === 'task'
-        ? process.platform === 'win32'
-          ? 'danger-full-access'
-          : 'workspace-write'
-        : 'read-only';
-    const args = ['exec', '--json', '--skip-git-repo-check', '-s', sandboxMode, '-c', `model_reasoning_effort=${codexEffort}`];
-    if (req.mode === 'task' && sandboxMode === 'workspace-write') {
-      args.push('-c', 'sandbox_workspace_write.network_access=true');
+    const args = ['exec', '--json', '--skip-git-repo-check', '-c', `model_reasoning_effort=${codexEffort}`];
+    let permissionNotice: string | undefined;
+    if (req.mode === 'task') {
+      if (process.platform === 'win32') {
+        // On Windows, Codex's workspace-write sandbox (including --approve-for-me) hangs npm install indefinitely.
+        args.push('-s', 'danger-full-access');
+        permissionNotice = FULL_PERMS_NOTICE;
+      } else {
+        // On macOS/Linux, --approve-for-me implies workspace-write (and rejects -s workspace-write when passed alongside it).
+        args.push('--approve-for-me', '-c', 'sandbox_workspace_write.network_access=true');
+      }
+    } else {
+      args.push('-s', 'read-only');
     }
     const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
@@ -411,13 +454,20 @@ export class Orchestrator {
       },
     });
     if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `codex exited with ${out.code}`);
-    return { final, error };
+    return { final, error, ...(permissionNotice ? { permissionNotice } : {}) };
   }
 
   private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void) {
     const geminiModel = (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
-    const out = await streamLines('gemini', [...(geminiModel ? ['-m', geminiModel] : []), '-p', '-'], { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
-    return out.code === 0 ? {} : { error: out.stderr.slice(0, 300) || 'gemini failed' };
+    const args = [...(geminiModel ? ['-m', geminiModel] : [])];
+    let permissionNotice: string | undefined;
+    if (req.mode === 'task') {
+      args.push('--yolo');
+      permissionNotice = FULL_PERMS_NOTICE;
+    }
+    args.push('-p', '-');
+    const out = await streamLines('gemini', args, { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
+    return out.code === 0 ? { ...(permissionNotice ? { permissionNotice } : {}) } : { error: out.stderr.slice(0, 300) || 'gemini failed' };
   }
 
   private async anthropicApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
