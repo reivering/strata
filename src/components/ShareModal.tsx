@@ -75,6 +75,8 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [showEmailInvite, setShowEmailInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteNote, setInviteNote] = useState<string | null>(null);
 
@@ -123,7 +125,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
     { id: 'team', label: 'Team and invites' },
     { id: 'accounts', label: 'AI accounts' },
     { id: 'agents', label: 'Agents' },
-    { id: 'email', label: 'Email' },
+    { id: 'email', label: 'Email (optional)' },
   ];
 
   return (
@@ -211,54 +213,71 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                   </div>
                 )}
 
-                <Section
-                  title="Where your team opens Strata"
-                  hint="Strata uses this address in every invite link and email. It does not open ports or set up HTTPS: that is your network or server’s part."
-                >
-                  {isOwner ? <AddressPicker compact onSaved={(a) => setAddress(a)} /> : <CopyField value={address?.url ?? ''} />}
-                </Section>
-
-                {team && isOwner && (
-                  <Section title="Invite people" hint="Each link works once and expires after 7 days. Copy it now; for security it is not shown again.">
-                    <div className="text-[12px] text-secondary">
-                      Links use <span className="font-mono text-primary">{address?.url ?? '...'}</span>
-                    </div>
-                    {address?.isLocal ? (
-                      <p className="text-[12.5px] text-primary border-l-2 border-strong pl-2.5 leading-relaxed">
-                        This address only opens on this computer, so an invite would not work for anyone else. Choose Tailscale or a server address above first.
-                      </p>
-                    ) : (
-                      <>
-                        <div className="flex gap-2">
-                          <input
-                            className={inputCls}
-                            type="email"
-                            value={inviteEmail}
-                            onChange={(e) => setInviteEmail(e.target.value)}
-                            placeholder="Email, optional. Leave blank to copy a link instead."
-                          />
-                          <button
-                            className={primaryBtn}
-                            disabled={busy === 'invite'}
-                            onClick={() =>
-                              void run('invite', async () => {
-                                const r = await accessApi.invite('member', inviteEmail.trim() || undefined);
-                                setNewInvite(r.link);
-                                setInviteNote(r.emailed ? `Sent to ${inviteEmail.trim()}. You can also copy the link.` : r.emailError ?? null);
-                                if (r.emailed) setInviteEmail('');
-                              })
+                {team && isOwner && !address?.isLocal && (
+                  <Section
+                    title="Invite by link"
+                    hint="No email setup needed. Generate a link, paste it to your teammate, and they create their account right away (each link works once and expires in 7 days)."
+                  >
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <button
+                        type="button"
+                        className={primaryBtn}
+                        disabled={busy === 'invite'}
+                        onClick={() =>
+                          void run('invite', async () => {
+                            const r = await accessApi.invite('member');
+                            setNewInvite(r.link);
+                            setInviteNote(null);
+                            try {
+                              await navigator.clipboard?.writeText(r.link);
+                              setInviteCopied(true);
+                              setTimeout(() => setInviteCopied(false), 2000);
+                            } catch {
+                              // User can still click Copy on the field below
                             }
-                          >
-                            {inviteEmail.trim() ? 'Send invite' : 'Create invite link'}
-                          </button>
-                        </div>
-                        {newInvite && <CopyField value={newInvite} />}
-                        {inviteNote && <p className="text-[12px] text-secondary">{inviteNote}</p>}
-                        {inviteEmail.trim() && <p className="text-[12px] text-muted">Emails go out through the server set up under Email.</p>}
-                      </>
+                          })
+                        }
+                      >
+                        {busy === 'invite' ? 'Creating link...' : inviteCopied ? 'Link copied!' : 'Create & copy invite link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowEmailInvite((v) => !v)}
+                        className="text-[12px] text-muted hover:text-primary cursor-pointer"
+                      >
+                        {showEmailInvite ? 'Hide email option' : 'Or send by email'}
+                      </button>
+                    </div>
+                    {newInvite && <CopyField value={newInvite} />}
+                    {showEmailInvite && (
+                      <div className="flex gap-2 pt-1">
+                        <input
+                          className={inputCls}
+                          type="email"
+                          value={inviteEmail}
+                          onChange={(e) => setInviteEmail(e.target.value)}
+                          placeholder="teammate@example.com"
+                        />
+                        <button
+                          type="button"
+                          className={ghostBtn}
+                          disabled={busy === 'invite-email' || !inviteEmail.trim()}
+                          onClick={() =>
+                            void run('invite-email', async () => {
+                              const r = await accessApi.invite('member', inviteEmail.trim());
+                              setNewInvite(r.link);
+                              setInviteNote(r.emailed ? `Sent to ${inviteEmail.trim()}. You can also copy the link.` : r.emailError ?? null);
+                              if (r.emailed) setInviteEmail('');
+                            })
+                          }
+                        >
+                          Send email
+                        </button>
+                      </div>
                     )}
+                    {inviteNote && <p className="text-[12px] text-secondary">{inviteNote}</p>}
                     {people.invites.length > 0 && (
-                      <div className="space-y-1">
+                      <div className="space-y-1 pt-1">
                         {people.invites.map((inv) => (
                           <div key={inv.id} className="h-8 flex items-center justify-between text-[12px]">
                             <span className="text-secondary">
@@ -272,6 +291,19 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                       </div>
                     )}
                   </Section>
+                )}
+
+                <Section
+                  title="Where your team opens Strata"
+                  hint="Strata uses this address in every invite link. Pick Over Tailscale or your server address so teammates can open the link."
+                >
+                  {isOwner ? <AddressPicker compact onSaved={(a) => setAddress(a)} /> : <CopyField value={address?.url ?? ''} />}
+                </Section>
+
+                {team && isOwner && address?.isLocal && (
+                  <p className="text-[12.5px] text-primary border-l-2 border-strong pl-2.5 leading-relaxed">
+                    Choose Over Tailscale or a server address above first so your invite links work from your teammates’ devices.
+                  </p>
                 )}
 
                 {people.users.length > 0 && (
@@ -299,7 +331,19 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
               </>
             )}
 
-            {tab === 'email' && (emailPanel ?? <p className="text-[12.5px] text-secondary">Email setup is not available.</p>)}
+            {tab === 'email' && (
+              <div className="space-y-4">
+                <div className="p-3 rounded-[10px] bg-surface border border-hairline flex items-center justify-between gap-3">
+                  <span className="text-[12.5px] text-secondary">
+                    Email is optional — you can invite teammates with a one-click link right now without configuring SMTP.
+                  </span>
+                  <button type="button" className={ghostBtn} onClick={() => setTab('team')}>
+                    Get invite link
+                  </button>
+                </div>
+                {emailPanel ?? <p className="text-[12.5px] text-secondary">Email setup is not available.</p>}
+              </div>
+            )}
             {tab === 'accounts' && (accountsPanel ?? <p className="text-[12.5px] text-secondary">AI accounts are not available.</p>)}
             {tab === 'agents' && (agentsPanel ?? <p className="text-[12.5px] text-secondary">Agent settings are not available.</p>)}
           </div>
