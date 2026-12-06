@@ -250,11 +250,11 @@ export function ModelMenu({
         type="button"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline flex items-center gap-1.5 text-[12px] text-primary cursor-pointer disabled:opacity-50"
+        className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface border border-hairline inline-flex items-center gap-1.5 text-[12px] text-primary whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
       >
-        <span className="text-muted">{catalogFor(value).provider}</span>
-        <span>{label}</span>
-        <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas text-muted">{reasoningLabel(currentReasoning)}</span>
+        <span className="text-muted shrink-0">{catalogFor(value).provider}</span>
+        <span className="shrink-0">{label}</span>
+        <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas text-muted shrink-0">{reasoningLabel(currentReasoning)}</span>
         {activeAccountLabel && (
           <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas border border-hairline text-secondary max-w-[110px] truncate" title={`Using login: ${activeAccountLabel}`}>
             {activeAccountLabel}

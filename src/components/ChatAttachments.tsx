@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, Film, Music, Paperclip, X, Download } from 'lucide-react';
+import { Check, FileText, Film, FolderInput, Music, Paperclip, X, Download } from 'lucide-react';
 import type { Change, ChatAttachment, DriveFileItem } from '../types/strata';
-import { api } from '../lib/api';
+import { api, post } from '../lib/api';
 
 /** Upload dropped/pasted/selected media files into the project's Files store and return chat attachment records. */
 export async function uploadChatFiles(
@@ -63,8 +63,14 @@ export const PendingAttachments: React.FC<{
 };
 
 /** Renders inline images (clickable lightbox), video, audio, or downloadable file cards inside a chat message. */
-export const MessageAttachments: React.FC<{ items?: ChatAttachment[] }> = ({ items }) => {
+export const MessageAttachments: React.FC<{
+  items?: ChatAttachment[];
+  projectId?: string;
+  onSavedToFiles?: (changes: Change[]) => void;
+}> = ({ items, projectId, onSavedToFiles }) => {
   const [lightbox, setLightbox] = useState<ChatAttachment | null>(null);
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!lightbox) return;
@@ -75,24 +81,65 @@ export const MessageAttachments: React.FC<{ items?: ChatAttachment[] }> = ({ ite
     return () => window.removeEventListener('keydown', onKey);
   }, [lightbox]);
 
+  const saveToFiles = async (a: ChatAttachment) => {
+    const pid = projectId ?? a.url.match(/^\/api\/assets\/([^/]+)\//)?.[1];
+    if (!pid) return;
+    setSavingId(a.id);
+    try {
+      const res = await post<{ changes?: Change[] }>(`/api/projects/${encodeURIComponent(decodeURIComponent(pid))}/files/from-asset`, {
+        url: a.url,
+        name: a.name,
+      });
+      setSavedIds((prev) => ({ ...prev, [a.id]: true }));
+      if (res.changes?.length) onSavedToFiles?.(res.changes);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   if (!items?.length) return null;
   return (
     <div className="mt-1.5 space-y-1.5">
       {items.map((a) => {
-        const isImg = a.mimeType.startsWith('image/');
+        const isImg = a.mimeType.startsWith('image/') || /\.(svg|png|jpe?g|gif|webp)$/i.test(a.name);
         const isVideo = a.mimeType.startsWith('video/');
         const isAudio = a.mimeType.startsWith('audio/');
+        const isDraft = Boolean(a.ephemeral || a.url.startsWith('/api/assets/'));
+        const saveBar = isDraft ? (
+          <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted">
+            <span className="truncate">{a.name}</span>
+            {savedIds[a.id] ? (
+              <span className="inline-flex items-center gap-1 text-emerald-400 shrink-0">
+                <Check className="w-3 h-3" strokeWidth={2} />
+                Saved to Files
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={savingId === a.id}
+                onClick={() => void saveToFiles(a)}
+                className="inline-flex items-center gap-1 text-secondary hover:text-primary cursor-pointer shrink-0 disabled:opacity-40"
+              >
+                <FolderInput className="w-3 h-3" strokeWidth={1.5} />
+                <span>{savingId === a.id ? 'Saving...' : 'Save to Files'}</span>
+              </button>
+            )}
+          </div>
+        ) : null;
+
         if (isImg) {
           return (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => setLightbox(a)}
-              className="block rounded-[8px] overflow-hidden border border-hairline hover:border-strong transition-colors cursor-pointer bg-canvas max-w-full"
-              title={`Expand ${a.name}`}
-            >
-              <img src={a.url} alt={a.name} className="max-h-[220px] max-w-full object-contain block" />
-            </button>
+            <div key={a.id} className="space-y-0.5 max-w-full">
+              <button
+                type="button"
+                onClick={() => setLightbox(a)}
+                className="block rounded-[8px] overflow-hidden border border-hairline hover:border-strong transition-colors cursor-pointer bg-canvas max-w-full"
+                title={`Expand ${a.name}`}
+              >
+                <img src={a.url} alt={a.name} className="max-h-[220px] max-w-full object-contain block" />
+              </button>
+              {saveBar}
+            </div>
           );
         }
         if (isVideo) {
@@ -117,26 +164,28 @@ export const MessageAttachments: React.FC<{ items?: ChatAttachment[] }> = ({ ite
           );
         }
         return (
-          <a
-            key={a.id}
-            href={`${a.url}?download=1`}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[12px] text-primary transition-colors"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              {a.mimeType.includes('video') ? (
-                <Film className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
-              ) : (
-                <FileText className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
-              )}
-              <span className="truncate">{a.name}</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-[11px] text-muted shrink-0">
-              <span>{a.sizeLabel}</span>
-              <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </span>
-          </a>
+          <div key={a.id} className="space-y-0.5">
+            <a
+              href={`${a.url}?download=1`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[12px] text-primary transition-colors"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {a.mimeType.includes('video') ? (
+                  <Film className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
+                )}
+                <span className="truncate">{a.name}</span>
+              </span>
+              <span className="flex items-center gap-1.5 text-[11px] text-muted shrink-0">
+                <span>{a.sizeLabel}</span>
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </span>
+            </a>
+            {saveBar}
+          </div>
         );
       })}
 

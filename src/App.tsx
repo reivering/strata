@@ -36,6 +36,7 @@ import { InboxPanel } from './components/InboxPanel';
 import { InboxPrefsPanel } from './components/InboxPrefsPanel';
 import { AccountsPanel } from './components/AccountsPanel';
 import { ProjectRepoPanel } from './components/ProjectRepoPanel';
+import { AstroAssistant } from './components/AstroAssistant';
 import { MailPanel } from './components/MailPanel';
 import { inboxApi, outcomeText } from './lib/inbox';
 import { Guide } from './components/guide/Guide';
@@ -220,6 +221,18 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (ws.status !== 'loading' && projects.length && !projects.some((p) => p.id === projectId)) setProjectId(projects[0].id);
   }, [ws.status, projects, projectId]);
 
+  const [highlightCanvasTargetId, setHighlightCanvasTargetId] = useState<string | undefined>(undefined);
+  const openCanvasTarget = useCallback((pidTo: string, boardId: string, targetId?: string) => {
+    if (pidTo !== projectId) setProjectId(pidTo);
+    setActiveBoardId(boardId);
+    setActiveModule('canvas');
+    setInboxOpen(false);
+    if (targetId) {
+      setHighlightCanvasTargetId(undefined);
+      requestAnimationFrame(() => setHighlightCanvasTargetId(targetId));
+    }
+  }, [projectId]);
+
   // Popup notification whenever a new Inbox item arrives for the signed-in user (unless silenced in Settings).
   const seenInboxRef = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -234,12 +247,15 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (!fresh.length) return;
     if (localStorage.getItem('strata.silencePopups') === 'true') return;
     const latest = fresh[0];
+    const action = latest.boardId
+      ? { label: 'Open in Canvas', run: () => openCanvasTarget(latest.projectId, latest.boardId!, latest.messageId) }
+      : { label: 'Open Inbox', run: () => setInboxOpen(true) };
     showNotice(
-      latest.body ? `${latest.title} — ${latest.body.slice(0, 90)}` : latest.title,
-      { label: 'Open Inbox', run: () => setInboxOpen(true) },
+      latest.body ? `${latest.title}: ${latest.body.slice(0, 90)}` : latest.title,
+      action,
       'info'
     );
-  }, [cols.inbox, currentUserId, ws.status, showNotice]);
+  }, [cols.inbox, currentUserId, ws.status, showNotice, openCanvasTarget]);
   const currentUser =
     members[currentUserId] ??
     MEMBERS[currentUserId] ??
@@ -516,12 +532,19 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     }
   };
 
-  const handleSendRoomMessage = async (text: string, askAi: boolean, modelId: AgentModelId, attachments?: ChatAttachment[]) => {
+  const handleSendRoomMessage = async (
+    text: string,
+    askAi: boolean,
+    modelId: AgentModelId,
+    attachments?: ChatAttachment[],
+    replyTo?: { id: string; senderName: string; text: string }
+  ) => {
     if (!activeBoard) return;
     await call(() =>
       post<WithChanges>(`/api/projects/${pid}/canvas/room`, {
         boardId: activeBoard.id,
         text,
+        ...(replyTo ? { replyTo } : {}),
         ...(attachments?.length ? { attachments } : {}),
         senderName: currentUser.name,
         askAi,
@@ -529,6 +552,10 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         accountId: selectedAccountFor(modelId),
       })
     );
+  };
+
+  const handleDeleteEdge = (edgeId: string) => {
+    setCanvasEdges((prev) => prev.filter((e) => e.id !== edgeId));
   };
 
   const handleCancelCanvasRun = async (target: { messageId?: string; nodeId?: string }) => {
@@ -605,7 +632,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const finalizeApi: FinalizeApi = {
     clarify: async (modelId) => {
       requireLive();
-      return post<{ questions: ClarifyQuestion[]; isFeatureExpansion: boolean }>(`/api/projects/${pid}/finalize/clarify`, {
+      return post<{ questions: ClarifyQuestion[]; warnings?: string[]; mode?: 'setup' | 'add' | 'update'; isFeatureExpansion: boolean }>(`/api/projects/${pid}/finalize/clarify`, {
         boardId: activeBoard?.id,
         modelId,
       });
@@ -619,6 +646,15 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         answers,
       });
       return res.brief;
+    },
+    reviseBrief: async (modelId, brief, instruction) => {
+      requireLive();
+      return post<{ brief: FinalizeBrief; reply: string }>(`/api/projects/${pid}/finalize/revise-brief`, {
+        boardId: activeBoard?.id,
+        modelId,
+        brief,
+        instruction,
+      });
     },
     plan: async (modelId, brief) => {
       requireLive();
@@ -1221,11 +1257,13 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onVoteNode={handleVoteNode}
                 onCommentNode={handleCommentNode}
                 onConnectNodes={handleConnectNodes}
+                onDeleteEdge={handleDeleteEdge}
                 onGenerateCanvasCard={handleGenerateCanvasCard}
                 onSaveCardToFiles={handleSaveCardToFiles}
                 onSendRoomMessage={handleSendRoomMessage}
                 onCancelCanvasRun={handleCancelCanvasRun}
                 onUploadChatFiles={handleUploadChatFiles}
+                highlightTargetId={highlightCanvasTargetId}
                 onClearCanvas={handleClearCanvas}
                 onRestoreSampleCanvas={handleRestoreSampleCanvas}
                 finalize={finalizeApi}
@@ -1467,12 +1505,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           navigate('humans', channelId);
           setInboxOpen(false);
         }}
-        onOpenCanvas={(pidTo, boardId) => {
-          if (pidTo !== projectId) selectProject(pidTo);
-          setActiveBoardId(boardId);
-          navigate('canvas');
-          setInboxOpen(false);
-        }}
+        onOpenCanvas={(pidTo, boardId, targetId) => openCanvasTarget(pidTo, boardId, targetId)}
       />
 
       {/* New Project Modal */}
@@ -1611,6 +1644,16 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
+      )}
+
+      {!onboardingOpen && activeProject && (
+        <AstroAssistant
+          projectId={activeProject.id}
+          boardId={activeBoard?.id}
+          activeModule={activeModule}
+          runners={runners}
+          onApplyChanges={ws.apply}
+        />
       )}
 
       {!onboardingOpen && (

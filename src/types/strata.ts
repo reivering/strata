@@ -37,6 +37,7 @@ export interface CanvasComment {
   authorId: MemberId | 'agent';
   authorName: string;
   text: string;
+  attachments?: ChatAttachment[];
 }
 
 export type CanvasNodeKind = 'note' | 'wireframe' | 'visual' | 'file';
@@ -95,6 +96,8 @@ export interface ChatAttachment {
   mimeType: string;
   sizeLabel: string;
   url: string;
+  /** True for AI-generated inline drafts kept out of Files until explicitly saved. */
+  ephemeral?: boolean;
 }
 
 export interface CanvasRoomMessage {
@@ -106,6 +109,7 @@ export interface CanvasRoomMessage {
   modelId?: AgentModelId;
   timestamp: string;
   text: string;
+  replyTo?: { id: string; senderName: string; text: string };
   attachments?: ChatAttachment[];
   createdNodeId?: string;
   /** An AI reply still being written, or one that failed. */

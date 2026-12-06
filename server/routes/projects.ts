@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { CanvasBoard, HumanChannel, Project } from '../../src/types/strata';
-import { brief, checkPlan, clarify, draftPlan, forge, loadBoard, resetPreview, revisePlan } from '../canvas/finalize';
+import { brief, checkPlan, clarify, draftPlan, forge, loadBoard, resetPreview, reviseBrief, revisePlan } from '../canvas/finalize';
 import { del } from '../db/store';
 import { actorId, ownerMemberId } from '../inbox';
 import { planImpact } from '../../src/lib/plan';
@@ -211,13 +211,14 @@ export function projectRoutes(ctx: AppContext) {
     return c.json({ board, changes });
   });
 
-  /** Step 1: the frontier model reads every card, file and Room chat message and asks questions. */
+  /** Step 1: the frontier model reads every card, file and Room chat message and asks questions (incremental on re-finalize). */
   app.post('/projects/:projectId/finalize/clarify', async (c) => {
     const body = z.object({ boardId: z.string(), modelId }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     try {
       const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
-      return c.json({ questions: await clarify(ctx, b, body.data.modelId), isFeatureExpansion: b.isFeature });
+      const out = await clarify(ctx, b, body.data.modelId);
+      return c.json({ questions: out.questions, warnings: out.warnings, mode: out.mode, isFeatureExpansion: b.isFeature });
     } catch (e) {
       const f = fail(e);
       return c.json({ error: f.error }, f.status);
@@ -234,6 +235,21 @@ export function projectRoutes(ctx: AppContext) {
       const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
       const name = body.data.projectName.trim() || b.project.name;
       return c.json({ brief: await brief(ctx, b, body.data.modelId, name, body.data.answers) });
+    } catch (e) {
+      const f = fail(e);
+      return c.json({ error: f.error }, f.status);
+    }
+  });
+
+  /** Interactive chat bar on Step 2 (Review project brief) to modify scope freely. */
+  app.post('/projects/:projectId/finalize/revise-brief', async (c) => {
+    const body = z
+      .object({ boardId: z.string(), modelId, brief: briefShape, instruction: z.string().trim().min(1).max(1500) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid request' }, 400);
+    try {
+      const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
+      return c.json(await reviseBrief(ctx, b, body.data.modelId, body.data.brief, body.data.instruction));
     } catch (e) {
       const f = fail(e);
       return c.json({ error: f.error }, f.status);

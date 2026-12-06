@@ -431,4 +431,136 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(cliSnap.exitCode).toBe(0);
     expect(cliSnap.logs.join('\n')).toContain('CLI_OUTPUT_OK');
   });
+
+  it('supports Paperclip PKCE Claude OAuth, inline-only media drafts (not auto-saved to Files), Room chat replies, brief chat, and Astro actions', async () => {
+    const t = await freshApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
+    const initialFilesCount = ws0.files.filter((f: { projectId: string }) => f.projectId === projectId).length;
+
+    // 1. Paperclip-style Claude PKCE OAuth: generates authorize URL immediately + exchanges code
+    const acctRes = await t.post('/api/ai-accounts', { provider: 'claude', kind: 'claude-token', label: 'Anan Claude', personal: false });
+    expect(acctRes.status).toBe(200);
+    const acctId = acctRes.data.account.id as string;
+    const loginStart = await t.post(`/api/ai-accounts/${acctId}/claude-login`, {});
+    expect(loginStart.status).toBe(200);
+    expect(loginStart.data.url).toContain('https://claude.ai/oauth/authorize');
+    expect(loginStart.data.url).toContain('code_challenge=');
+
+    const origFetch = t.ctx.fetch;
+    t.ctx.fetch = (async (url: string) => {
+      if (String(url).includes('oauth/token')) {
+        return new Response(JSON.stringify({ access_token: 'sk-ant-oat01-exchanged-token-123456' }), { status: 200 });
+      }
+      return origFetch(url as never);
+    }) as typeof fetch;
+
+    const exchanged = await t.post(`/api/ai-accounts/${acctId}/claude-exchange`, { code: 'authcode123#state456' });
+    expect(exchanged.status).toBe(200);
+    expect(exchanged.data.account.ready).toBe(true);
+
+    // 2. Inline-only generated media in card comments: attaches preview to comment and does NOT auto-clog Files!
+    const node = ws0.nodes.find((n: { projectId: string }) => n.projectId === projectId);
+    let cStep = 0;
+    t.ctx.runners.run = (async () => {
+      cStep++;
+      if (cStep === 1) {
+        return {
+          text:
+            'Drafted a poster for you inline!\n```strata-action\n' +
+            JSON.stringify({ action: 'generate_media', kind: 'visual', title: 'Zombie Poster', filename: 'zombie-poster.svg', prompt: 'Zombie shooter poster' }) +
+            '\n```',
+          backend: 'local',
+        };
+      }
+      return { text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#7c66dc"/></svg>', backend: 'local' };
+    }) as never;
+
+    const cm = await t.post(`/api/canvas/nodes/${node.id}/comments`, {
+      text: '@ai make a poster and send it here',
+      author: { name: 'Nana', memberId: 'anan' },
+    });
+    expect(cm.status).toBe(200);
+    await t.settle();
+
+    const wsAfterMedia = (await t.get('/api/workspace')).data;
+    // Files count MUST NOT increase automatically!
+    expect(wsAfterMedia.files.filter((f: { projectId: string }) => f.projectId === projectId).length).toBe(initialFilesCount);
+    const updatedNode = wsAfterMedia.nodes.find((n: { id: string }) => n.id === node.id);
+    const aiComment = updatedNode.comments[updatedNode.comments.length - 1];
+    expect(aiComment.attachments?.length).toBe(1);
+    expect(aiComment.attachments[0].ephemeral).toBe(true);
+
+    // Explicitly saving that inline draft to Files adds it cleanly
+    const saved = await t.post(`/api/projects/${projectId}/files/from-asset`, {
+      url: aiComment.attachments[0].url,
+      name: aiComment.attachments[0].name,
+      updatedBy: 'Nana',
+    });
+    expect(saved.status).toBe(200);
+    const wsAfterSave = (await t.get('/api/workspace')).data;
+    expect(wsAfterSave.files.filter((f: { projectId: string }) => f.projectId === projectId).length).toBe(initialFilesCount + 1);
+
+    // 3. WhatsApp-style replyTo in Canvas Room chat
+    const r1 = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: 'Original idea message',
+      senderName: 'Nana',
+      askAi: false,
+    });
+    const wsR1 = (await t.get('/api/workspace')).data;
+    const origMsg = wsR1.roomMessages.find((m: { text: string }) => m.text === 'Original idea message');
+    expect(r1.status).toBe(200);
+    const r2 = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: 'Replying directly to that!',
+      replyTo: { id: origMsg.id, senderName: 'Nana', text: 'Original idea message' },
+      senderName: 'Jaime',
+      askAi: false,
+    });
+    expect(r2.status).toBe(200);
+    const wsR2 = (await t.get('/api/workspace')).data;
+    const replyMsg = wsR2.roomMessages.find((m: { text: string }) => m.text === 'Replying directly to that!');
+    expect(replyMsg.replyTo?.id).toBe(origMsg.id);
+
+    // 4. Finalize Step 2 interactive brief chat (revise-brief)
+    t.ctx.runners.run = (async () => ({
+      text: JSON.stringify({
+        reply: 'Added the 2-guest format to the brief.',
+        title: 'Gameday Party',
+        summary: 'A party game built for our two guests (day trader and handbag designer).',
+        scope: [{ title: 'Party lobby', note: 'Four players join on phones.' }],
+      }),
+      backend: 'local',
+    })) as never;
+    const revBrief = await t.post(`/api/projects/${projectId}/finalize/revise-brief`, {
+      boardId,
+      modelId: 'claude-opus',
+      brief: { title: 'Gameday', summary: 'Old summary', scope: [{ title: 'Lobby', note: 'Old note' }] },
+      instruction: 'Clarify it is built for our two guests',
+    });
+    expect(revBrief.status).toBe(200);
+    expect(revBrief.data.brief.summary).toContain('day trader');
+
+    // 5. Astro assistant executes workspace actions across the app
+    t.ctx.runners.run = (async () => ({
+      text:
+        'Created the task for you!\n```strata-action\n' +
+        JSON.stringify({ action: 'create_task', title: 'Design zombie wave spawner', description: 'Spawn waves every 15s' }) +
+        '\n```',
+      backend: 'local',
+    })) as never;
+    const astroRes = await t.post('/api/astro/chat', {
+      projectId,
+      boardId,
+      activeModule: 'canvas',
+      modelId: 'claude-opus',
+      message: 'Go create a task to design the zombie wave spawner',
+    });
+    expect(astroRes.status).toBe(200);
+    expect(astroRes.data.reply).toContain('Design zombie wave spawner');
+    const wsAfterAstro = (await t.get('/api/workspace')).data;
+    expect(wsAfterAstro.tasks.some((tk: { title: string }) => tk.title === 'Design zombie wave spawner')).toBe(true);
+  });
 });

@@ -27,6 +27,7 @@ import { connectorRoutes } from './routes/connectors';
 import { importRoutes } from './routes/import';
 import { feedbackApi, feedbackRoutes } from './routes/feedback';
 import { previewRoutes } from './routes/preview';
+import { astroRoutes } from './routes/astro';
 import { PreviewManager } from './preview/manager';
 import { syncRoots } from './integrations/mirror';
 
@@ -167,6 +168,7 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api', connectorRoutes(ctx));
   app.route('/api', importRoutes(ctx));
   app.route('/api', previewRoutes(ctx));
+  app.route('/api', astroRoutes(ctx));
   app.route('/api', feedbackRoutes(ctx));
   app.route('/v2', feedbackApi(ctx));
 

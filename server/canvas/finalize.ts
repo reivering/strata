@@ -109,16 +109,92 @@ const sanitizeQuestions = (qs: unknown): ClarifyQuestion[] | undefined => {
   return out.length ? out : undefined;
 };
 
-export async function clarify(ctx: AppContext, b: BoardSnapshot, modelId: AgentModelId): Promise<ClarifyQuestion[]> {
+export async function clarify(
+  ctx: AppContext,
+  b: BoardSnapshot,
+  modelId: AgentModelId
+): Promise<{ questions: ClarifyQuestion[]; warnings: string[]; mode: PlanMode }> {
   const fallback = b.isFeature ? featureQuestions(b) : DEFAULT_QUESTIONS;
-  if (!b.nodes.length) return fallback;
+  const warnings: string[] = [];
+  if (b.mode === 'update') {
+    const existingForBoard = b.tasks.filter((t) => t.sourceBoardId && b.boardIds.includes(t.sourceBoardId));
+    const lockedCount = existingForBoard.filter((t) => !!lockReason(t)).length;
+    warnings.push(
+      `This canvas was already finalized (${existingForBoard.length} existing task${existingForBoard.length === 1 ? '' : 's'}). Re-finalizing only accounts for net-new or changed cards${
+        lockedCount > 0 ? `, and ${lockedCount} started or edited task${lockedCount === 1 ? '' : 's'} will stay untouched` : ''
+      }.`
+    );
+  }
+  if (!b.nodes.length) return { questions: fallback, warnings, mode: b.mode };
+
+  const existingTasksSummary =
+    b.mode !== 'setup' && b.tasks.length
+      ? `\n\nALREADY FINALIZED TASKS (DO NOT re-ask questions about these or overwrite them; focus ONLY on net-new additions, changes, and any logic conflicts with the existing build):\n${b.tasks
+          .slice(0, 60)
+          .map((t) => `- ${t.id} [${t.milestone}] ${t.title} (${t.status}): ${t.description.slice(0, 120)}`)
+          .join('\n')}`
+      : '';
+
+  const instruction =
+    b.mode === 'update'
+      ? `This canvas was ALREADY finalized earlier. Compare the canvas cards and chat against the ALREADY FINALIZED TASKS above. Ask ONLY 1 to 3 clarifying questions about NET-NEW additions, changed details, or potential logic conflicts with the existing build. Do NOT re-ask questions that are already decided in the existing build. Also include a "warnings" array listing any logic conflicts or risks to existing tasks (or [] if none). Reply with JSON only: {"questions":[{"question":"...","options":["...","..."]}],"warnings":["..."]}`
+      : b.mode === 'add'
+        ? `This canvas adds a new feature on top of an existing build. Review the existing tasks above and ask 2 or 3 clarifying questions focused ONLY on how this new feature integrates with (or might conflict with) the current build. Also include a "warnings" array for any logic conflicts with existing tasks (or [] if none). Reply with JSON only: {"questions":[{"question":"...","options":["...","..."]}],"warnings":["..."]}`
+        : `Read every card, file and chat message above. Ask the two or three most important clarifying questions the team must answer before a project brief can be written. Each question needs two or three short answer options. Reply with JSON only: {"questions":[{"question":"...","options":["...","..."]}],"warnings":[]}`;
+
   const res = await ctx.runners.run({
     runnerId: modelId,
-    system: await projectContext(ctx.store, b.project.id, { maxChars: 10_000 }),
-    prompt: `${boardDigest(b)}\n\nRead every card, file and chat message above. Ask the two or three most important clarifying questions the team must answer before a project brief can be written. Each question needs two or three short answer options. Reply with JSON only: {"questions":[{"question":"...","options":["...","..."]}]}`,
-    fallback: () => JSON.stringify({ questions: fallback }),
+    system: await projectContext(ctx.store, b.project.id, { maxChars: 24_000 }),
+    prompt: `${boardDigest(b)}${existingTasksSummary}\n\n${instruction}`,
+    fallback: () => JSON.stringify({ questions: fallback, warnings: [] }),
   });
-  return sanitizeQuestions(extractJson<{ questions?: unknown }>(res.text)?.questions) ?? fallback;
+  const parsed = extractJson<{ questions?: unknown; warnings?: unknown }>(res.text);
+  if (Array.isArray(parsed?.warnings)) {
+    for (const w of parsed.warnings.slice(0, 4)) {
+      if (typeof w === 'string' && w.trim()) warnings.push(tidyCopy(w).slice(0, 260));
+    }
+  }
+  return { questions: sanitizeQuestions(parsed?.questions) ?? fallback, warnings, mode: b.mode };
+}
+
+/** Interactive chat refinement on Step 2 (Review project brief) before generating tasks. */
+export async function reviseBrief(
+  ctx: AppContext,
+  b: BoardSnapshot,
+  modelId: AgentModelId,
+  current: FinalizeBrief,
+  instruction: string
+): Promise<{ brief: FinalizeBrief; reply: string }> {
+  const res = await ctx.runners.run({
+    runnerId: modelId,
+    system: await projectContext(ctx.store, b.project.id, { maxChars: 20_000 }),
+    prompt: `${boardDigest(b)}\n\nCurrent brief:\n${JSON.stringify(current)}\n\nThe team asks to change the brief:\n"${instruction}"\n\nUpdate the brief title, summary, and scope items to match what the team asked. Reply with JSON only: {"reply":"one sentence confirming what changed","title":"...","summary":"...","scope":[{"title":"...","note":"..."}]}`,
+    fallback: () =>
+      JSON.stringify({
+        reply: 'Updated the brief with your note.',
+        title: current.title,
+        summary: `${current.summary} ${instruction}`.slice(0, 1200),
+        scope: current.scope,
+      }),
+  });
+  const parsed = extractJson<{ reply?: string; title?: string; summary?: string; scope?: { title?: string; note?: string }[] }>(res.text);
+  if (!parsed?.summary) {
+    return {
+      brief: { ...current, summary: `${current.summary}\n${instruction}`.slice(0, 1200) },
+      reply: 'Added your note to the brief.',
+    };
+  }
+  const scope = Array.isArray(parsed.scope)
+    ? parsed.scope.filter((s) => s?.title).map((s) => ({ title: tidyCopy(String(s.title)).slice(0, 80), note: tidyCopy(String(s.note ?? '')).slice(0, 240) }))
+    : current.scope;
+  return {
+    brief: {
+      title: tidyCopy(String(parsed.title || current.title)).slice(0, 100),
+      summary: tidyCopy(String(parsed.summary)).slice(0, 1400),
+      scope: scope.length ? scope : current.scope,
+    },
+    reply: tidyCopy(String(parsed.reply || 'Updated the brief.')).slice(0, 260),
+  };
 }
 
 function fallbackBrief(b: BoardSnapshot, name: string, answers: { question: string; answer: string }[]): FinalizeBrief {
@@ -284,7 +360,7 @@ export async function draftPlan(ctx: AppContext, b: BoardSnapshot, modelId: Agen
       ? 'This is the project\'s first plan. Propose three to five milestones in build order, then the tasks for each.'
       : b.mode === 'add'
         ? `This canvas adds a feature to an existing project. Put its tasks under a new milestone named "${b.board.name}". You may place a task in an existing milestone (${b.project.milestones.join(' | ')}) when it clearly belongs there.`
-        : `This canvas was finalized before and has changed. Revise its tasks. Keep the "id" of a task you keep or change; leave out tasks it no longer needs. These tasks are already started and must stay: ${locked.map((l) => l.title).join('; ') || 'none'}.`;
+        : `This canvas was finalized before and has changed. Keep every existing task intact by preserving its "id" unless the user explicitly asked to change or drop it, and ADD only net-new tasks for newly added cards or details. These tasks are already started or edited and must never be overwritten: ${locked.map((l) => l.title).join('; ') || 'none'}.`;
   const res = await ctx.runners.run({
     runnerId: modelId,
     system: await projectContext(ctx.store, b.project.id, { maxChars: 10_000 }),

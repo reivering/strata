@@ -232,45 +232,39 @@ export async function executeStrataActions(
         const title = tidyCopy(String(act.title || prompt.slice(0, 48))).slice(0, 80);
         const formats: GeneratedFileFormat[] = ['pdf', 'txt', 'md', 'csv', 'html'];
         const format = kind === 'file' && formats.includes(act.fileFormat as GeneratedFileFormat) ? (act.fileFormat as GeneratedFileFormat) : kind === 'file' ? 'pdf' : undefined;
+        const medId = uid('med');
         const art = await generateArtifact(
           ctx,
-          { projectId: exec.projectId, nodeId: uid('med'), prompt, kind, format, modelId: exec.modelId, accountId: exec.accountId },
+          { projectId: exec.projectId, nodeId: medId, prompt, kind, format, modelId: exec.modelId, accountId: exec.accountId },
           project.name
         );
-        const src = art.assetUrl ? path.join(assetDir(ctx.config.dataDir, exec.projectId), decodeURIComponent(art.assetUrl.split('/').pop() ?? '')) : '';
         const ext = kind === 'visual' ? 'svg' : kind === 'wireframe' ? 'html' : format ?? 'pdf';
         const filename = (typeof act.filename === 'string' && act.filename.trim()) || art.fileMeta?.filename || `${slugify(title, 40)}.${ext}`;
-        const data = src && fs.existsSync(src) ? fs.readFileSync(src) : Buffer.from(art.fileMeta?.excerpt || art.note || title, 'utf8');
-        const id = uid('fl');
-        const storagePath = writeStoredFile(ctx.config.dataDir, exec.projectId, id, filename, data);
-        const mirrored = project.cloudMirror.provider !== 'none';
         const mimeType = mimeFor(filename);
-        const file: DriveFileItem = {
-          id,
-          projectId: exec.projectId,
-          parentId: null,
-          name: filename,
-          kind: kindFor(filename),
-          sizeLabel: sizeLabel(data.length),
-          updatedAt: 'Just now',
-          updatedBy: exec.actorName,
-          syncState: mirrored ? 'syncing' : 'local',
-          previewText: previewFor(filename, data) ?? title,
-          size: data.length,
-          mimeType,
-          storagePath,
-          localModified: new Date().toISOString(),
-        };
-        allChanges.push(...(await commit(ctx, [upsert('files', file)], exec.origin)));
-        if (mirrored) mirrorAfterLocalChange(ctx, exec.projectId);
+        let assetUrl = art.assetUrl;
+        let byteSize = 0;
+        if (assetUrl) {
+          const src = path.join(assetDir(ctx.config.dataDir, exec.projectId), decodeURIComponent(assetUrl.split('/').pop() ?? ''));
+          if (fs.existsSync(src)) byteSize = fs.statSync(src).size;
+        } else {
+          const dir = assetDir(ctx.config.dataDir, exec.projectId);
+          fs.mkdirSync(dir, { recursive: true });
+          const storedName = `${medId}-${slugify(title, 32)}.${ext}`;
+          const data = Buffer.from(art.fileMeta?.excerpt || art.note || title, 'utf8');
+          fs.writeFileSync(path.join(dir, storedName), data);
+          byteSize = data.length;
+          assetUrl = `/api/assets/${encodeURIComponent(exec.projectId)}/${encodeURIComponent(storedName)}`;
+        }
+        // Keep generated drafts inline in chat (ephemeral) and do NOT auto-clog Files unless user explicitly saves them!
         attachments.push({
-          id: file.id,
-          name: file.name,
+          id: medId,
+          name: filename,
           mimeType,
-          sizeLabel: file.sizeLabel,
-          url: `/api/files/${encodeURIComponent(file.id)}/content`,
+          sizeLabel: sizeLabel(byteSize || 1024),
+          url: assetUrl,
+          ephemeral: true,
         });
-        summaries.push(`Generated ${filename}`);
+        summaries.push(`Generated ${filename} (inline draft)`);
       } else if (act.action === 'move_card') {
         const allNodes = (await ctx.store.all('nodes')).filter((n) => n.projectId === exec.projectId);
         const target = findNodeMatch(allNodes, act.nodeId ?? exec.defaultNodeId ?? act.title);

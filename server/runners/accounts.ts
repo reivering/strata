@@ -116,6 +116,22 @@ export class AccountPool {
     return (await this.all()).find((a) => a.id === id);
   }
 
+  async update(id: string, patch: { label?: string; memberId?: string | null }): Promise<AiAccount | undefined> {
+    const list = await this.all();
+    let updated: AiAccount | undefined;
+    const next = list.map((a) => {
+      if (a.id !== id) return a;
+      updated = {
+        ...a,
+        ...(patch.label?.trim() ? { label: patch.label.trim().slice(0, 60) } : {}),
+        ...(patch.memberId === null ? { memberId: undefined } : patch.memberId !== undefined ? { memberId: patch.memberId } : {}),
+      };
+      return updated;
+    });
+    if (updated) await this.write(next);
+    return updated;
+  }
+
   async remove(id: string): Promise<boolean> {
     const list = await this.all();
     const next = list.filter((a) => a.id !== id);

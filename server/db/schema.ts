@@ -76,6 +76,7 @@ export const canvasComments = sqliteTable('canvas_comments', {
   authorId: text('author_id').notNull(),
   authorName: text('author_name').notNull(),
   text: text('text').notNull(),
+  attachments: json<Record<string, unknown>[]>('attachments'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -88,6 +89,7 @@ export const canvasRoomMessages = sqliteTable('canvas_room_messages', {
   modelId: text('model_id'),
   timestamp: text('timestamp').notNull(),
   text: text('text').notNull(),
+  replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
   attachments: json<Record<string, unknown>[]>('attachments'),
   createdNodeId: text('created_node_id'),
   status: text('status'),
@@ -152,6 +154,7 @@ export const chatMessages = sqliteTable(
     runnerId: text('runner_id'),
     timestamp: text('timestamp').notNull(),
     text: text('text').notNull(),
+    replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
     attachments: json<Record<string, unknown>[]>('attachments'),
     linkedTaskId: text('linked_task_id'),
     filesTouched: json<string[]>('files_touched'),
@@ -185,6 +188,7 @@ export const humanMessages = sqliteTable(
     runnerId: text('runner_id'),
     timestamp: text('timestamp').notNull(),
     text: text('text').notNull(),
+    replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
     attachments: json<Record<string, unknown>[]>('attachments'),
     mentions: json<string[]>('mentions'),
     byDelegateFor: text('by_delegate_for'),

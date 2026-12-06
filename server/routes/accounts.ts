@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -7,6 +8,32 @@ import { actorId, memberName, ownerMemberId } from '../inbox';
 
 /** Codex device sign-ins in progress, by account id. */
 const logins = new Map<string, { state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>();
+
+/** Claude OAuth PKCE sessions in progress, by account id. */
+const claudePkce = new Map<string, { verifier: string; state: string; url: string; createdAt: number }>();
+
+const CLAUDE_OAUTH_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
+const CLAUDE_OAUTH_AUTHORIZE_URL = 'https://claude.ai/oauth/authorize';
+const CLAUDE_OAUTH_REDIRECT_URI = 'https://console.anthropic.com/oauth/code/callback';
+const CLAUDE_OAUTH_TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
+const CLAUDE_OAUTH_SCOPES = 'org:create_api_key user:profile user:inference';
+
+function buildClaudePkce(): { verifier: string; state: string; url: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const state = randomBytes(24).toString('base64url');
+  const params = new URLSearchParams({
+    code: 'true',
+    client_id: CLAUDE_OAUTH_CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: CLAUDE_OAUTH_REDIRECT_URI,
+    scope: CLAUDE_OAUTH_SCOPES,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state,
+  });
+  return { verifier, state, url: `${CLAUDE_OAUTH_AUTHORIZE_URL}?${params.toString()}` };
+}
 
 /** Pull the sign-in page and one-time code out of `codex login --device-auth` output. */
 export function parseDeviceAuth(text: string): { url?: string; code?: string } {
@@ -54,6 +81,27 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
     return c.json({ account: ctx.accounts.view(account) });
   });
 
+  /** Update an account's display name or sharing scope (Just me vs Team shared). */
+  app.patch('/ai-accounts/:id', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (!a) return c.json({ error: 'Account not found' }, 404);
+    const me = await actorId(ctx, c);
+    const owner = await isOwner(me);
+    if (a.memberId !== me && !owner) return c.json({ error: 'Only its owner can edit this account' }, 403);
+    const body = z
+      .object({ label: z.string().trim().min(1).max(60).optional(), personal: z.boolean().optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid update' }, 400);
+    if (body.data.personal === false && !owner) {
+      return c.json({ error: 'Only the workspace owner can share an account with the team' }, 403);
+    }
+    const updated = await ctx.accounts.update(a.id, {
+      ...(body.data.label ? { label: body.data.label } : {}),
+      ...(body.data.personal !== undefined ? { memberId: body.data.personal ? a.memberId ?? me : null } : {}),
+    });
+    return c.json({ account: updated ? ctx.accounts.view(updated) : null });
+  });
+
   app.delete('/ai-accounts/:id', async (c) => {
     const a = await ctx.accounts.get(c.req.param('id'));
     if (!a) return c.json({ error: 'Account not found' }, 404);
@@ -61,10 +109,12 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
     if (a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can remove this account' }, 403);
     await ctx.accounts.remove(a.id);
     if (a.home) fs.rmSync(a.home, { recursive: true, force: true });
+    logins.delete(a.id);
+    claudePkce.delete(a.id);
     return c.json({ ok: true });
   });
 
-  /** Start `codex login --device-auth` in the account's own folder and hand back the page and code. */
+  /** Start `codex login --device-auth` in the account's own folder and hand back the page and verification code. */
   app.post('/ai-accounts/:id/codex-login', async (c) => {
     const a = await ctx.accounts.get(c.req.param('id'));
     if (!a || a.kind !== 'codex-home' || !a.home) return c.json({ error: 'Account not found' }, 404);
@@ -88,73 +138,108 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
       if (state.state !== 'waiting') return;
       Object.assign(state, code === 0 ? { state: 'done' } : { state: 'failed', error: out.trim().split('\n').pop()?.slice(0, 200) || `codex exited with ${code}` });
     });
-    // Give the CLI a moment to print the page and code.
     for (let i = 0; i < 40 && state.state === 'waiting' && !state.code; i++) await new Promise((r) => setTimeout(r, 100));
     return c.json(state);
   });
 
   app.get('/ai-accounts/:id/codex-login', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (a && ctx.accounts.view(a).ready) {
+      return c.json({ state: 'done' });
+    }
     const s = logins.get(c.req.param('id'));
     if (!s) return c.json({ state: 'idle' });
     return c.json(s);
   });
 
-  /** Start `claude setup-token` so the user can click the browser OAuth URL directly and Strata saves the token automatically. */
+  /** Paperclip-style Claude OAuth Step 1: immediately generate PKCE authorization URL (no CLI hang). */
   app.post('/ai-accounts/:id/claude-login', async (c) => {
     const a = await ctx.accounts.get(c.req.param('id'));
     if (!a || a.kind !== 'claude-token') return c.json({ error: 'Account not found' }, 404);
     const me = await actorId(ctx, c);
     if (a.memberId && a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can sign this account in' }, 403);
-    const state: { state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string } = { state: 'waiting' };
+    const pkce = buildClaudePkce();
+    claudePkce.set(a.id, { ...pkce, createdAt: Date.now() });
+    const state = { state: 'waiting' as const, url: pkce.url };
     logins.set(a.id, state);
-    let out = '';
-    const child = spawn('claude', ['setup-token'], { env: { ...process.env }, windowsHide: true, shell: process.platform === 'win32' });
-    const onData = (d: Buffer | string) => {
-      out += d.toString();
-      const clean = out.replace(/\x1b\[[0-9;]*m/g, '');
-      const urlMatch = clean.match(/https:\/\/(?:claude\.ai|console\.anthropic\.com)\/\S+/);
-      if (urlMatch && !state.url) state.url = urlMatch[0].replace(/[).,]+$/, '');
-      const tokMatch = clean.match(/\b(sk-ant-oat[A-Za-z0-9_-]{20,})\b/);
-      if (tokMatch && state.state === 'waiting') {
-        void ctx.accounts.setSecret(a.id, tokMatch[1]).then(() => {
-          Object.assign(state, { state: 'done' });
-        });
-      }
-    };
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', onData);
-    child.on('error', (e) => Object.assign(state, { state: 'failed', error: `Claude CLI not found: ${e.message}` }));
-    child.on('close', (code) => {
-      if (state.state !== 'waiting') return;
-      const clean = out.replace(/\x1b\[[0-9;]*m/g, '');
-      const tokMatch = clean.match(/\b(sk-ant-oat[A-Za-z0-9_-]{20,})\b/);
-      if (tokMatch) {
-        void ctx.accounts.setSecret(a.id, tokMatch[1]).then(() => Object.assign(state, { state: 'done' }));
-        return;
-      }
-      Object.assign(state, {
-        state: 'failed',
-        error: clean.trim().split('\n').pop()?.slice(0, 220) || `claude setup-token exited with ${code}`,
-      });
-    });
-    for (let i = 0; i < 40 && state.state === 'waiting' && !state.url; i++) await new Promise((r) => setTimeout(r, 100));
     return c.json(state);
   });
 
   app.get('/ai-accounts/:id/claude-login', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (a && ctx.accounts.view(a).ready) return c.json({ state: 'done' });
+    const pkce = claudePkce.get(c.req.param('id'));
+    if (pkce) return c.json({ state: 'waiting', url: pkce.url });
     const s = logins.get(c.req.param('id'));
-    if (!s) return c.json({ state: 'idle' });
-    return c.json(s);
+    return c.json(s ?? { state: 'idle' });
   });
 
-  /** Save a pasted token onto an existing claude-token account (fallback if browser OAuth printed it manually). */
+  /** Paperclip-style Claude OAuth Step 2: exchange pasted authorization code (or accept a direct sk-ant-oat token). */
+  app.post('/ai-accounts/:id/claude-exchange', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (!a || a.kind !== 'claude-token') return c.json({ error: 'Account not found' }, 404);
+    const me = await actorId(ctx, c);
+    if (a.memberId && a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can update this account' }, 403);
+    const body = z.object({ code: z.string().trim().min(6).max(4000) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Paste the authorization code from Claude' }, 400);
+
+    const raw = body.data.code.trim();
+    // Direct OAuth token fallback (from `claude setup-token`)
+    if (/^sk-ant-oat/i.test(raw)) {
+      await ctx.accounts.setSecret(a.id, raw);
+      claudePkce.delete(a.id);
+      logins.set(a.id, { state: 'done' });
+      const updated = (await ctx.accounts.get(a.id))!;
+      return c.json({ state: 'done', account: ctx.accounts.view(updated) });
+    }
+
+    const session = claudePkce.get(a.id);
+    if (!session || Date.now() - session.createdAt > 15 * 60_000) {
+      return c.json({ error: 'This sign-in session expired. Click Start sign-in again.' }, 400);
+    }
+
+    // Anthropic callback displays `<code>#<state>` (or sometimes just `<code>`)
+    const [authCode, pastedState] = raw.split('#');
+    const res = await ctx.fetch(CLAUDE_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        client_id: CLAUDE_OAUTH_CLIENT_ID,
+        code: authCode.trim(),
+        state: (pastedState || session.state).trim(),
+        redirect_uri: CLAUDE_OAUTH_REDIRECT_URI,
+        code_verifier: session.verifier,
+      }),
+    });
+    const text = await res.text();
+    let parsed: { access_token?: string; error?: string; error_description?: string } = {};
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      /* raw text */
+    }
+    if (!res.ok || !parsed.access_token) {
+      return c.json(
+        { error: parsed.error_description || parsed.error || `Anthropic rejected the code (${res.status}). Start sign-in again.` },
+        400
+      );
+    }
+    await ctx.accounts.setSecret(a.id, parsed.access_token);
+    claudePkce.delete(a.id);
+    logins.set(a.id, { state: 'done' });
+    const updated = (await ctx.accounts.get(a.id))!;
+    return c.json({ state: 'done', account: ctx.accounts.view(updated) });
+  });
+
+  /** Save a pasted token directly onto an existing claude-token account. */
   app.post('/ai-accounts/:id/token', async (c) => {
     const a = await ctx.accounts.get(c.req.param('id'));
     if (!a || a.kind !== 'claude-token') return c.json({ error: 'Account not found' }, 404);
     const me = await actorId(ctx, c);
     if (a.memberId && a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can update this account' }, 403);
     const body = z.object({ secret: z.string().trim().min(10).max(4000) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: 'Paste the token from claude setup-token' }, 400);
+    if (!body.success) return c.json({ error: 'Paste the token from Claude' }, 400);
     await ctx.accounts.setSecret(a.id, body.data.secret);
     logins.set(a.id, { state: 'done' });
     const updated = (await ctx.accounts.get(a.id))!;

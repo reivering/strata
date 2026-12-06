@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { RUNNERS } from '../../src/data/mockData';
-import type { CanvasBoard, CanvasEdge, CanvasNode, CanvasRoomMessage, Change, DriveFileItem, Project } from '../../src/types/strata';
+import type { CanvasBoard, CanvasComment, CanvasEdge, CanvasNode, CanvasRoomMessage, Change, DriveFileItem, Project } from '../../src/types/strata';
 import { mimeFor } from '../app';
 import { assetDir, generateArtifact } from '../canvas/generate';
 import { background, commit, type AppContext } from '../context';
@@ -189,7 +189,7 @@ Cards on this canvas:
 ${cards.map((n) => `- ${n.id} [${n.kind}] "${n.title}": ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}
 
 Chat so far:
-${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}`,
+${history.map((m) => `${m.senderName}${m.replyTo ? ` (replying to ${m.replyTo.senderName}: "${m.replyTo.text.slice(0, 120)}")` : ''}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}`,
         fallback: () =>
           JSON.stringify({ reply: 'I can answer once an AI account is connected. Open Setup guide in the sidebar to connect Claude, ChatGPT or Gemini.', card: null }),
       });
@@ -282,6 +282,7 @@ export function canvasRoutes(ctx: AppContext) {
       .object({
         boardId: z.string(),
         text: z.string().max(12_000).default(''),
+        replyTo: z.object({ id: z.string().max(80), senderName: z.string().max(80), text: z.string().max(400) }).optional(),
         attachments: z.array(attachmentSchema).max(12).optional(),
         senderName: z.string().max(60).default('Teammate'),
         askAi: z.boolean().optional(),
@@ -303,6 +304,7 @@ export function canvasRoutes(ctx: AppContext) {
       senderType: 'human',
       timestamp: 'Just now',
       text: body.data.text,
+      ...(body.data.replyTo ? { replyTo: body.data.replyTo } : {}),
       ...(body.data.attachments?.length ? { attachments: body.data.attachments } : {}),
     };
     const origin = c.req.header('x-strata-client');
@@ -322,6 +324,7 @@ export function canvasRoutes(ctx: AppContext) {
               title: `${body.data.senderName} tagged you in Canvas chat`,
               body: body.data.text,
               boardId: board.id,
+              messageId: msg.id,
               senderId: me,
               senderName: body.data.senderName,
             })
@@ -458,6 +461,7 @@ export function canvasRoutes(ctx: AppContext) {
               title: `${authorName} tagged you on "${node.title}"`,
               body: body.data.text,
               boardId: node.boardId,
+              messageId: node.id,
               senderId: me,
               senderName: authorName,
             })
@@ -489,6 +493,7 @@ export function canvasRoutes(ctx: AppContext) {
     if (aiTag && pendingId && runner) {
       background(ctx, 'Canvas card AI comment', async () => {
         let replyText = '';
+        let replyAttachments: CanvasComment['attachments'] = undefined;
         try {
           const res = await ctx.runners.run({
             runnerId: targetModel,
@@ -505,7 +510,9 @@ ${node.note}
 Comments so far:
 ${[...node.comments, comment].map((cm) => `${cm.authorName}: ${cm.text}`).join('\n')}
 
-IMPORTANT: If ${authorName} asks you to redesign, redraw, or update this card (for example a more colourful poster visual, updated wireframe, or new note), or save this card as an asset in Files, or link it to another card, or create/edit a task or card — DO NOT just talk about it! Emit the \`\`\`strata-action JSON block (such as update_card with regeneratePrompt, save_card_to_files, create_card, create_task, or update_task) so Strata executes it right now!`,
+IMPORTANT:
+- If ${authorName} asks you to generate/show an image, poster, visual, or PDF HERE in these comments, emit \`generate_media\` so the preview renders inline right inside this comment (never auto-saved to Files unless they explicitly ask to save it to Files!).
+- If they ask you to redraw this card itself, save it to Files, link cards, or create/edit tasks, emit the matching \`\`\`strata-action JSON block so Strata executes it right now!`,
             fallback: () => 'Connect an AI account in Setup guide or Settings -> AI accounts for live model replies on canvas cards.',
           });
           const { cleanText, actions } = extractStrataActions(res.text);
@@ -521,6 +528,7 @@ IMPORTANT: If ${authorName} asks you to redesign, redraw, or update this card (f
               actorId: me,
             });
             actionNotes = execRes.summaries;
+            if (execRes.attachments.length) replyAttachments = execRes.attachments;
           }
           const clean = tidyCopy(cleanText).slice(0, 3000);
           const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
@@ -530,7 +538,9 @@ IMPORTANT: If ${authorName} asks you to redesign, redraw, or update this card (f
         }
         const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
         if (!latest) return;
-        const updated = latest.comments.map((cm) => (cm.id === pendingId ? { ...cm, text: replyText } : cm));
+        const updated = latest.comments.map((cm) =>
+          cm.id === pendingId ? { ...cm, text: replyText, ...(replyAttachments ? { attachments: replyAttachments } : {}) } : cm
+        );
         await commit(ctx, [upsert('nodes', { ...latest, comments: updated })]);
       });
     }
@@ -610,6 +620,44 @@ IMPORTANT: If ${authorName} asks you to redesign, redraw, or update this card (f
     );
     if (mirrored) mirrorAfterLocalChange(ctx, node.projectId);
     return c.json({ changes, file });
+  });
+
+  /** Explicitly save an inline generated chat asset into the project's Files tab. */
+  app.post('/projects/:projectId/files/from-asset', async (c) => {
+    const projectId = c.req.param('projectId');
+    const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const body = z
+      .object({ url: z.string().min(1).max(500), name: z.string().trim().min(1).max(200), updatedBy: z.string().max(60).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid asset' }, 400);
+    const rawFile = path.basename(decodeURIComponent(body.data.url.split('/').pop() ?? ''));
+    const abs = path.join(assetDir(ctx.config.dataDir, projectId), rawFile);
+    if (!fs.existsSync(abs)) return c.json({ error: 'Generated asset not found' }, 404);
+    const data = fs.readFileSync(abs);
+    const id = uid('fl');
+    const filename = body.data.name;
+    const storagePath = writeStoredFile(ctx.config.dataDir, projectId, id, filename, data);
+    const mirrored = project.cloudMirror.provider !== 'none';
+    const file: DriveFileItem = {
+      id,
+      projectId,
+      parentId: null,
+      name: filename,
+      kind: kindFor(filename),
+      sizeLabel: `${Math.max(1, Math.round(data.length / 1024))} KB`,
+      updatedAt: 'Just now',
+      updatedBy: body.data.updatedBy || 'Teammate',
+      syncState: mirrored ? 'syncing' : 'local',
+      previewText: previewFor(filename, data) ?? filename,
+      size: data.length,
+      mimeType: mimeFor(filename),
+      storagePath,
+      localModified: new Date().toISOString(),
+    };
+    const changes = await commit(ctx, [upsert('files', file)], c.req.header('x-strata-client'));
+    if (mirrored) mirrorAfterLocalChange(ctx, projectId);
+    return c.json({ file, changes });
   });
 
   app.get('/assets/:projectId/:file', (c) => {

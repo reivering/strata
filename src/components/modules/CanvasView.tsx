@@ -28,6 +28,8 @@ import {
   Maximize2,
   Paperclip,
   Square,
+  Reply,
+  Unlink,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -66,6 +68,7 @@ interface CanvasViewProps {
   onVoteNode: (nodeId: string) => void;
   onCommentNode: (nodeId: string, text: string, modelId?: AgentModelId) => void;
   onConnectNodes: (fromId: string, toId: string) => void;
+  onDeleteEdge?: (edgeId: string) => void;
   onGenerateCanvasCard: (
     prompt: string,
     kind: CanvasNodeKind | undefined,
@@ -73,9 +76,16 @@ interface CanvasViewProps {
     fileFormat?: GeneratedFileFormat
   ) => Promise<'answered' | 'card' | undefined> | void;
   onSaveCardToFiles: (node: CanvasNode) => void;
-  onSendRoomMessage: (text: string, askAi: boolean, modelId: AgentModelId, attachments?: ChatAttachment[]) => void;
+  onSendRoomMessage: (
+    text: string,
+    askAi: boolean,
+    modelId: AgentModelId,
+    attachments?: ChatAttachment[],
+    replyTo?: { id: string; senderName: string; text: string }
+  ) => void;
   onCancelCanvasRun?: (target: { messageId?: string; nodeId?: string }) => void;
   onUploadChatFiles?: (files: File[]) => Promise<ChatAttachment[]>;
+  highlightTargetId?: string;
   /** Solo: the AI answers every Room chat message. Team: only when asked. */
   solo: boolean;
   here: { clientId: string; name: string }[];
@@ -96,8 +106,9 @@ export const NEW_CANVAS_EVENT = 'strata:new-canvas';
 
 export type FinalizeAnswer = { question: string; answer: string };
 export interface FinalizeApi {
-  clarify: (modelId: AgentModelId) => Promise<{ questions: ClarifyQuestion[]; isFeatureExpansion: boolean }>;
+  clarify: (modelId: AgentModelId) => Promise<{ questions: ClarifyQuestion[]; warnings?: string[]; mode?: 'setup' | 'add' | 'update'; isFeatureExpansion: boolean }>;
   brief: (modelId: AgentModelId, projectName: string, answers: FinalizeAnswer[]) => Promise<FinalizeBrief>;
+  reviseBrief: (modelId: AgentModelId, brief: FinalizeBrief, instruction: string) => Promise<{ brief: FinalizeBrief; reply: string }>;
   plan: (modelId: AgentModelId, brief: FinalizeBrief) => Promise<{ plan: FinalizePlan; boardIds: string[] }>;
   revise: (modelId: AgentModelId, plan: FinalizePlan, instruction: string) => Promise<{ plan: FinalizePlan; reply: string }>;
   check: (modelId: AgentModelId, plan: FinalizePlan) => Promise<PlanIssue[]>;
@@ -299,11 +310,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onVoteNode,
   onCommentNode,
   onConnectNodes,
+  onDeleteEdge,
   onGenerateCanvasCard,
   onSaveCardToFiles,
   onSendRoomMessage,
   onCancelCanvasRun,
   onUploadChatFiles,
+  highlightTargetId,
   onClearCanvas,
   onRestoreSampleCanvas,
   finalize,
@@ -318,8 +331,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onCursorMove,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  const [glowId, setGlowId] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<{ id: string; senderName: string; text: string } | null>(null);
   // On narrow screens Room chat opens over the canvas, so it starts closed there.
   const [roomOpen, setRoomOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   const [roomWidth, setRoomWidth] = useState<number>(() => {
@@ -408,9 +424,39 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     if (nearBottom) setUnreadBelow(0);
   };
 
-  // Snap to bottom when switching boards or opening Room chat.
+  const jumpToTarget = (targetId: string) => {
+    const isMsg = roomMessages.some((m) => m.id === targetId);
+    const isNode = nodes.some((n) => n.id === targetId);
+    if (isMsg) {
+      setRoomOpen(true);
+      setGlowId(targetId);
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          const el = document.getElementById(`room-msg-${targetId}`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      });
+    } else if (isNode) {
+      setSelectedId(targetId);
+      setGlowId(targetId);
+    }
+  };
+
   useEffect(() => {
-    if (!roomOpen) return;
+    if (!glowId) return;
+    const t = setTimeout(() => setGlowId(null), 3500);
+    return () => clearTimeout(t);
+  }, [glowId]);
+
+  useEffect(() => {
+    if (!highlightTargetId) return;
+    jumpToTarget(highlightTargetId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlightTargetId]);
+
+  // Snap to bottom when switching boards or opening Room chat (unless jumping to a specific highlighted message).
+  useEffect(() => {
+    if (!roomOpen || highlightTargetId) return;
     prevRoomLenRef.current = roomMessages.length;
     requestAnimationFrame(() => scrollRoomToBottom(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -450,7 +496,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   );
   const [questions, setQuestions] = useState<ClarifyQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+  const [finalizeWarnings, setFinalizeWarnings] = useState<string[]>([]);
   const [brief, setBrief] = useState<FinalizeBrief | null>(null);
+  const [briefChatInput, setBriefChatInput] = useState('');
+  const [briefChatReply, setBriefChatReply] = useState<string | null>(null);
   const [finalizeBusy, setFinalizeBusy] = useState<string | null>(null);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const [serverFeature, setServerFeature] = useState<boolean | null>(null);
@@ -499,8 +549,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     runFinalize(`${runners[modelId]?.name ?? 'The model'} is reading the canvas`, async () => {
       const res = await finalize.clarify(modelId);
       setQuestions(res.questions);
+      setFinalizeWarnings(res.warnings ?? []);
       setServerFeature(res.isFeatureExpansion);
       setAnswers(Object.fromEntries(res.questions.map((q) => [q.id, q.options[0] ?? ''])));
+      setCustomAnswers({});
+      setBriefChatReply(null);
+      setBriefChatInput('');
     });
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
@@ -574,6 +628,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     if (panRef.current && !panRef.current.moved) {
       setSelectedId(null);
+      setSelectedEdgeId(null);
       setLinkingFromId(null);
     }
     dragRef.current = null;
@@ -608,9 +663,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const taggedModel: AgentModelId | undefined =
       aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : undefined;
     const wantsAi = Boolean(aiTag);
-    onSendRoomMessage(text, wantsAi, taggedModel ?? genModel, roomAttachments.length ? roomAttachments : undefined);
+    onSendRoomMessage(text, wantsAi, taggedModel ?? genModel, roomAttachments.length ? roomAttachments : undefined, replyingTo ?? undefined);
     setRoomInput('');
     setRoomAttachments([]);
+    setReplyingTo(null);
     atBottomRef.current = true;
     setScrolledUp(false);
     setUnreadBelow(0);
@@ -870,7 +926,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           className="absolute inset-0 origin-top-left"
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
-        {/* SVG Edges */}
+        {/* SVG Edges (click any link to highlight and delete) */}
         <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
           {edges.map((edge) => {
             const from = nodes.find((n) => n.id === edge.from);
@@ -882,17 +938,61 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             const x2 = to.x;
             const y2 = to.y + 64;
             const midX = (x1 + x2) / 2;
+            const d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+            const isEdgeSelected = selectedEdgeId === edge.id;
             return (
-              <path
-                key={edge.id}
-                d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
-                fill="none"
-                stroke="var(--border-strong)"
-                strokeWidth="1.5"
-              />
+              <g key={edge.id}>
+                <path
+                  d={d}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth="16"
+                  style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedEdgeId(isEdgeSelected ? null : edge.id);
+                    setSelectedId(null);
+                  }}
+                />
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={isEdgeSelected ? 'var(--accent)' : 'var(--border-strong)'}
+                  strokeWidth={isEdgeSelected ? '2.5' : '1.5'}
+                  style={{ pointerEvents: 'none' }}
+                />
+              </g>
             );
           })}
         </svg>
+
+        {/* Floating Delete link pill on selected edge midpoint */}
+        {selectedEdgeId && (() => {
+          const edge = edges.find((e) => e.id === selectedEdgeId);
+          const from = edge ? nodes.find((n) => n.id === edge.from) : undefined;
+          const to = edge ? nodes.find((n) => n.id === edge.to) : undefined;
+          if (!edge || !from || !to) return null;
+          const fromW = from.kind === 'note' ? 256 : 292;
+          const mx = (from.x + fromW + to.x) / 2;
+          const my = (from.y + 64 + to.y + 64) / 2;
+          return (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteEdge?.(edge.id);
+                setSelectedEdgeId(null);
+              }}
+              style={{ transform: `translate(${mx}px, ${my}px) translate(-50%, -50%)` }}
+              className="absolute top-0 left-0 z-20 h-7 px-2.5 rounded-full bg-elevated border border-strong text-[11.5px] text-primary hover:border-red-500/70 hover:text-red-400 flex items-center gap-1 shadow-lg cursor-pointer"
+            >
+              <Unlink className="w-3 h-3" strokeWidth={1.6} />
+              <span>Delete link</span>
+            </button>
+          );
+        })()}
 
         {/* Spatial Cards (Notes + Wireframes + Visuals + Generated Files) */}
         {nodes.map((node) => {
@@ -910,8 +1010,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               style={{ transform: `translate(${node.x}px, ${node.y}px)` }}
               onPointerDown={(e) => handlePointerDown(e, node)}
               onClick={(e) => e.stopPropagation()}
-              className={`group absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-colors space-y-2.5 ${
-                isSelected ? 'border-2 border-[var(--accent)]' : 'border border-hairline hover:border-strong'
+              className={`group absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-all space-y-2.5 ${
+                glowId === node.id
+                  ? 'border-2 border-[var(--accent)] ring-4 ring-[var(--accent)]/35'
+                  : isSelected
+                    ? 'border-2 border-[var(--accent)]'
+                    : 'border border-hairline hover:border-strong'
               }`}
             >
               <div className="flex items-center justify-between text-[11px] text-muted">
@@ -1185,6 +1289,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                       <div key={c.id} className="p-2.5 rounded-[8px] bg-surface border border-hairline text-[12px]">
                         <div className="font-medium text-primary">{c.authorName}</div>
                         <div className="text-secondary mt-0.5 whitespace-pre-wrap break-words">{c.text}</div>
+                        <MessageAttachments items={c.attachments} projectId={project.id} />
                       </div>
                     ))}
                   </div>
@@ -1327,14 +1432,35 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               )}
             {roomMessages.map((msg) => {
               const cardExists = Boolean(msg.createdNodeId && nodes.some((n) => n.id === msg.createdNodeId));
+              const isGlowing = glowId === msg.id;
               return (
-              <div key={msg.id} className="space-y-1">
+              <div
+                key={msg.id}
+                id={`room-msg-${msg.id}`}
+                className={`group space-y-1 rounded-[10px] transition-all duration-500 ${
+                  isGlowing ? 'p-1.5 -m-1.5 ring-2 ring-[var(--accent)] bg-[var(--accent)]/12' : ''
+                }`}
+              >
                 <div className="flex items-center justify-between text-[11.5px]">
                   <span className="font-medium text-primary">
                     {msg.senderName}
                     {msg.senderType === 'agent' && <span className="text-muted font-normal ml-1.5">AI</span>}
                   </span>
-                  <span className="text-muted">{msg.timestamp}</span>
+                  <div className="flex items-center gap-2">
+                    {msg.status !== 'thinking' && (
+                      <button
+                        type="button"
+                        onClick={() => setReplyingTo({ id: msg.id, senderName: msg.senderName, text: msg.text.slice(0, 140) })}
+                        aria-label={`Reply to ${msg.senderName}`}
+                        title="Reply to message"
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted hover:text-primary flex items-center gap-0.5 cursor-pointer transition-opacity"
+                      >
+                        <Reply className="w-3 h-3" strokeWidth={1.6} />
+                        <span>Reply</span>
+                      </button>
+                    )}
+                    <span className="text-muted">{msg.timestamp}</span>
+                  </div>
                 </div>
                 {msg.status === 'thinking' ? (
                   <div className="p-2.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-muted flex items-center justify-between gap-2" data-guide="ai-thinking">
@@ -1368,8 +1494,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           : 'bg-surface border border-hairline text-primary'
                     }`}
                   >
+                    {msg.replyTo && (
+                      <button
+                        type="button"
+                        onClick={() => jumpToTarget(msg.replyTo!.id)}
+                        className="w-full text-left mb-2 pl-2 pr-2 py-1 rounded-[5px] bg-canvas/70 border-l-2 border-[var(--accent)] hover:bg-subtle transition-colors cursor-pointer"
+                      >
+                        <div className="text-[10.5px] font-medium text-primary truncate">{msg.replyTo.senderName}</div>
+                        <div className="text-[11px] text-muted truncate">{msg.replyTo.text}</div>
+                      </button>
+                    )}
                     {msg.text}
-                    <MessageAttachments items={msg.attachments} />
+                    <MessageAttachments items={msg.attachments} projectId={project.id} />
                   </div>
                 )}
                 {msg.status === 'error' && (
@@ -1450,6 +1586,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </div>
 
           <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-1.5">
+            {replyingTo && (
+              <div className="px-2.5 py-1.5 rounded-[7px] bg-canvas border border-hairline border-l-2 border-l-[var(--accent)] flex items-start justify-between gap-2 text-[11.5px]">
+                <div className="min-w-0">
+                  <div className="font-medium text-primary truncate">Replying to {replyingTo.senderName}</div>
+                  <div className="text-muted truncate">{replyingTo.text}</div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cancel reply"
+                  onClick={() => setReplyingTo(null)}
+                  className="text-muted hover:text-primary cursor-pointer shrink-0 mt-0.5"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              </div>
+            )}
             <PendingAttachments
               items={roomAttachments}
               onRemove={(id) => setRoomAttachments((prev) => prev.filter((a) => a.id !== id))}
@@ -1612,9 +1764,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             className="w-full max-w-[640px] rounded-[14px] bg-elevated border border-strong p-6 space-y-5 max-h-[88vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-[12px] text-muted">
-                  <span>Step {finalizeStep === 'clarify' ? '1' : finalizeStep === 'brief' ? '2' : '3'} of 3</span>
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-[12px] text-muted flex-wrap">
+                  <span className="shrink-0">Step {finalizeStep === 'clarify' ? '1' : finalizeStep === 'brief' ? '2' : '3'} of 3</span>
                   <span>·</span>
                   <span>
                     {isFeatureExpansion
@@ -1629,7 +1781,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 </h2>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <ModelMenu
                   value={frontierModel}
                   disabled={!!finalizeBusy}
@@ -1644,12 +1796,23 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   type="button"
                   aria-label="Close finalize wizard"
                   onClick={() => !finalizeBusy && setFinalizeOpen(false)}
-                  className="text-muted hover:text-primary cursor-pointer"
+                  className="text-muted hover:text-primary cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
+
+            {finalizeWarnings.length > 0 && finalizeStep !== 'milestones' && (
+              <div className="p-3.5 rounded-[10px] bg-surface border border-amber-500/40 space-y-1.5">
+                <div className="text-[12px] font-medium text-primary">Existing build notice</div>
+                {finalizeWarnings.map((w, idx) => (
+                  <p key={idx} className="text-[12px] text-secondary leading-relaxed">
+                    {w}
+                  </p>
+                ))}
+              </div>
+            )}
 
             {finalizeBusy && (
               <div className="p-3 rounded-[8px] bg-surface border border-hairline text-[12.5px] text-secondary animate-pulse">
@@ -1679,7 +1842,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </div>
                 )}
 
-                {questions.map((q, qi) => (
+                {questions.map((q, qi) => {
+                  const isCustom = !q.options.includes(answers[q.id] ?? '');
+                  return (
                   <div key={q.id} className="p-4 rounded-[10px] bg-surface border border-hairline space-y-2.5">
                     <div className="text-[13px] font-medium text-primary">
                       {qi + 1}. {q.question}
@@ -1699,9 +1864,31 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           {opt}
                         </button>
                       ))}
+                      <div
+                        className={`rounded-[8px] border px-3 py-2 transition-colors ${
+                          isCustom ? 'bg-selected border-strong' : 'bg-canvas border-hairline'
+                        }`}
+                      >
+                        <input
+                          value={customAnswers[q.id] ?? ''}
+                          onFocus={() => {
+                            if (customAnswers[q.id]?.trim()) {
+                              setAnswers((a) => ({ ...a, [q.id]: customAnswers[q.id] }));
+                            }
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomAnswers((prev) => ({ ...prev, [q.id]: val }));
+                            if (val.trim()) setAnswers((a) => ({ ...a, [q.id]: val }));
+                          }}
+                          placeholder="Or write your own custom answer..."
+                          className="w-full bg-transparent text-[12.5px] text-primary placeholder:text-muted outline-none"
+                        />
+                      </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
 
                 <div className="flex justify-end gap-2 pt-1">
                   <button
@@ -1748,6 +1935,40 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {/* Interactive chat to refine the brief freely before planning tasks */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const instruction = briefChatInput.trim();
+                    if (!instruction || finalizeBusy) return;
+                    setBriefChatInput('');
+                    void runFinalize(`${frontierLabel} is updating the brief`, async () => {
+                      const res = await finalize.reviseBrief(frontierModel, brief, instruction);
+                      setBrief(res.brief);
+                      setBriefChatReply(res.reply);
+                    });
+                  }}
+                  className="space-y-1.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={briefChatInput}
+                      onChange={(e) => setBriefChatInput(e.target.value)}
+                      disabled={!!finalizeBusy}
+                      placeholder="Chat to change this brief (e.g. drop a feature, clarify guests, add a requirement)..."
+                      className="flex-1 h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!!finalizeBusy || !briefChatInput.trim()}
+                      className="h-9 px-3.5 rounded-[8px] bg-surface border border-hairline hover:border-strong text-[12.5px] text-primary cursor-pointer disabled:opacity-40"
+                    >
+                      Update brief
+                    </button>
+                  </div>
+                  {briefChatReply && <p className="text-[12px] text-secondary">{briefChatReply}</p>}
+                </form>
 
                 <p className="text-[13px] text-secondary">
                   {isFeatureExpansion

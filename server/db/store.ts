@@ -107,7 +107,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         table: s.canvasComments as any,
         fk: 'nodeId',
         key: 'comments',
-        toRow: (c, nodeId, idx) => ({ ...pick(c, ['id', 'authorId', 'authorName', 'text']), nodeId, sortOrder: idx }),
+        toRow: (c, nodeId, idx) => ({ ...pick(c, ['id', 'authorId', 'authorName', 'text', 'attachments']), nodeId, sortOrder: idx }),
         fromRow: (r) => clean(r, ['nodeId']),
       },
     ],
@@ -120,7 +120,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   roomMessages: {
     table: s.canvasRoomMessages as any,
     toRow: (m) =>
-      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'attachments', 'createdNodeId', 'status', 'suggestedCard']),
+      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'replyTo', 'attachments', 'createdNodeId', 'status', 'suggestedCard']),
     fromRow: (r) => clean(r),
   },
   files: {

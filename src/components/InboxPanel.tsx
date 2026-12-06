@@ -16,7 +16,7 @@ interface Props {
   onOpenTask: (projectId: string, taskId: string) => void;
   onOpenThread: (projectId: string, threadId: string) => void;
   onOpenChannel?: (projectId: string, channelId: string) => void;
-  onOpenCanvas?: (projectId: string, boardId: string) => void;
+  onOpenCanvas?: (projectId: string, boardId: string, targetId?: string) => void;
   onUpdate: (ids: string[], patch: Partial<InboxItem>) => void;
   onNotice: (msg: string) => void;
 }
@@ -319,7 +319,7 @@ function BriefingRow({
             </button>
           )}
           {item.boardId && onOpenCanvas && (
-            <button type="button" className="text-secondary hover:text-primary cursor-pointer" onClick={() => onOpenCanvas(item.projectId, item.boardId!)}>
+            <button type="button" className="text-secondary hover:text-primary cursor-pointer" onClick={() => onOpenCanvas(item.projectId, item.boardId!, item.messageId)}>
               Canvas
             </button>
           )}
@@ -530,7 +530,7 @@ function Row({
             </button>
           )}
           {item.boardId && onOpenCanvas && (
-            <button type="button" className="text-secondary hover:text-primary cursor-pointer" onClick={() => onOpenCanvas(item.projectId, item.boardId!)}>
+            <button type="button" className="text-secondary hover:text-primary cursor-pointer" onClick={() => onOpenCanvas(item.projectId, item.boardId!, item.messageId)}>
               Open canvas
             </button>
           )}
