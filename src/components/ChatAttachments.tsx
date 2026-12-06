@@ -128,15 +128,22 @@ export const MessageAttachments: React.FC<{
         ) : null;
 
         if (isImg) {
+          const isSvg = a.mimeType === 'image/svg+xml' || /\.svg$/i.test(a.name);
           return (
             <div key={a.id} className="space-y-0.5 max-w-full">
               <button
                 type="button"
                 onClick={() => setLightbox(a)}
-                className="block rounded-[8px] overflow-hidden border border-hairline hover:border-strong transition-colors cursor-pointer bg-canvas max-w-full"
+                className={`block rounded-[8px] overflow-hidden border border-hairline hover:border-strong transition-colors cursor-pointer bg-canvas ${
+                  isSvg ? 'w-full max-w-[460px]' : 'max-w-full'
+                }`}
                 title={`Expand ${a.name}`}
               >
-                <img src={a.url} alt={a.name} className="max-h-[220px] max-w-full object-contain block" />
+                <img
+                  src={a.url}
+                  alt={a.name}
+                  className={isSvg ? 'w-full h-auto max-h-[280px] object-contain block' : 'max-h-[240px] max-w-full object-contain block'}
+                />
               </button>
               {saveBar}
             </div>
@@ -222,7 +229,15 @@ export const MessageAttachments: React.FC<{
               </div>
             </div>
             <div className="p-4 flex items-center justify-center overflow-auto bg-canvas">
-              <img src={lightbox.url} alt={lightbox.name} className="max-w-full max-h-[78vh] object-contain" />
+              <img
+                src={lightbox.url}
+                alt={lightbox.name}
+                className={
+                  lightbox.mimeType === 'image/svg+xml' || /\.svg$/i.test(lightbox.name)
+                    ? 'w-[min(85vw,820px)] h-auto max-h-[78vh] object-contain'
+                    : 'max-w-full max-h-[78vh] object-contain'
+                }
+              />
             </div>
           </div>
         </div>

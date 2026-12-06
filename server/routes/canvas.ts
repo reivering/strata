@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { RUNNERS } from '../../src/data/mockData';
 import type { CanvasBoard, CanvasComment, CanvasEdge, CanvasNode, CanvasRoomMessage, Change, DriveFileItem, Project } from '../../src/types/strata';
 import { mimeFor } from '../app';
-import { assetDir, generateArtifact } from '../canvas/generate';
+import { assetDir, ensureSvgDimensions, generateArtifact } from '../canvas/generate';
 import { background, commit, type AppContext } from '../context';
 import { del, upsert } from '../db/store';
 import { kindFor, previewFor, writeStoredFile } from '../files/storage';
@@ -668,6 +668,10 @@ IMPORTANT:
     const headers: Record<string, string> = { 'content-type': mimeFor(abs), 'cache-control': 'no-cache' };
     // Generated HTML and SVG run sandboxed: no scripts, no same-origin access.
     if (/\.(html|svg)$/i.test(name)) headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    if (/\.svg$/i.test(name)) {
+      const svg = ensureSvgDimensions(fs.readFileSync(abs, 'utf8'));
+      return new Response(svg, { headers });
+    }
     return new Response(fs.readFileSync(abs), { headers });
   });
 
