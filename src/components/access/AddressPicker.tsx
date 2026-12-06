@@ -22,6 +22,8 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [enableServeUrl, setEnableServeUrl] = useState<string | null>(null);
+  const [fallbackDirectUrl, setFallbackDirectUrl] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -39,21 +41,38 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
   const pick = (r: Reach) => {
     setReach(r);
     setError(null);
+    setEnableServeUrl(null);
+    setFallbackDirectUrl(null);
     setSaved(false);
     if (r === 'tailscale' && status?.tailscale?.suggested && (!url || status.isLocal)) setUrl(status.tailscale.suggested);
-    if (r === 'server' && url === status?.tailscale?.suggested) setUrl('');
+    if (r === 'server' && (url === status?.tailscale?.suggested || url === status?.tailscale?.httpsUrl || url === status?.tailscale?.directUrl)) setUrl('');
   };
 
-  const save = async () => {
+  const save = async (override?: { url?: string; tailscaleMode?: 'https' | 'direct' }) => {
     setBusy(true);
     setError(null);
+    setEnableServeUrl(null);
+    setFallbackDirectUrl(null);
     try {
-      const next = await accessApi.setAddress(reach, reach === 'local' ? undefined : url);
+      const targetUrl = override?.url ?? url;
+      const autoEnable = reach === 'tailscale' && Boolean(status?.tailscale?.running);
+      const next = await accessApi.setAddress(
+        reach,
+        reach === 'local' ? undefined : targetUrl,
+        autoEnable ? { autoEnable: true, ...(override?.tailscaleMode ? { tailscaleMode: override.tailscaleMode } : {}) } : undefined
+      );
       setStatus((s) => ({ ...next, tailscale: s?.tailscale }));
+      if (!next.isLocal) setUrl(next.url);
       setSaved(true);
       onSaved?.(next);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not save the address');
+      if (e instanceof ApiError) {
+        setError(e.message);
+        if (typeof e.body.enableServeUrl === 'string') setEnableServeUrl(e.body.enableServeUrl);
+        if (e.body.canFallbackDirect && typeof e.body.directUrl === 'string') setFallbackDirectUrl(e.body.directUrl);
+      } else {
+        setError('Could not save the address');
+      }
     } finally {
       setBusy(false);
     }
@@ -69,6 +88,7 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
   }
 
   const ts = status?.tailscale;
+  const usingAutoHttps = reach === 'tailscale' && Boolean(ts?.running && ts.httpsUrl && (!url.trim() || url.trim() === ts.httpsUrl));
   return (
     <div className="space-y-2.5">
       <div className="space-y-2" role="radiogroup" aria-label="Where will your team open Strata">
@@ -96,7 +116,7 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
       {reach === 'tailscale' && (
         <p className="text-[12px] text-secondary leading-relaxed">
           {ts?.found && ts.running
-            ? `Found Tailscale on this computer${ts.dnsName ? ` as ${ts.dnsName}` : ''}. `
+            ? `Found Tailscale on this computer${ts.dnsName ? ` as ${ts.dnsName}` : ''}. Strata will turn on Tailscale HTTPS for you automatically when you save. `
             : ts?.found
               ? 'Tailscale is installed but not signed in. Open Tailscale and sign in, or type the address below. '
               : 'Tailscale was not found on this computer. Install it, or type the address below. '}
@@ -114,7 +134,7 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
             setUrl(e.target.value);
             setSaved(false);
           }}
-          placeholder={reach === 'tailscale' ? 'http://my-pc.tail1234.ts.net:5173' : 'https://strata.yourteam.com'}
+          placeholder={reach === 'tailscale' ? 'https://my-pc.tail1234.ts.net' : 'https://strata.yourteam.com'}
           className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary font-mono placeholder:text-muted outline-none focus:border-strong"
           aria-label="Address"
         />
@@ -129,16 +149,52 @@ export function AddressPicker({ onSaved, compact }: { onSaved?: (a: AddressStatu
         </p>
       )}
 
-      {error && <p className="text-[12.5px] text-primary border-l-2 border-strong pl-2.5">{error}</p>}
+      {error && (
+        <div role="alert" className="text-[12.5px] text-primary border-l-2 border-strong pl-2.5 space-y-2">
+          <p>{error}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {enableServeUrl && (
+              <a
+                href={enableServeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center h-7 px-2.5 rounded-[7px] bg-subtle border border-strong text-[12px] text-primary hover:bg-selected"
+              >
+                Enable Tailscale Serve in browser
+              </a>
+            )}
+            {fallbackDirectUrl && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void save({ url: fallbackDirectUrl, tailscaleMode: 'direct' })}
+                className="h-7 px-2.5 rounded-[7px] bg-subtle border border-hairline hover:border-strong text-[12px] text-primary cursor-pointer disabled:opacity-40"
+              >
+                Use direct Tailscale HTTP ({fallbackDirectUrl})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <button
           type="button"
           disabled={busy || (reach !== 'local' && !url.trim())}
           onClick={() => void save()}
           className="h-8 px-3.5 rounded-[8px] btn-primary text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
         >
-          {busy ? (reach === 'local' ? 'Saving' : 'Checking the address') : reach === 'local' ? 'Use this computer only' : 'Check and save'}
+          {busy
+            ? reach === 'local'
+              ? 'Saving'
+              : usingAutoHttps
+                ? 'Enabling Tailscale HTTPS...'
+                : 'Checking the address'
+            : reach === 'local'
+              ? 'Use this computer only'
+              : usingAutoHttps
+                ? 'Enable Tailscale HTTPS & save'
+                : 'Check and save'}
         </button>
         {saved && (
           <span className="text-[12px] text-secondary flex items-center gap-1">

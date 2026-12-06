@@ -257,9 +257,93 @@ export function accessRoutes(
   app.post('/address', async (c) => {
     if (!requireOwner(c)) return c.json({ error: 'Only the owner can change the address' }, 403);
     if (!address) return c.json({ error: 'Not available' }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { reach?: Reach; url?: string };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      reach?: Reach;
+      url?: string;
+      autoEnable?: boolean;
+      tailscaleMode?: 'https' | 'direct';
+    };
     if (body.reach !== 'local' && body.reach !== 'tailscale' && body.reach !== 'server') return c.json({ error: 'Pick where your team opens Strata' }, 400);
     try {
+      if (body.reach === 'local') {
+        share.stopLan();
+        await share.stopTailscale().catch(() => undefined);
+        return c.json(await address.set('local'));
+      }
+
+      if (body.reach === 'tailscale' && body.autoEnable) {
+        const ts = await address.tailscale().catch(() => ({ found: false, running: false, dnsName: undefined, ip: undefined, httpsUrl: undefined, directUrl: undefined, suggested: undefined }));
+        const rawUrl = body.url?.trim();
+        const wantDirect =
+          body.tailscaleMode === 'direct' ||
+          (!ts.httpsUrl && Boolean(ts.directUrl)) ||
+          Boolean(rawUrl && rawUrl.startsWith('http://') && ts.directUrl && rawUrl.replace(/\/+$/, '') === ts.directUrl);
+
+        // If the user's entered address already reaches this instance, save it directly.
+        if (rawUrl && !body.tailscaleMode) {
+          try {
+            return c.json(await address.set('tailscale', rawUrl));
+          } catch {
+            // Fall through to auto-enable Tailscale Serve or the direct forwarder.
+          }
+        }
+
+        if (wantDirect) {
+          const target = rawUrl && rawUrl.startsWith('http://') ? rawUrl : ts.directUrl;
+          if (!target) return c.json({ error: 'Tailscale was not found on this computer. Open Tailscale and sign in, or enter your address manually.' }, 422);
+          await share.ensureWebBuild();
+          if (!share.serverDeployment) await share.startLan();
+          return c.json(await address.set('tailscale', target));
+        }
+
+        if (!ts.found || !ts.running || !ts.dnsName) {
+          return c.json(
+            {
+              error: ts.found
+                ? 'Tailscale is installed but not running. Open Tailscale and sign in first.'
+                : 'Tailscale was not found on this computer. Install Tailscale or enter your address manually.',
+            },
+            422
+          );
+        }
+
+        await share.ensureWebBuild();
+        let httpsUrl: string;
+        try {
+          httpsUrl = await share.startTailscale();
+        } catch (e) {
+          const err = e as Error & { enableServeUrl?: string };
+          return c.json(
+            {
+              error: err.message,
+              ...(err.enableServeUrl ? { enableServeUrl: err.enableServeUrl } : {}),
+              canFallbackDirect: Boolean(ts.directUrl),
+              directUrl: ts.directUrl,
+            },
+            422
+          );
+        }
+
+        // First-time `tailscale serve` can take a couple seconds to provision the TLS cert; retry briefly.
+        let lastErr: Error | null = null;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          try {
+            return c.json(await address.set('tailscale', httpsUrl));
+          } catch (e) {
+            lastErr = e as Error;
+            if (attempt < 5) await new Promise((r) => setTimeout(r, 800));
+          }
+        }
+        return c.json(
+          {
+            error: lastErr?.message || `Could not reach ${httpsUrl} after enabling Tailscale Serve.`,
+            canFallbackDirect: Boolean(ts.directUrl),
+            directUrl: ts.directUrl,
+          },
+          422
+        );
+      }
+
       return c.json(await address.set(body.reach, body.url));
     } catch (e) {
       return c.json({ error: (e as Error).message }, ((e as { status?: number }).status ?? 400) as 400);

@@ -35,7 +35,7 @@ export interface AddressStatus {
   reach: Reach;
   isLocal: boolean;
   insecure: boolean;
-  tailscale?: { found: boolean; running: boolean; dnsName?: string; ip?: string; suggested?: string };
+  tailscale?: { found: boolean; running: boolean; dnsName?: string; ip?: string; httpsUrl?: string; directUrl?: string; suggested?: string };
 }
 
 export interface InviteSummary {
@@ -85,7 +85,8 @@ export const accessApi = {
   verifyMail: () => post<{ ok: boolean; error?: string }>('/api/access/mail/verify'),
   testMail: (to: string) => post<{ ok: boolean; error?: string }>('/api/access/mail/test', { to }),
   address: () => api<AddressStatus>('/api/access/address'),
-  setAddress: (reach: Reach, url?: string) => post<AddressStatus>('/api/access/address', { reach, url }),
+  setAddress: (reach: Reach, url?: string, opts?: { autoEnable?: boolean; tailscaleMode?: 'https' | 'direct' }) =>
+    post<AddressStatus>('/api/access/address', { reach, url, ...(opts ?? {}) }),
   workspace: (body: { name?: string; mode?: 'local' | 'team'; setupDone?: boolean }) => post<{ ok: boolean; mode: AccessMode; workspaceName: string }>('/api/access/workspace', body),
   revokeInvite: (id: string) => api<{ invites: InviteSummary[] }>(`/api/access/invites/${id}`, { method: 'DELETE' }),
   removeUser: (id: string) => api<{ users: AccessUser[] }>(`/api/access/users/${id}`, { method: 'DELETE' }),

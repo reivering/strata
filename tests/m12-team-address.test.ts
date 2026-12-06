@@ -79,9 +79,58 @@ describe('where the team opens Strata', () => {
   });
 
   it('offers the Tailscale name this computer has', async () => {
-    const { t, owner } = await teamApp({ tailscaleStatus: async () => ({ found: true, running: true, dnsName: 'my-pc.tail1234.ts.net', suggested: 'http://my-pc.tail1234.ts.net:5173' }) });
+    const { t, owner } = await teamApp({ tailscaleStatus: async () => ({ found: true, running: true, dnsName: 'my-pc.tail1234.ts.net', httpsUrl: 'https://my-pc.tail1234.ts.net', directUrl: 'http://my-pc.tail1234.ts.net:8790', suggested: 'https://my-pc.tail1234.ts.net' }) });
     const info = (await req(t, 'GET', '/api/access/address', { cookie: owner })).data;
-    expect(info.tailscale).toMatchObject({ found: true, suggested: 'http://my-pc.tail1234.ts.net:5173' });
+    expect(info.tailscale).toMatchObject({ found: true, suggested: 'https://my-pc.tail1234.ts.net' });
+  });
+
+  it('auto-enables Tailscale HTTPS when requested, and falls back cleanly when Serve is disabled', async () => {
+    let t!: T;
+    let serveOn = false;
+    const made = await teamApp({
+      fetch: (async (url: string) => {
+        if (serveOn && String(url) === 'https://any-user.tail9999.ts.net/api/health') {
+          return new Response(JSON.stringify({ ok: true, instance: t.ctx.address.instanceId }), { headers: { 'content-type': 'application/json' } });
+        }
+        throw new Error('ECONNREFUSED');
+      }) as unknown as typeof fetch,
+      tailscaleStatus: async () => ({
+        found: true,
+        running: true,
+        dnsName: 'any-user.tail9999.ts.net',
+        httpsUrl: 'https://any-user.tail9999.ts.net',
+        directUrl: 'http://any-user.tail9999.ts.net:8790',
+        suggested: 'https://any-user.tail9999.ts.net',
+      }),
+    });
+    t = made.t;
+    t.ctx.share.ensureWebBuild = async () => undefined;
+    // Simulate Tailscale Serve not yet enabled on the user's tailnet
+    t.ctx.share.startTailscale = async () => {
+      throw Object.assign(new Error('Tailscale Serve is not enabled on your tailnet yet.'), {
+        enableServeUrl: 'https://login.tailscale.com/f/serve?node=abc',
+      });
+    };
+    const disabled = await req(t, 'POST', '/api/access/address', {
+      cookie: made.owner,
+      body: { reach: 'tailscale', url: 'https://any-user.tail9999.ts.net', autoEnable: true },
+    });
+    expect(disabled.status).toBe(422);
+    expect(disabled.data.enableServeUrl).toBe('https://login.tailscale.com/f/serve?node=abc');
+    expect(disabled.data.canFallbackDirect).toBe(true);
+    expect(disabled.data.directUrl).toBe('http://any-user.tail9999.ts.net:8790');
+
+    // Now simulate Tailscale Serve succeeding and exposing /api/health
+    t.ctx.share.startTailscale = async () => {
+      serveOn = true;
+      return 'https://any-user.tail9999.ts.net';
+    };
+    const enabled = await req(t, 'POST', '/api/access/address', {
+      cookie: made.owner,
+      body: { reach: 'tailscale', url: 'https://any-user.tail9999.ts.net', autoEnable: true },
+    });
+    expect(enabled.status).toBe(200);
+    expect(enabled.data).toMatchObject({ url: 'https://any-user.tail9999.ts.net', reach: 'tailscale', isLocal: false, insecure: false });
   });
 });
 

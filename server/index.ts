@@ -22,6 +22,15 @@ const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: proces
       console.log('[strata] This workspace has no owner yet. Open this link to create the owner account:');
       console.log(`[strata]   ${ctx.config.publicUrl}/claim?code=${code}`);
     }
+    // If this workspace was previously saved for Tailscale sharing, restore its proxy/forwarder on boot.
+    const addr = await ctx.address.info().catch(() => null);
+    if (addr && addr.reach === 'tailscale' && !ctx.share.serverDeployment) {
+      if (addr.url.startsWith('https://')) {
+        void ctx.share.startTailscale().catch(() => undefined);
+      } else if (addr.url.includes(`:${ctx.share.lanPort}`)) {
+        void ctx.share.startLan().catch(() => undefined);
+      }
+    }
   }
 });
 

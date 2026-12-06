@@ -25,6 +25,10 @@ export interface TailscaleInfo {
   running: boolean;
   dnsName?: string;
   ip?: string;
+  /** HTTPS address via `tailscale serve` (preferred: works with voice input and needs no open port). */
+  httpsUrl?: string;
+  /** Direct HTTP address on the host/forwarder port (fallback when Tailscale Serve is disabled on the tailnet). */
+  directUrl?: string;
   suggested?: string;
 }
 
@@ -134,9 +138,20 @@ function defaultTailscale(config: Config): () => Promise<TailscaleInfo> {
       const j = JSON.parse(res.stdout) as { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: string[] } };
       const dnsName = j.Self?.DNSName?.replace(/\.$/, '');
       const ip = j.Self?.TailscaleIPs?.find((x) => x.startsWith('100.'));
-      const port = new URL(config.publicUrl).port || (config.env.NODE_ENV === 'production' ? String(config.port) : '5173');
       const host = dnsName || ip;
-      return { found: true, running: j.BackendState === 'Running', dnsName, ip, suggested: host ? `http://${host}:${port}` : undefined };
+      const boundAll = config.env.HOST === '0.0.0.0' || config.env.HOST === '::';
+      const directPort = boundAll ? String(config.port) : String(Number(config.env.STRATA_SHARE_PORT ?? 8790));
+      const httpsUrl = dnsName ? `https://${dnsName}` : undefined;
+      const directUrl = host ? `http://${host}:${directPort}` : undefined;
+      return {
+        found: true,
+        running: j.BackendState === 'Running',
+        dnsName,
+        ip,
+        httpsUrl,
+        directUrl,
+        suggested: httpsUrl ?? directUrl,
+      };
     } catch {
       return { found: true, running: false };
     }
