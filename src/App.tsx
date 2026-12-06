@@ -321,6 +321,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     () => ({
       canvasNodes: projNodes.length,
       threadsWaiting: projThreads.filter((t) => t.status === 'waiting-input').length,
+      threadsRunning: projThreads.filter((t) => t.messages.some((m) => m.streaming)).length,
       humanChannels: projChannels.length,
       pendingSuggestions: projContextDocs.reduce(
         (sum, r) => sum + r.suggestions.filter((s) => s.status === 'pending').length,
@@ -822,10 +823,17 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   };
 
   // Agents
-  const handleSendMessage = async (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => {
+  const handleSendMessage = async (
+    threadId: string,
+    text: string,
+    runnerId: AgentModelId,
+    dispatchTask: boolean,
+    attachments?: ChatAttachment[]
+  ): Promise<boolean> => {
     const res = await call(() =>
       post<{ taskId?: string } & WithChanges>(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
         text,
+        attachments,
         runnerId,
         model: selectedModelFor(runnerId),
         accountId: selectedAccountFor(runnerId),
@@ -833,7 +841,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         author,
       })
     );
-    if (res?.taskId) showNotice(`Dispatched ${runners[runnerId]?.name ?? 'agent'} on ${res.taskId}`);
+    if (!res) return false;
+    if (res.taskId) showNotice(`Dispatched ${runners[runnerId]?.name ?? 'agent'} on ${res.taskId}`);
+    return true;
   };
 
   /** Switch the model/provider for the next message without triggering an automatic run. */
@@ -1140,6 +1150,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     return (
       <Welcome
         userName={signedIn?.name ?? ''}
+        initialMode={session?.mode}
+        modeLocked={session?.modeLocked}
         providers={providers}
         onConnect={connectProvider}
         onDisconnect={disconnectProvider}
@@ -1311,6 +1323,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onChangeThreadRunner={handleChangeThreadRunner}
                 onHandoffThread={handleHandoffThread}
                 onCancelMessage={handleCancelThreadMessage}
+                onApplyChanges={(chs) => ws.apply(chs)}
                 onAnswerQuestion={handleAnswerQuestion}
                 onNavigate={navigate}
               />
@@ -1436,6 +1449,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                   onChangeThreadRunner={handleChangeThreadRunner}
                   onHandoffThread={handleHandoffThread}
                   onCancelMessage={handleCancelThreadMessage}
+                  onApplyChanges={(chs) => ws.apply(chs)}
                   onAnswerQuestion={handleAnswerQuestion}
                   onNavigate={navigate}
                 />

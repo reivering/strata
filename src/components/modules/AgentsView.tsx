@@ -1,6 +1,6 @@
 import { ModelMenu, selectedModelFor } from '../ModelMenu';
 import { modelLabel } from '../../lib/models';
-import { MessageAttachments } from '../ChatAttachments';
+import { MessageAttachments, PendingAttachments, uploadChatFiles } from '../ChatAttachments';
 import { DiffDrawer } from '../DiffDrawer';
 import { PreviewPanel } from '../PreviewPanel';
 import { post } from '../../lib/api';
@@ -8,18 +8,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   ArrowUp,
-  ChevronDown,
   GitBranch,
   FileCode,
   Kanban,
   Check,
   RefreshCw,
   Square,
+  Paperclip,
 } from 'lucide-react';
 import {
   AgentModelId,
   AgentRunner,
   AgentThread,
+  Change,
+  ChatAttachment,
   ChatMessage,
   Member,
   ModuleId,
@@ -33,10 +35,17 @@ interface AgentChatPaneProps {
   /** Names who an agent question was sent to. */
   members?: Record<string, Member>;
   compact?: boolean;
-  onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
+  onSendMessage: (
+    threadId: string,
+    text: string,
+    runnerId: AgentModelId,
+    dispatchTask: boolean,
+    attachments?: ChatAttachment[]
+  ) => Promise<boolean> | boolean | void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
   onHandoffThread?: (threadId: string, runnerId: AgentModelId) => void;
   onCancelMessage?: (threadId: string, messageId: string) => Promise<void>;
+  onApplyChanges?: (changes: Change[]) => void;
   onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
@@ -51,6 +60,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   onChangeThreadRunner,
   onHandoffThread,
   onCancelMessage,
+  onApplyChanges,
   onAnswerQuestion,
   onNavigate,
 }) => {
@@ -59,7 +69,29 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   const [diffOpen, setDiffOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const attachFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).filter((f) => f.size > 0);
+    if (!files.length) return;
+    setUploading(true);
+    setAttachError(null);
+    try {
+      const res = await uploadChatFiles(thread.projectId, files, currentUser.name);
+      if (res.changes?.length) onApplyChanges?.(res.changes);
+      setPendingAttachments((prev) => [...prev, ...res.attachments]);
+    } catch (e) {
+      setAttachError((e as Error).message || 'Could not upload file');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handleStopMessage = async (messageId: string) => {
     if (stoppingIds[messageId]) return;
@@ -87,16 +119,53 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [thread.id, thread.messages.length]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
-    onSendMessage(thread.id, input.trim(), thread.runnerId, dispatchMode);
-    setInput('');
-    setDispatchMode(false);
+    if ((!input.trim() && !pendingAttachments.length) || sending || uploading) return;
+    setSending(true);
+    try {
+      const ok = await onSendMessage(
+        thread.id,
+        input.trim(),
+        thread.runnerId,
+        dispatchMode,
+        pendingAttachments.length ? pendingAttachments : undefined
+      );
+      if (ok !== false) {
+        setInput('');
+        setPendingAttachments([]);
+        setDispatchMode(false);
+      }
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-canvas">
+    <div
+      className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-canvas relative ${
+        dragOver ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+      }`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) void attachFiles(e.dataTransfer.files);
+      }}
+    >
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-3 z-20 rounded-[12px] border-2 border-dashed border-[var(--accent)] bg-canvas/85 flex items-center justify-center text-[13px] font-medium text-primary">
+          Drop images or files to send to {currentModelName}
+        </div>
+      )}
       {/* Thread context header */}
       <div className="h-11 px-5 border-b border-hairline flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -176,7 +245,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                 >
                   {msg.text ? isHuman ? msg.text : <RichText text={msg.text} /> : msg.streaming ? <span className="text-muted animate-pulse">Working...</span> : null}
                   {msg.streaming && msg.text && <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[var(--text-muted)] animate-pulse" />}
-                  <MessageAttachments items={msg.attachments} />
+                  <MessageAttachments items={msg.attachments} projectId={thread.projectId} onSavedToFiles={onApplyChanges} />
                   {msg.streaming && (
                     <div className="mt-2">
                       <button
@@ -258,26 +327,57 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
       {/* Unified composer */}
       <div className="p-4 pt-2 bg-canvas shrink-0">
         <form
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className={`${compact ? 'max-w-full' : 'max-w-[700px]'} mx-auto rounded-[14px] bg-surface border border-strong p-3 space-y-2.5`}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) void attachFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <PendingAttachments
+            items={pendingAttachments}
+            onRemove={(id) => setPendingAttachments((prev) => prev.filter((a) => a.id !== id))}
+          />
+          {attachError && <div className="text-[11.5px] text-red-400">{attachError}</div>}
           <textarea
             data-guide="agent-input"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData?.files ?? []);
+              if (files.length) {
+                e.preventDefault();
+                void attachFiles(files);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                handleSubmit(e);
+                void handleSubmit(e);
               }
             }}
             rows={2}
-            placeholder={`Message ${currentModelName} with full project context...`}
+            placeholder={`Message ${currentModelName} with full project context... (Shift+Enter for new line, drop or paste files)`}
             className="w-full bg-transparent text-[13.5px] text-primary placeholder:text-muted outline-none resize-none leading-relaxed"
           />
 
           <div className="flex items-center justify-between gap-2 relative">
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach images or files"
+                className="w-7 h-7 rounded-[6px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </button>
               <ModelMenu
                 value={thread.runnerId}
                 align="left"
@@ -300,11 +400,13 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline text-[11px] text-muted">Sending as {currentUser.name}</span>
+              <span className="hidden sm:inline text-[11px] text-muted">
+                {uploading ? 'Uploading...' : sending ? 'Sending...' : `Sending as ${currentUser.name}`}
+              </span>
               <button
                 type="submit"
                 aria-label="Send message to agent"
-                disabled={!input.trim()}
+                disabled={(!input.trim() && !pendingAttachments.length) || uploading || sending}
                 className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
@@ -325,10 +427,17 @@ interface AgentsViewProps {
   runners: Record<string, AgentRunner>;
   currentUser: Member;
   members?: Record<string, Member>;
-  onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
+  onSendMessage: (
+    threadId: string,
+    text: string,
+    runnerId: AgentModelId,
+    dispatchTask: boolean,
+    attachments?: ChatAttachment[]
+  ) => Promise<boolean> | boolean | void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
   onHandoffThread?: (threadId: string, runnerId: AgentModelId) => void;
   onCancelMessage?: (threadId: string, messageId: string) => Promise<void>;
+  onApplyChanges?: (changes: Change[]) => void;
   onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
@@ -345,6 +454,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   onChangeThreadRunner,
   onHandoffThread,
   onCancelMessage,
+  onApplyChanges,
   onAnswerQuestion,
   onNavigate,
 }) => {
@@ -369,6 +479,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
           {threads.map((th) => {
             const selected = activeThread?.id === th.id;
             const runner = runners[th.runnerId];
+            const isRunning = th.messages.some((m) => m.streaming);
             return (
               <button
                 key={th.id}
@@ -379,13 +490,21 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-medium truncate">{th.title}</span>
-                  {th.status === 'waiting-input' && (
+                  {isRunning ? (
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-400 shrink-0" title="Agent is running">
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                      </span>
+                      <span>Running</span>
+                    </span>
+                  ) : th.status === 'waiting-input' ? (
                     <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-                  )}
+                  ) : null}
                 </div>
                 <div className="flex items-center justify-between mt-1 text-[11.5px] text-muted">
                   <span>{runner?.name}</span>
-                  <span>{th.updatedAt}</span>
+                  <span>{isRunning ? 'Working...' : th.updatedAt}</span>
                 </div>
               </button>
             );
@@ -404,6 +523,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
           onChangeThreadRunner={onChangeThreadRunner}
           onHandoffThread={onHandoffThread}
           onCancelMessage={onCancelMessage}
+          onApplyChanges={onApplyChanges}
           onAnswerQuestion={onAnswerQuestion}
           onNavigate={onNavigate}
         />

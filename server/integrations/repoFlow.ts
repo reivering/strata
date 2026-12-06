@@ -294,7 +294,11 @@ export async function getTaskDiff(ctx: AppContext, taskId: string): Promise<Bran
     githubDefaultBranch = info?.defaultBranch;
   }
   const base = await baseBranch(project.repoPath, githubDefaultBranch);
-  return diffBranch({ repoPath: project.repoPath, base, branch, worktreePath: thread?.worktreePath });
+  try {
+    return await diffBranch({ repoPath: project.repoPath, base, branch, worktreePath: thread?.worktreePath });
+  } catch (e) {
+    return { error: (e as Error).message, status: 500 };
+  }
 }
 
 export type ApproveResult =

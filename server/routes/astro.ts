@@ -41,8 +41,21 @@ export function astroRoutes(ctx: AppContext) {
         boardId: z.string().optional(),
         activeModule: z.string().max(40).optional(),
         modelId: z.enum(['claude-opus', 'codex', 'gemini', 'fable']).default('claude-opus'),
+        model: z.string().trim().max(120).optional(),
         accountId: z.string().max(80).optional(),
         message: z.string().trim().min(1).max(8000),
+        attachments: z
+          .array(
+            z.object({
+              id: z.string(),
+              name: z.string(),
+              mimeType: z.string(),
+              sizeLabel: z.string(),
+              url: z.string(),
+            })
+          )
+          .max(10)
+          .optional(),
         history: z
           .array(z.object({ role: z.enum(['user', 'astro']), text: z.string().max(4000) }))
           .max(20)
@@ -51,7 +64,7 @@ export function astroRoutes(ctx: AppContext) {
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Write a message for Astro' }, 400);
 
-    const { projectId, boardId, activeModule, modelId, accountId, message, history } = body.data;
+    const { projectId, boardId, activeModule, modelId, model, accountId, message, attachments: userAttachments, history } = body.data;
     const runId = body.data.runId || `astro-${Date.now().toString(36)}`;
     const me = await actorId(ctx, c).catch(() => undefined);
     const origin = c.req.header('x-strata-client');
@@ -62,13 +75,17 @@ export function astroRoutes(ctx: AppContext) {
     try {
       const ctxPrompt = await projectContext(ctx.store, projectId, { maxChars: 32_000 });
       const transcript = history.map((h) => `${h.role === 'user' ? 'User' : 'Astro'}: ${h.text}`).join('\n');
+      const attNote = userAttachments?.length
+        ? `\nAttached files: ${userAttachments.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
+        : '';
       const res = await ctx.runners.run({
         runnerId: modelId as AgentModelId,
+        model,
         accountId,
         memberId: me,
         signal: controller.signal,
         system: `${STRATA_GUIDE_KNOWLEDGE}\n\n${ctxPrompt}`,
-        prompt: `${activeModule ? `User is currently viewing the "${activeModule}" tab.\n` : ''}${transcript ? `Conversation with Astro so far:\n${transcript}\n\n` : ''}User: ${message}\n\nAnswer clearly, and if the user asked you to create, edit, move, link, arrange, or generate anything in Strata, emit the matching \`\`\`strata-action JSON block(s) so Strata executes them immediately.`,
+        prompt: `${activeModule ? `User is currently viewing the "${activeModule}" tab.\n` : ''}${transcript ? `Conversation with Astro so far:\n${transcript}\n\n` : ''}User: ${message}${attNote}\n\nAnswer clearly, and if the user asked you to create, edit, move, link, arrange, or generate anything in Strata, emit the matching \`\`\`strata-action JSON block(s) so Strata executes them immediately.`,
         fallback: () =>
           'I am Astro, your Strata assistant. Connect a Claude, ChatGPT, or Gemini account in Settings -> AI accounts (or Setup guide) to unlock live help and workspace actions.',
       });

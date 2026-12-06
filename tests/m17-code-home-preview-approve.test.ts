@@ -21,8 +21,8 @@ afterEach(async () => {
   }
 });
 
-async function freshApp(): Promise<TestApp> {
-  const t = await makeApp();
+async function freshApp(env?: Record<string, string>): Promise<TestApp> {
+  const t = await makeApp(env ? { config: { env } } : {});
   cleanup.push(async () => {
     await t.ctx.previews?.stopAll();
   });
@@ -841,5 +841,82 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(remoteHeads).toContain('agent/t-960');
     expect(createdPrs.length).toBe(1);
     expect(createdPrs[0].head).toBe('agent/t-960');
+  });
+
+  it('fixes locked STRATA_MODE=team onboarding, errors cleanly on Git diff/commit failure, prevents stuck tasks on failed dispatch, and supports Agents chat attachments', async () => {
+    // 1. Locked STRATA_MODE=team: setMode('team') succeeds idempotently; setMode('local') still returns 409
+    const tLocked = await freshApp({ STRATA_MODE: 'team' });
+    await expect(tLocked.ctx.access.setMode('team')).resolves.toBeUndefined();
+    await expect(tLocked.ctx.access.setMode('local')).rejects.toThrow(/STRATA_MODE/);
+
+    // 2. diffBranch & commitWorktree throw actionable errors instead of silently returning 0 files / committed:false
+    const t = await freshApp();
+    const proj = (await t.post('/api/projects', { name: 'GitFailProj' })).data.project;
+    const { commitWorktree, diffBranch } = await import('../server/runners/worktrees');
+    await expect(
+      diffBranch({ repoPath: proj.repoPath, base: 'nonexistent-ref-xyz', branch: 'main' })
+    ).rejects.toThrow(/Git could not read changes/i);
+
+    const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-not-git-'));
+    cleanup.push(() => fs.rmSync(notARepo, { recursive: true, force: true }));
+    await expect(commitWorktree({ dir: notARepo, message: 'should fail' })).rejects.toThrow(/git status failed/i);
+
+    // 3. Failed dispatch (worktree parent path blocked by a regular file) returns 500 and leaves NO task stuck In progress
+    const badProj = { ...proj, id: 'prj-bad-git' };
+    const thBad = {
+      id: 'th-bad-dispatch',
+      projectId: badProj.id,
+      title: 'Bad dispatch thread',
+      runnerId: 'codex' as const,
+      status: 'active' as const,
+      updatedAt: 'Just now',
+      messages: [],
+    };
+    await commit(t.ctx, [upsert('projects', badProj), upsert('threads', thBad)]);
+    const wtParent = path.join(t.ctx.config.dataDir, 'worktrees');
+    fs.mkdirSync(wtParent, { recursive: true });
+    fs.writeFileSync(path.join(wtParent, badProj.id), 'blocker-not-a-dir');
+
+    const failedDisp = await t.post(`/api/threads/${thBad.id}/messages`, {
+      text: 'Implement feature that should fail worktree creation',
+      runnerId: 'codex',
+      dispatch: true,
+      author: { name: 'Maya' },
+    });
+    expect(failedDisp.status).toBe(500);
+    expect(failedDisp.data.error).toMatch(/worktree/i);
+    const stuckTasks = (await t.ctx.store.all('tasks')).filter((tk) => tk.projectId === badProj.id);
+    expect(stuckTasks.length).toBe(0);
+
+    // 4. Agents thread messages persist human media attachments and pass them to the agent prompt
+    const thOk = (await t.post('/api/threads', { projectId: proj.id, runnerId: 'codex' })).data.thread;
+    let seenPrompt = '';
+    t.ctx.runners.run = (async (req: { prompt: string }) => {
+      seenPrompt = req.prompt;
+      return { text: 'Reviewed your mockup image.', backend: 'codex-cli' };
+    }) as never;
+
+    const sentWithAtt = await t.post(`/api/threads/${thOk.id}/messages`, {
+      text: 'Check this blaster mockup',
+      attachments: [
+        {
+          id: 'att-1',
+          name: 'blaster-sketch.png',
+          mimeType: 'image/png',
+          sizeLabel: '42 KB',
+          url: '/api/files/att-1/content',
+        },
+      ],
+      runnerId: 'codex',
+      author: { name: 'Nana' },
+    });
+    expect(sentWithAtt.status).toBe(200);
+    await t.settle();
+    expect(seenPrompt).toContain('blaster-sketch.png');
+    const wsAfter = (await t.get('/api/workspace')).data;
+    const updatedTh = wsAfter.threads.find((x: { id: string }) => x.id === thOk.id);
+    const humanMsg = updatedTh.messages.find((m: { role: string }) => m.role === 'human');
+    expect(humanMsg.attachments?.length).toBe(1);
+    expect(humanMsg.attachments[0].name).toBe('blaster-sketch.png');
   });
 });

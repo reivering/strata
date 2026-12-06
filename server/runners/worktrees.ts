@@ -33,8 +33,17 @@ export interface BranchDiff {
 
 const DEFAULT_AUTHOR: GitAuthor = { name: 'Strata', email: 'strata@localhost' };
 
+function gitEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...(extra ?? {}) };
+  // Never let an outer repo's git hook env hijack worktree operations while keeping GIT_CONFIG_* intact.
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
 const git = (args: string[], cwd?: string, env?: Record<string, string>) =>
-  run('git', args, { cwd, env: { GIT_TERMINAL_PROMPT: '0', ...(env ?? {}) }, timeoutMs: 120_000 });
+  run('git', args, { cwd, env: gitEnv(env), timeoutMs: 120_000 });
 
 export const branchFor = (taskId: string) => `agent/${taskId.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`;
 
@@ -316,23 +325,35 @@ export async function changedFiles(dir: string, base?: string): Promise<string[]
   return committed.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 }
 
-/** Commit any uncommitted changes in a task worktree. Skips cleanly if the agent already committed. */
+/** Commit any uncommitted changes in a task worktree. Skips cleanly if the agent already committed; throws if Git fails. */
 export async function commitWorktree(opts: {
   dir: string;
   message: string;
   author?: Partial<GitAuthor>;
 }): Promise<{ committed: boolean; sha: string }> {
   const status = await git(['status', '--porcelain'], opts.dir);
-  if (status.code === 0 && status.stdout.trim()) {
-    await git(['add', '-A'], opts.dir);
+  if (status.code !== 0) {
+    throw new Error(`git status failed: ${status.stderr.trim().slice(0, 300) || `exit ${status.code}`}`);
+  }
+  if (status.stdout.trim()) {
+    const addRes = await git(['add', '-A'], opts.dir);
+    if (addRes.code !== 0) {
+      throw new Error(`git add failed: ${addRes.stderr.trim().slice(0, 300) || `exit ${addRes.code}`}`);
+    }
     const commitRes = await git([...authorArgs(opts.author), 'commit', '-q', '-m', opts.message], opts.dir);
     if (commitRes.code !== 0) {
-      throw new Error(`git commit failed: ${commitRes.stderr.trim().slice(0, 300)}`);
+      throw new Error(`git commit failed: ${commitRes.stderr.trim().slice(0, 300) || `exit ${commitRes.code}`}`);
     }
     const rev = await git(['rev-parse', 'HEAD'], opts.dir);
+    if (rev.code !== 0) {
+      throw new Error(`git rev-parse failed: ${rev.stderr.trim().slice(0, 300) || `exit ${rev.code}`}`);
+    }
     return { committed: true, sha: rev.stdout.trim() };
   }
   const rev = await git(['rev-parse', 'HEAD'], opts.dir);
+  if (rev.code !== 0) {
+    throw new Error(`git rev-parse failed: ${rev.stderr.trim().slice(0, 300) || `exit ${rev.code}`}`);
+  }
   return { committed: false, sha: rev.stdout.trim() };
 }
 
@@ -360,7 +381,7 @@ export async function pushBranch(opts: {
   return { ok: true };
 }
 
-/** Return changed files summary + unified diff between base and branch. */
+/** Return changed files summary + unified diff between base and branch. Throws if Git cannot read the diff. */
 export async function diffBranch(opts: {
   repoPath: string;
   base: string;
@@ -377,6 +398,12 @@ export async function diffBranch(opts: {
     git(['diff', '--name-status', `${baseRef}...${branchRef}`], cwd),
     git(['diff', `${baseRef}...${branchRef}`], cwd),
   ]);
+
+  const failed = [numstat, nameStatus, unified].find((r) => r.code !== 0);
+  if (failed) {
+    const detail = failed.stderr.trim().slice(0, 300) || `git exited with code ${failed.code}`;
+    throw new Error(`Git could not read changes for ${baseRef}...${branchRef}: ${detail}`);
+  }
 
   const statusMap = new Map<string, string>();
   for (const line of nameStatus.stdout.split(/\r?\n/).filter(Boolean)) {
@@ -400,6 +427,10 @@ export async function diffBranch(opts: {
   // If there are also uncommitted changes inside the worktree, include them
   if (opts.worktreePath && fs.existsSync(opts.worktreePath)) {
     const uncommitted = await git(['diff', 'HEAD'], opts.worktreePath);
+    if (uncommitted.code !== 0) {
+      const detail = uncommitted.stderr.trim().slice(0, 300) || `git exited with code ${uncommitted.code}`;
+      throw new Error(`Git could not read uncommitted worktree changes: ${detail}`);
+    }
     if (uncommitted.stdout.trim()) {
       diffText = diffText ? `${diffText}\n${uncommitted.stdout}` : uncommitted.stdout;
     }

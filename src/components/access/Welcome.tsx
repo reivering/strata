@@ -21,6 +21,8 @@ export interface FirstProject {
  */
 export function Welcome({
   userName,
+  initialMode = 'local',
+  modeLocked = false,
   providers,
   onConnect,
   onDisconnect,
@@ -29,6 +31,8 @@ export function Welcome({
   onExample,
 }: {
   userName: string;
+  initialMode?: 'local' | 'team' | 'public';
+  modeLocked?: boolean;
   providers: ProviderStatus[];
   onConnect: (key: ProviderKey, secret?: string) => Promise<void>;
   onDisconnect: (key: ProviderKey) => Promise<void>;
@@ -37,7 +41,7 @@ export function Welcome({
   onExample: () => Promise<void>;
 }) {
   const [step, setStep] = useState<Step>('use');
-  const [team, setTeam] = useState(false);
+  const [team, setTeam] = useState(initialMode === 'team' || initialMode === 'public');
   const [workspace, setWorkspace] = useState('');
   const [addressLocal, setAddressLocal] = useState(true);
   useEffect(() => {
@@ -96,15 +100,37 @@ export function Welcome({
       <main className="flex-1 flex items-start justify-center px-4 py-12">
         <div className="w-full max-w-[520px] space-y-6">
           {step === 'use' && (
-            <Page title={`Welcome, ${first}`} sub="How will you use Strata? You can change this any time in Settings.">
+            <Page
+              title={`Welcome, ${first}`}
+              sub={
+                modeLocked
+                  ? `This server is configured for ${initialMode === 'local' ? 'Just me' : 'With my team'} mode with STRATA_MODE.`
+                  : 'How will you use Strata? You can change this any time in Settings.'
+              }
+            >
               <div className="grid grid-cols-2 gap-3">
-                <Choice active={!team} onClick={() => setTeam(false)} icon={<User className="w-4 h-4" strokeWidth={1.5} />} title="Just me" desc="Plan and build on your own with your AI agents." />
-                <Choice active={team} onClick={() => setTeam(true)} icon={<Users className="w-4 h-4" strokeWidth={1.5} />} title="With my team" desc="Invite people to design, plan and review together." />
+                <Choice
+                  active={!team}
+                  onClick={() => !modeLocked && setTeam(false)}
+                  icon={<User className="w-4 h-4" strokeWidth={1.5} />}
+                  title="Just me"
+                  desc="Plan and build on your own with your AI agents."
+                />
+                <Choice
+                  active={team}
+                  onClick={() => !modeLocked && setTeam(true)}
+                  icon={<Users className="w-4 h-4" strokeWidth={1.5} />}
+                  title="With my team"
+                  desc="Invite people to design, plan and review together."
+                />
               </div>
               <Footer>
                 <span />
                 <Primary busy={busy} onClick={() => void run(async () => {
-                  await accessApi.workspace({ mode: team ? 'team' : 'local' });
+                  const targetMode: 'local' | 'team' = team ? 'team' : 'local';
+                  if (!modeLocked) {
+                    await accessApi.workspace({ mode: targetMode });
+                  }
                   next();
                 })}>
                   Continue

@@ -576,9 +576,18 @@ export function threadRoutes(ctx: AppContext) {
 
   /** Send a message; optionally dispatch it as a new task in an isolated worktree. */
   app.post('/threads/:threadId/messages', async (c) => {
+    const attachmentSchema = z.object({
+      id: z.string(),
+      name: z.string(),
+      mimeType: z.string(),
+      sizeLabel: z.string(),
+      url: z.string(),
+      ephemeral: z.boolean().optional(),
+    });
     const body = z
       .object({
-        text: z.string().min(1).max(20_000),
+        text: z.string().max(20_000).default(''),
+        attachments: z.array(attachmentSchema).max(10).optional(),
         runnerId: runnerId.optional(),
         model: z.string().trim().max(120).optional(),
         accountId: z.string().trim().max(80).optional(),
@@ -587,54 +596,66 @@ export function threadRoutes(ctx: AppContext) {
         author,
       })
       .safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: 'Invalid message' }, 400);
+    if (!body.success || (!body.data.text.trim() && !body.data.attachments?.length)) return c.json({ error: 'Invalid message' }, 400);
     let thread = (await ctx.store.get('threads', c.req.param('threadId'))) as ThreadRow | undefined;
     if (!thread) return c.json({ error: 'Thread not found' }, 404);
     const origin = c.req.header('x-strata-client');
     const runner = body.data.runnerId ?? thread.runnerId;
     const reasoning = body.data.reasoning ?? thread.reasoning;
+    const me = await actorId(ctx, c, body.data.author.memberId);
     const changes = [];
     let taskId: string | undefined;
+    let dispatchedTask: TaskItem | undefined;
     if (body.data.dispatch) {
       const project = (await ctx.store.get('projects', thread.projectId)) as Project;
-      const assigneeId = await actorId(ctx, c, body.data.author.memberId);
       taskId = await nextTaskId(ctx);
-      const task: TaskItem = {
+      const rawTitle = body.data.text.trim() || body.data.attachments?.[0]?.name || 'New task';
+      dispatchedTask = {
         id: taskId,
         projectId: thread.projectId,
-        title: body.data.text.length > 56 ? `${body.data.text.slice(0, 56)}...` : body.data.text,
+        title: rawTitle.length > 56 ? `${rawTitle.slice(0, 56)}...` : rawTitle,
         milestone: project.milestones[0] || 'Backlog',
         status: 'In progress',
-        assigneeId,
+        assigneeId: me,
         dueDate: isoDate(7),
         runnerId: runner,
         ...(reasoning ? { reasoning } : {}),
-        description: body.data.text,
+        description: body.data.text.trim() || rawTitle,
         checklist: [{ id: uid('ck'), text: 'Implement and verify changes', done: false }],
         comments: [],
         branch: branchFor(taskId),
         startWeek: 2,
         durationWeeks: 2,
       };
-      changes.push(...(await commit(ctx, [upsert('tasks', task)], origin)));
-      thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, task, assigneeId, origin);
+      // Prepare the git worktree BEFORE committing the task as In progress so a failed dispatch never leaves a stuck task.
+      try {
+        thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, dispatchedTask, me, origin);
+      } catch (e) {
+        return c.json({ error: `Could not prepare task worktree: ${(e as Error).message}` }, 500);
+      }
+      changes.push(...(await commit(ctx, [upsert('tasks', dispatchedTask)], origin)));
     }
-    const me = await actorId(ctx, c, body.data.author.memberId);
     const effectiveTaskId = taskId ?? thread.linkedTaskId;
     // Follow-up messages inside an existing task thread must stay in task mode inside that task's worktree!
     if (effectiveTaskId && (!thread.worktreePath || !fs.existsSync(thread.worktreePath) || isStandaloneGitRepo(thread.worktreePath))) {
       const existingTask = (await ctx.store.get('tasks', effectiveTaskId)) as TaskItem | undefined;
       if (existingTask) {
-        thread = await prepareWorktree(ctx, thread, existingTask, me, origin);
+        try {
+          thread = await prepareWorktree(ctx, thread, existingTask, me, origin);
+        } catch (e) {
+          return c.json({ error: `Could not open task worktree: ${(e as Error).message}` }, 500);
+        }
       }
     }
+    const attachments = body.data.attachments?.length ? body.data.attachments : undefined;
     const human: ChatMessage = {
       id: uid('m'),
       role: 'human',
       senderName: body.data.author.name,
       senderHandle: body.data.author.handle,
       timestamp: 'Just now',
-      text: body.data.text,
+      text: body.data.text.trim(),
+      ...(attachments ? { attachments } : {}),
     };
     const agent: ChatMessage = {
       id: uid('m'),
@@ -648,6 +669,9 @@ export function threadRoutes(ctx: AppContext) {
     };
     changes.push(...(await appendMessages(ctx, thread.id, [human, agent], { runnerId: runner, linkedTaskId: thread.linkedTaskId, branch: thread.branch, worktreePath: thread.worktreePath, status: 'active' }, origin)));
     const history = transcript(thread);
+    const attachmentNote = attachments?.length
+      ? `\nAttached files: ${attachments.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
+      : '';
     streamReply(ctx, {
       threadId: thread.id,
       messageId: agent.id,
@@ -658,7 +682,7 @@ export function threadRoutes(ctx: AppContext) {
       memberId: me,
       mode: effectiveTaskId && thread.worktreePath ? 'task' : 'chat',
       taskId: effectiveTaskId,
-      prompt: `${history ? `Conversation so far:\n${history}\n\n` : ''}${body.data.author.name}: ${body.data.text}`,
+      prompt: `${history ? `Conversation so far:\n${history}\n\n` : ''}${body.data.author.name}: ${body.data.text.trim()}${attachmentNote}`,
     });
     return c.json({ changes, taskId, agentMessageId: agent.id });
   });
@@ -762,7 +786,11 @@ export function threadRoutes(ctx: AppContext) {
       messages: [],
     };
     const me = await actorId(ctx, c, body.data.author.memberId);
-    thread = await prepareWorktree(ctx, thread, { ...task, branch }, me, origin);
+    try {
+      thread = await prepareWorktree(ctx, thread, { ...task, branch }, me, origin);
+    } catch (e) {
+      return c.json({ error: `Could not prepare task worktree: ${(e as Error).message}` }, 500);
+    }
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',

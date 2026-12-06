@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Paperclip, Sparkles, Square, Trash2, X } from 'lucide-react';
 import type { AgentModelId, AgentRunner, AgentRunnerStatus, Change, ChatAttachment, ModuleId } from '../types/strata';
 import { ApiError, post } from '../lib/api';
-import { ModelMenu, selectedAccountFor } from './ModelMenu';
-import { MessageAttachments } from './ChatAttachments';
+import { ModelMenu, selectedAccountFor, selectedModelFor } from './ModelMenu';
+import { MessageAttachments, PendingAttachments, uploadChatFiles } from './ChatAttachments';
 
 interface AstroMsg {
   id: string;
@@ -48,8 +48,25 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
     },
   ]);
   const [input, setInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const attachFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).filter((f) => f.size > 0);
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const res = await uploadChatFiles(projectId, files, 'Astro user');
+      if (res.changes?.length) onApplyChanges(res.changes);
+      setPendingAttachments((prev) => [...prev, ...res.attachments]);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   useEffect(() => {
     if (open && scrollRef.current) {
@@ -59,11 +76,15 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
 
   const send = async (rawText?: string) => {
     const text = (rawText ?? input).trim();
-    if (!text || busyRunId) return;
-    if (!rawText) setInput('');
+    const attachments = !rawText && pendingAttachments.length ? pendingAttachments : undefined;
+    if ((!text && !attachments?.length) || busyRunId || uploading) return;
+    if (!rawText) {
+      setInput('');
+      setPendingAttachments([]);
+    }
 
     const runId = `astro-${Date.now().toString(36)}`;
-    const userMsg: AstroMsg = { id: `u-${Date.now()}`, role: 'user', text };
+    const userMsg: AstroMsg = { id: `u-${Date.now()}`, role: 'user', text, ...(attachments ? { attachments } : {}) };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setBusyRunId(runId);
@@ -75,8 +96,10 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
         boardId,
         activeModule,
         modelId,
+        model: selectedModelFor(modelId),
         accountId: selectedAccountFor(modelId),
-        message: text,
+        message: text || `Attached: ${attachments?.map((a) => a.name).join(', ')}`,
+        attachments,
         history: nextHistory.slice(-14).map((m) => ({ role: m.role, text: m.text })),
       });
       if (res.changes?.length) onApplyChanges(res.changes);
@@ -123,7 +146,23 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
         <aside
           role="dialog"
           aria-label="Astro workspace assistant"
-          className="fixed bottom-4 left-[252px] max-md:left-3 max-md:right-3 z-40 w-[372px] max-md:w-auto h-[500px] max-h-[75vh] rounded-[14px] bg-elevated border border-strong shadow-2xl flex flex-col overflow-hidden"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setDragOver(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragOver(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            if (e.dataTransfer.files?.length) void attachFiles(e.dataTransfer.files);
+          }}
+          className={`fixed bottom-4 left-[252px] max-md:left-3 max-md:right-3 z-40 w-[372px] max-md:w-auto h-[500px] max-h-[75vh] rounded-[14px] bg-elevated border border-strong shadow-2xl flex flex-col overflow-hidden ${
+            dragOver ? 'ring-2 ring-[var(--accent)]' : ''
+          }`}
         >
           <div className="h-11 px-3.5 border-b border-hairline flex items-center justify-between gap-2 shrink-0 bg-surface/60">
             <div className="flex items-center gap-2 min-w-0">
@@ -207,23 +246,53 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
             }}
             className="p-2.5 border-t border-hairline bg-surface/40 space-y-2 shrink-0"
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) void attachFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <PendingAttachments
+              items={pendingAttachments}
+              onRemove={(id) => setPendingAttachments((prev) => prev.filter((a) => a.id !== id))}
+            />
             <div className="flex items-end gap-1.5">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach images or files"
+                className="w-8 h-8 rounded-[8px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+              >
+                <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </button>
               <textarea
                 rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData?.files ?? []);
+                  if (files.length) {
+                    e.preventDefault();
+                    void attachFiles(files);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void send();
                   }
                 }}
-                placeholder="Ask Astro or tell it what to do..."
+                placeholder="Ask Astro or drop/paste files..."
                 className="flex-1 min-h-8 max-h-[110px] px-2.5 py-1.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong resize-none"
               />
               <button
                 type="submit"
-                disabled={!input.trim() || !!busyRunId}
+                disabled={(!input.trim() && !pendingAttachments.length) || !!busyRunId || uploading}
                 aria-label="Send to Astro"
                 className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
               >
@@ -232,7 +301,7 @@ export const AstroAssistant: React.FC<AstroAssistantProps> = ({
             </div>
             <div className="flex items-center justify-between gap-2">
               <ModelMenu value={modelId} onChange={setModelId} runners={runners} placement="up" />
-              <span className="text-[11px] text-muted">Shift+Enter for new line</span>
+              <span className="text-[11px] text-muted">{uploading ? 'Uploading...' : 'Shift+Enter for new line'}</span>
             </div>
           </form>
         </aside>

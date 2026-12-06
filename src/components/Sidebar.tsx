@@ -40,6 +40,7 @@ interface SidebarProps {
   counts: {
     canvasNodes: number;
     threadsWaiting: number;
+    threadsRunning?: number;
     humanChannels?: number;
     pendingSuggestions: number;
     openTasks: number;
@@ -103,6 +104,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     icon: React.ReactNode;
     count?: number;
     hasDot?: boolean;
+    runningCount?: number;
   }[] = [
     {
       id: 'canvas',
@@ -116,6 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <MessageSquare className="w-4 h-4" strokeWidth={1.5} />,
       count: counts.threadsWaiting > 0 ? counts.threadsWaiting : undefined,
       hasDot: counts.threadsWaiting > 0,
+      runningCount: counts.threadsRunning ?? 0,
     },
     {
       id: 'humans',
@@ -291,6 +294,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span>{item.label}</span>
               </div>
               <div className="flex items-center gap-1.5">
+                {!!item.runningCount && item.runningCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-400"
+                    title={`${item.runningCount} agent${item.runningCount === 1 ? '' : 's'} running`}
+                  >
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                    </span>
+                    <span className="font-mono tabular-nums">{item.runningCount}</span>
+                  </span>
+                )}
                 {item.hasDot && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
                 {item.count !== undefined && (
                   <span className="text-[12px] font-mono tabular-nums text-muted">{item.count}</span>
