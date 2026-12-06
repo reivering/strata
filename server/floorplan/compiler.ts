@@ -162,13 +162,14 @@ export function heuristicArchitecture(name: string, summary: string, files: stri
   return { $schema: 'floorplan/architecture@1', project: { name, summary: summary || `${name} codebase map.` }, nodes, edges: [] };
 }
 
-/** Compile a Floorplan for an existing repository: scan, heuristic architecture, build, export. */
+/** Compile a Floorplan for an existing repository without leaving generated files behind in the user's repo. */
 export async function compileRepo(opts: { root: string; dataDir: string; slug: string; repoPath: string; name: string; summary: string }): Promise<CompileResult & { files: string[] }> {
   const log: string[] = [];
   const slug = slugify(opts.slug, 60);
+  const fpDir = path.join(opts.repoPath, 'floorplan');
+  const hadFloorplanDir = fs.existsSync(fpDir);
   try {
     const scan = await scanRepo(opts.root, opts.repoPath, log);
-    const fpDir = path.join(opts.repoPath, 'floorplan');
     const archFile = path.join(fpDir, 'architecture.json');
     if (!fs.existsSync(archFile)) {
       fs.writeFileSync(archFile, JSON.stringify(heuristicArchitecture(opts.name, opts.summary, scan.files), null, 2));
@@ -180,5 +181,14 @@ export async function compileRepo(opts: { root: string; dataDir: string; slug: s
     return { ...res, files: scan.files };
   } catch (e) {
     return { ok: false, slug, log, error: (e as Error).message, files: [] };
+  } finally {
+    // Keep the user's local repository completely clean when Strata created the temporary floorplan/ directory.
+    if (!hadFloorplanDir) {
+      try {
+        fs.rmSync(fpDir, { recursive: true, force: true });
+      } catch {
+        /* ignore cleanup errors */
+      }
+    }
   }
 }

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
-import type { AgentModelId, AgentRunner, AgentRunnerStatus } from '../types/strata';
+import type { AgentModelId, AgentRunner, AgentRunnerStatus, ReasoningEffort } from '../types/strata';
 import { api } from '../lib/api';
-import { MODEL_CATALOG, catalogFor, modelLabel, providerRunner, runnerState, type ModelOption, type ProviderCatalog } from '../lib/models';
+import { MODEL_CATALOG, REASONING_LEVELS, catalogFor, modelLabel, providerRunner, reasoningLabel, runnerState, type ModelOption, type ProviderCatalog } from '../lib/models';
 
-type Provider = ProviderCatalog & { live?: boolean; selected: string };
+type Provider = ProviderCatalog & { live?: boolean; selected: string; reasoning?: ReasoningEffort };
 type Runners = Record<string, AgentRunner & Partial<AgentRunnerStatus>>;
 
 let cached: Provider[] | null = null;
@@ -138,7 +138,29 @@ export function ModelMenu({
     setCustom('');
   };
 
+  const pickReasoning = async (runnerId: AgentModelId, reasoning: ReasoningEffort) => {
+    setError(null);
+    try {
+      const res = await fetch('/api/models', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ runnerId, reasoning }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save reasoning level');
+      const { runners: list } = (await res.json()) as { runners: AgentRunnerStatus[] };
+      window.dispatchEvent(new CustomEvent(RUNNERS_EVENT, { detail: list }));
+    } catch (e) {
+      if (!(e instanceof TypeError)) {
+        setError((e as Error).message);
+        return;
+      }
+    }
+    cached = providers.map((p) => (p.runnerId === runnerId ? { ...p, reasoning } : p));
+    setProviders(cached);
+  };
+
   const label = runner?.name ?? modelLabel(catalogFor(value).defaultModel);
+  const currentReasoning = runner?.reasoning ?? providers.find((p) => p.runnerId === providerRunner(value))?.reasoning ?? 'medium';
 
   return (
     <div ref={ref} className="relative" data-guide={dataGuide}>
@@ -150,6 +172,7 @@ export function ModelMenu({
       >
         <span className="text-muted">{catalogFor(value).provider}</span>
         <span>{label}</span>
+        <span className="text-[11px] px-1.5 py-0.5 rounded bg-canvas text-muted">{reasoningLabel(currentReasoning)}</span>
         {showStatus && runner && <span className="text-muted hidden sm:inline">{runnerState(runner)}</span>}
         <ChevronDown className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
       </button>
@@ -207,6 +230,30 @@ export function ModelMenu({
                     </button>
                   );
                 })}
+              </div>
+              <div className="mt-1 pt-2 px-1.5 border-t border-hairline space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-muted px-1">
+                  <span>Reasoning level</span>
+                  <span className="truncate ml-2">{REASONING_LEVELS.find((r) => r.id === (provider.reasoning ?? 'medium'))?.hint}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1" role="group" aria-label="Reasoning level">
+                  {REASONING_LEVELS.map((lvl) => {
+                    const sel = (provider.reasoning ?? 'medium') === lvl.id;
+                    return (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        aria-pressed={sel}
+                        onClick={() => void pickReasoning(provider.runnerId, lvl.id)}
+                        className={`h-7 rounded-[6px] text-[11.5px] cursor-pointer transition-colors ${
+                          sel ? 'bg-selected text-primary font-medium border border-strong' : 'bg-canvas text-muted hover:text-primary border border-hairline'
+                        }`}
+                      >
+                        {lvl.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <form
                 className="mt-1 p-1.5 border-t border-hairline flex gap-1.5"

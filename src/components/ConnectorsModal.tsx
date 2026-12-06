@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Check, Plug, RotateCcw, Trash2 } from 'lucide-react';
 import { ConnectorItem } from '../types/strata';
 
@@ -23,6 +23,15 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
 }) => {
   const [mcpUrl, setMcpUrl] = useState('');
   const [mcpToken, setMcpToken] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -50,7 +59,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
               Native built-in adapters for GitHub, Google Drive and SharePoint, open MCP servers for anything else, plus an optional Composio bridge.
             </p>
           </div>
-          <button onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
+          <button type="button" aria-label="Close connectors modal" onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
             <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>

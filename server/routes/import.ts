@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { AgentThread, BlueprintDoc, CanvasBoard, Change, ContextDoc, Project, TaskItem } from '../../src/types/strata';
+import type { AgentThread, BlueprintDoc, CanvasBoard, Change, ContextDoc, HumanChannel, InboxItem, Member, Project, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { compileRepo } from '../floorplan/compiler';
 import { MIGRATION_PROMPT, parseBundle, type MigrationBundle } from '../import/bundle';
+import { actorId, allMembers, inboxItem, ownerMemberId } from '../inbox';
 import { parseRepo } from '../integrations/github';
 import { linkMirror } from '../integrations/mirror';
 import { isoDate, run, slugify, tidyCopy, uid } from '../util';
@@ -46,8 +47,16 @@ async function obtainRepo(ctx: AppContext, source: string, slug: string): Promis
   return { repoPath: abs };
 }
 
-/** Turn a migration bundle into Context, Tasks and an Agents thread. */
-export function bundleChanges(projectId: string, bundle: MigrationBundle, author: string, nextTask: () => string): Change[] {
+/** Turn a migration bundle into Context, Tasks, an Agents thread, and actionable Inbox questions. */
+export function bundleChanges(
+  projectId: string,
+  bundle: MigrationBundle,
+  author: string,
+  nextTask: () => string,
+  assigneeId = 'owner',
+  membersList: Member[] = [],
+  runnerName = 'Migration import'
+): Change[] {
   const changes: Change[] = [];
   const blocks = [
     ...bundle.decisions.map((d) => ({ heading: d.title, body: d.rationale ?? 'Confirmed ruling migrated from the previous chat.' })),
@@ -75,7 +84,7 @@ export function bundleChanges(projectId: string, bundle: MigrationBundle, author
     title: t.title.slice(0, 90),
     milestone: MILESTONES[0],
     status: /review/i.test(t.status ?? '') ? 'In review' : /block/i.test(t.status ?? '') || t.blocker ? 'Ready' : 'In progress',
-    assigneeId: 'jaime',
+    assigneeId,
     dueDate: isoDate(7 + i * 2),
     description: t.blocker ? `Blocked: ${t.blocker}` : 'Migrated from the previous chat session.',
     checklist: [],
@@ -87,8 +96,50 @@ export function bundleChanges(projectId: string, bundle: MigrationBundle, author
   }));
   for (const t of [...tasks].reverse()) changes.push(upsert('tasks', t));
   if (bundle.openQuestions.length || tasks.some((t) => t.branch)) {
+    const threadId = uid('th');
+    const resolveRecipient = (ownerHint?: string): string => {
+      if (ownerHint && membersList.length) {
+        const needle = ownerHint.toLowerCase().replace(/^@/, '').trim();
+        const hit = membersList.find(
+          (m) => m.name.toLowerCase().includes(needle) || m.handle.toLowerCase().replace(/^@/, '') === needle
+        );
+        if (hit) return hit.id;
+      }
+      return assigneeId;
+    };
+    const questionMsgs = bundle.openQuestions.map((q) => {
+      const msgId = uid('m');
+      const to = resolveRecipient(q.owner);
+      return {
+        msg: {
+          id: msgId,
+          role: 'agent' as const,
+          senderName: runnerName,
+          runnerId: 'claude-opus' as const,
+          timestamp: 'Just now',
+          text: `Migrated open question${q.owner ? ` (owner: ${q.owner})` : ''}:`,
+          question: {
+            id: uid('q'),
+            prompt: q.question,
+            options: [],
+            to,
+            free: true,
+            targetContextId: `CTX-MIG-${projectId}`.slice(0, 60),
+          },
+        },
+        inbox: inboxItem({
+          projectId,
+          recipientId: to,
+          kind: 'question',
+          title: q.question,
+          body: 'Migrated open question from previous session',
+          threadId,
+          messageId: msgId,
+        }) as InboxItem,
+      };
+    });
     const thread: AgentThread = {
-      id: uid('th'),
+      id: threadId,
       projectId,
       title: 'Migrated open questions',
       runnerId: 'claude-opus',
@@ -98,7 +149,7 @@ export function bundleChanges(projectId: string, bundle: MigrationBundle, author
         {
           id: uid('m'),
           role: 'agent',
-          senderName: 'Claude Opus 5.5',
+          senderName: runnerName,
           runnerId: 'claude-opus',
           timestamp: 'Just now',
           text: [
@@ -107,9 +158,11 @@ export function bundleChanges(projectId: string, bundle: MigrationBundle, author
             tasks.some((t) => t.branch) ? `\nActive branches:\n${tasks.filter((t) => t.branch).map((t) => `- ${t.branch}: ${t.title} (${t.id})`).join('\n')}` : '',
           ].join('\n'),
         },
+        ...questionMsgs.map((x) => x.msg),
       ],
     };
     changes.push(upsert('threads', thread));
+    for (const qm of questionMsgs) changes.push(upsert('inbox', qm.inbox));
   }
   return changes;
 }
@@ -139,20 +192,31 @@ export function importRoutes(ctx: AppContext) {
       return c.json({ error: (e as Error).message }, ((e as { status?: number }).status ?? 500) as 400);
     }
     const summary = bundle.summary || readmeSummary(repo.repoPath) || `Imported from ${body.data.source.trim()}.`;
+    const me = await actorId(ctx, c).catch(() => ownerMemberId(ctx));
+    const membersList = await allMembers(ctx);
+    const runner = await ctx.runners.runner('claude-opus');
+    const runnerName = ctx.config.runnerMode === 'local' ? 'Migration import' : runner.name;
     const project: Project = {
       id,
       name: baseName.charAt(0).toUpperCase() + baseName.slice(1),
       summary,
-      floorplanSlug: id,
+      floorplanSlug: '',
       repoUrl: repo.repoUrl,
       repoPath: repo.repoPath,
       milestones: MILESTONES,
       isOnboarding: false,
+      leadMemberId: me,
       cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Not linked' },
     };
     const board: CanvasBoard = { id: uid('brd'), projectId: id, name: 'Imported codebase', scope: 'initial' };
+    const channel: HumanChannel = { id: uid('ch'), projectId: id, name: 'general', topic: `Team dev chat for ${project.name}`, updatedAt: 'Just now', messages: [] };
     let n = (await ctx.store.all('tasks')).reduce((m, t) => Math.max(m, Number(t.id.match(/^T-(\d+)$/)?.[1] ?? 0)), 100);
-    const changes: Change[] = [upsert('projects', project), upsert('boards', board), ...bundleChanges(id, bundle, body.data.author, () => `T-${++n}`)];
+    const changes: Change[] = [
+      upsert('projects', project),
+      upsert('boards', board),
+      upsert('channels', channel),
+      ...bundleChanges(id, bundle, body.data.author, () => `T-${++n}`, me, membersList, runnerName),
+    ];
     const out = await commit(ctx, changes, c.req.header('x-strata-client'));
     if (body.data.driveUrl?.trim()) await linkMirror(ctx, id, body.data.driveUrl.trim()).catch(() => undefined);
 
@@ -160,7 +224,17 @@ export function importRoutes(ctx: AppContext) {
       const res = await compileRepo({ root: ctx.config.root, dataDir: ctx.config.dataDir, slug: id, repoPath: repo.repoPath, name: project.name, summary });
       const latest = (await ctx.store.get('projects', id)) as Project;
       const later: Change[] = [];
-      const top = [...new Set(res.files.filter((f) => f.includes('/')).map((f) => f.split('/')[0]))].slice(0, 12);
+      const counts = new Map<string, number>();
+      for (const f of res.files) {
+        if (!f.includes('/')) continue;
+        const d = f.split('/')[0];
+        counts.set(d, (counts.get(d) ?? 0) + 1);
+      }
+      const CODE_DIRS = /^(src|app|server|api|web|client|packages|lib|scripts|services|components|pages)$/i;
+      const top = [...counts.entries()]
+        .sort((a, b) => (CODE_DIRS.test(b[0]) ? 1 : 0) - (CODE_DIRS.test(a[0]) ? 1 : 0) || b[1] - a[1])
+        .map(([d]) => d)
+        .slice(0, 12);
       const overview: ContextDoc = {
         id: `CTX-${id}-map`.slice(0, 60),
         projectId: id,

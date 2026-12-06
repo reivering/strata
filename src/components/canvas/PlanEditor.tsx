@@ -83,10 +83,9 @@ export function PlanEditor({
     setReplies((r) => [...r.slice(-2), { ask, reply }]);
   };
 
-  const checkThenCreate = async () => {
+  const runOptionalCheck = async () => {
     const found = await onCheck();
-    if (found.length) setIssues(found);
-    else await onCreate();
+    setIssues(found);
   };
 
   const groups = [...plan.milestones, ...plan.tasks.map((t) => t.milestone).filter((m) => !plan.milestones.includes(m))].filter((m, i, a) => a.indexOf(m) === i);
@@ -101,13 +100,13 @@ export function PlanEditor({
         {plan.mode === 'update' && 'This canvas changed since it was finalized. Only tasks it made are updated; anything already started stays as it is.'}
       </p>
 
-      <div className="space-y-3 max-h-[46vh] overflow-y-auto pr-1">
-        {groups.map((m) => {
+      <div className="space-y-3 max-h-[42vh] overflow-y-auto pr-1">
+        {groups.map((m, mIdx) => {
           const items = plan.tasks.filter((t) => t.milestone === m);
           const isNew = plan.mode !== 'setup' && !existing.has(m);
           return (
             <div
-              key={m}
+              key={`ms-${mIdx}`}
               onDragOver={(e) => {
                 if (!dragKey) return;
                 e.preventDefault();
@@ -259,20 +258,24 @@ export function PlanEditor({
 
       {issues && (
         <div className="p-3.5 rounded-[10px] bg-surface border border-strong space-y-2" data-guide="plan-issues">
-          <div className="text-[13px] font-medium text-primary">{modelName} found {issues.length === 1 ? 'one thing' : `${issues.length} things`} to look at</div>
-          <ul className="space-y-1.5">
-            {issues.map((i, n) => (
-              <li key={n} className="text-[12.5px] text-secondary leading-relaxed flex gap-2">
-                <span className="text-muted tabular-nums">{n + 1}.</span>
-                <span className="flex-1">{i.text}</span>
-                {i.taskKey && (
-                  <button type="button" onClick={() => setOpen(i.taskKey!)} className="text-[12px] text-primary underline underline-offset-2 cursor-pointer shrink-0">
-                    Open task
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <div className="text-[13px] font-medium text-primary">
+            {issues.length === 0 ? `${modelName} checked the plan and found no issues.` : `${modelName} suggested ${issues.length === 1 ? 'one thing' : `${issues.length} things`} to consider`}
+          </div>
+          {issues.length > 0 && (
+            <ul className="space-y-1.5">
+              {issues.map((i, n) => (
+                <li key={n} className="text-[12.5px] text-secondary leading-relaxed flex gap-2">
+                  <span className="text-muted tabular-nums">{n + 1}.</span>
+                  <span className="flex-1">{i.text}</span>
+                  {i.taskKey && (
+                    <button type="button" onClick={() => setOpen(i.taskKey!)} className="text-[12px] text-primary underline underline-offset-2 cursor-pointer shrink-0">
+                      Open task
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -280,23 +283,26 @@ export function PlanEditor({
         {impactLine(impact)}
       </div>
 
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-center gap-2 pt-1 flex-wrap sticky bottom-0 bg-elevated">
         <button type="button" onClick={onBack} className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer">
           Back to brief
         </button>
         <div className="flex items-center gap-2">
-          {issues && (
-            <button type="button" disabled={busy} onClick={() => void onCreate()} className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer disabled:opacity-40">
-              {CREATE_LABEL[plan.mode]} anyway
-            </button>
-          )}
           <button
             type="button"
             disabled={busy || !plan.tasks.some((t) => !t.locked && t.title.trim())}
-            onClick={() => void checkThenCreate()}
+            onClick={() => void runOptionalCheck()}
+            className="h-9 px-3 rounded-[8px] border border-hairline hover:border-strong text-[12.5px] text-secondary hover:text-primary cursor-pointer disabled:opacity-40"
+          >
+            Review with AI
+          </button>
+          <button
+            type="button"
+            disabled={busy || !plan.tasks.some((t) => !t.locked && t.title.trim())}
+            onClick={() => void onCreate()}
             className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
           >
-            {issues ? 'Check again' : CREATE_LABEL[plan.mode]}
+            {CREATE_LABEL[plan.mode]}
           </button>
         </div>
       </div>

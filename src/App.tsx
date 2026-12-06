@@ -44,6 +44,7 @@ import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, NEW_CANVAS_EVENT, type FinalizeApi } from './components/modules/CanvasView';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
+import { HumansView } from './components/modules/HumansView';
 import { ContextView } from './components/modules/ContextView';
 import { BlueprintsView } from './components/modules/BlueprintsView';
 import { TasksView } from './components/modules/TasksView';
@@ -60,16 +61,32 @@ const NATIVE_CONNECTORS: Record<string, ProviderKey> = {
 
 type WithChanges = { changes?: Change[] };
 
+const VALID_MODULES: ModuleId[] = ['canvas', 'agents', 'humans', 'context', 'blueprints', 'tasks', 'files', 'feedback'];
+
+function readUrlState(): { project?: string; module?: ModuleId; item?: string } {
+  if (typeof window === 'undefined') return {};
+  const q = new URLSearchParams(window.location.search);
+  const p = q.get('p') || undefined;
+  const rawM = q.get('m') as ModuleId | null;
+  const module = rawM && VALID_MODULES.includes(rawM) ? rawM : undefined;
+  const item = q.get('item') || undefined;
+  return { project: p, module, item };
+}
+
 export default function App({ session, refreshSession }: { session?: AccessSession; refreshSession?: () => Promise<void> } = {}) {
   const signedIn = session?.user ?? null;
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  // Reopen the project you were in after a reload instead of the example canvas.
-  const [projectId, setProjectId] = useState<ProjectId>(() => localStorage.getItem('strata.project') || 'new-project');
+  const initialUrl = useMemo(() => readUrlState(), []);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('strata.theme') === 'light' ? 'light' : 'dark'));
+  // Restore project, module, and open item from URL (or last project in localStorage) on reload.
+  const [projectId, setProjectId] = useState<ProjectId>(() => initialUrl.project || localStorage.getItem('strata.project') || 'new-project');
   useEffect(() => {
     localStorage.setItem('strata.project', projectId);
   }, [projectId]);
-  const [activeModule, setActiveModule] = useState<ModuleId>('canvas');
-  const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined);
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => initialUrl.module || 'canvas');
+  const [selectedItemId, setSelectedItemId] = useState<string | undefined>(() => initialUrl.item);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectIdea, setNewProjectIdea] = useState('');
   const [currentUserId, setCurrentUserId] = useState<MemberId>(signedIn?.memberId ?? 'jaime');
   /** The owner has just signed up and has not been through onboarding yet. */
   const needsWelcome = !!session?.needsSetup && signedIn?.role === 'owner';
@@ -122,7 +139,23 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     const root = document.documentElement;
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
+    localStorage.setItem('strata.theme', theme);
   }, [theme]);
+
+  // Keep URL query in sync with active project, module, and open item so reload & shared links preserve place.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !projectId) return;
+    if (window.location.pathname.startsWith('/invite/') || window.location.pathname === '/claim') return;
+    const params = new URLSearchParams(window.location.search);
+    params.set('p', projectId);
+    params.set('m', activeModule);
+    if (selectedItemId) params.set('item', selectedItemId);
+    else params.delete('item');
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [projectId, activeModule, selectedItemId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,6 +166,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         setCommandOpen(false);
         setConnectorsOpen(false);
         setImportOpen(false);
+        setNewProjectOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -222,6 +256,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   );
   const projFiles = useMemo(() => driveFiles.filter((f) => f.projectId === projectId), [driveFiles, projectId]);
   const projThreads = useMemo(() => threads.filter((t) => t.projectId === projectId), [threads, projectId]);
+  const projChannels = useMemo(() => (cols.channels ?? []).filter((ch) => ch.projectId === projectId), [cols.channels, projectId]);
   const projContextDocs = useMemo(() => contextDocs.filter((r) => r.projectId === projectId), [contextDocs, projectId]);
   const projBps = useMemo(() => blueprints.filter((b) => b.projectId === projectId), [blueprints, projectId]);
   const projTasks = useMemo(() => tasks.filter((w) => w.projectId === projectId), [tasks, projectId]);
@@ -237,6 +272,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     () => ({
       canvasNodes: projNodes.length,
       threadsWaiting: projThreads.filter((t) => t.status === 'waiting-input').length,
+      humanChannels: projChannels.length,
       pendingSuggestions: projContextDocs.reduce(
         (sum, r) => sum + r.suggestions.filter((s) => s.status === 'pending').length,
         0
@@ -246,7 +282,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       unprocessedFeedback: projFeedback.filter((f) => f.status === 'To process').length,
       connectedCount: connectors.filter((c) => c.status === 'connected').length,
     }),
-    [projNodes, projThreads, projContextDocs, projTasks, projFiles, projFeedback, connectors]
+    [projNodes, projThreads, projChannels, projContextDocs, projTasks, projFiles, projFeedback, connectors]
   );
 
   /** Run a domain request, apply the changes it returns and surface errors as a notice. */
@@ -282,10 +318,10 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (projects.find((p) => p.id === id)?.isOnboarding) setActiveModule('canvas');
   };
 
-  /** Start a blank project on an empty canvas. Offline, fall back to the example canvas. */
-  const startOnboardingDemo = async (): Promise<ProjectId> => {
+  /** Start a named project on a fresh canvas. Offline, fall back to the example canvas. */
+  const startOnboardingDemo = async (name?: string, idea?: string): Promise<ProjectId> => {
     const res = await call(() =>
-      post<WithChanges & { project: { id: ProjectId }; board: { id: string }; thread: { id: string } }>('/api/projects', {})
+      post<WithChanges & { project: { id: ProjectId }; board: { id: string }; thread: { id: string } }>('/api/projects', name ? { name } : {})
     );
     if (!res) {
       selectProject('new-project');
@@ -297,7 +333,32 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     setActiveBoardId(res.board.id);
     setActiveThreadId(res.thread.id);
     setActiveModule('canvas');
+    if (idea?.trim()) {
+      const gen = await call(() =>
+        post<WithChanges>(`/api/projects/${encodeURIComponent(res.project.id)}/canvas/generate`, {
+          boardId: res.board.id,
+          prompt: idea.trim(),
+          kind: 'note',
+          modelId: 'claude-opus',
+          authorName: currentUser.name,
+        })
+      );
+      if (gen) ws.apply(gen.changes);
+    }
     return res.project.id;
+  };
+
+  const handleRenameProject = async (name: string) => {
+    if (!activeProject || !name.trim() || name.trim() === activeProject.name) return;
+    await call(() => api<WithChanges>(`/api/projects/${encodeURIComponent(activeProject.id)}`, { method: 'PATCH', json: { name: name.trim() } }));
+  };
+
+  const handleDeleteFile = async (fileId: string) => {
+    await call(() => api<WithChanges>(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }));
+  };
+
+  const handleRenameFile = (fileId: string, name: string) => {
+    ws.setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, name, updatedAt: 'Just now', updatedBy: currentUser.name } : f)));
   };
 
   const nextTaskId = () =>
@@ -514,8 +575,13 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       });
       ws.apply(res.changes);
       setActiveModule('tasks');
+      const summary = impactLine(res.impact)
+        .replace(/^Adds /, 'Added ')
+        .replace(/Updates /g, 'Updated ')
+        .replace(/Removes /g, 'Removed ')
+        .replace(/Keeps /g, 'Kept ');
       showNotice(
-        `${impactLine(res.impact)}${res.flagged.length ? ` Look at ${res.flagged.join(', ')}: they were kept as they were.` : ''}`
+        `${summary}${res.flagged.length ? ` Look at ${res.flagged.join(', ')}: they were kept as they were.` : ''}`
       );
     },
   };
@@ -693,6 +759,12 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   };
 
   // Context
+  const handleUpdateContextDoc = (docId: string, patch: Partial<Pick<import('./types/strata').ContextDoc, 'title' | 'summary' | 'blocks'>>) => {
+    setContextDocs((prev) =>
+      prev.map((r) => (r.id === docId ? { ...r, ...patch, updatedAt: 'Just now', updatedBy: currentUser.name } : r))
+    );
+  };
+
   const handleResolveSuggestion = (docId: string, sugId: string, action: 'accepted' | 'rejected') => {
     setContextDocs((prev) =>
       prev.map((r) => {
@@ -721,6 +793,32 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           : r
       )
     );
+    // Notify any @mentioned teammate in Inbox.
+    const matches = [...body.matchAll(/(?:^|[\s(])@([a-z0-9_-]{2,40})\b/gi)];
+    const notified = new Set<string>();
+    const newItems: InboxItem[] = [];
+    for (const m of matches) {
+      const tok = m[1].toLowerCase();
+      const target = Object.values(members).find(
+        (p) => p.id !== currentUser.id && (p.handle.toLowerCase().replace(/^@/, '') === tok || p.name.toLowerCase().split(/\s+/)[0] === tok)
+      );
+      if (target && !notified.has(target.id)) {
+        notified.add(target.id);
+        newItems.push({
+          id: `ib-${Date.now()}-${target.id}`,
+          projectId,
+          recipientId: target.id,
+          kind: 'mention',
+          title: `${currentUser.name} mentioned you in Context`,
+          body,
+          contextId: docId,
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          createdAt: Date.now(),
+        });
+      }
+    }
+    if (newItems.length) setInbox((prev) => [...newItems, ...prev]);
   };
 
   // Tasks
@@ -760,6 +858,11 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (res) showNotice(outcomeText(res.agent) ? `Changes requested. ${outcomeText(res.agent)}` : 'Changes requested');
   };
 
+  const handleApproveTask = async (taskId: string) => {
+    const res = await call(() => inboxApi.approveTask(taskId, author));
+    if (res) showNotice(`Approved ${taskId} and marked Done`);
+  };
+
   const handleHeldRun = async (taskId: string, action: 'approve' | 'discard', prompt?: string) => {
     const res = await call(() => inboxApi.held(taskId, action, author, prompt));
     if (res) showNotice(action === 'discard' ? 'Dropped the waiting run' : (outcomeText(res.agent) ?? 'Approved'));
@@ -796,7 +899,12 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (res) {
       setActiveThreadId(res.threadId);
       setActiveModule('agents');
-      showNotice(`${runners[runnerId]?.name ?? 'Agent'} started ${task.id} in an isolated worktree`);
+      const isLocal = runners[runnerId]?.available === false;
+      showNotice(
+        isLocal
+          ? `Simulated local run for ${task.id} (no AI connected — no files changed)`
+          : `${runners[runnerId]?.name ?? 'Agent'} started ${task.id} in an isolated worktree`
+      );
     }
   };
 
@@ -950,7 +1058,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         projects={projects}
         activeProject={activeProject}
         onSelectProject={selectProject}
-        onStartOnboardingDemo={startOnboardingDemo}
+        onStartOnboardingDemo={() => setNewProjectOpen(true)}
         onOpenSetupGuide={() => {
           void refreshProviders();
           setOnboardingOpen(true);
@@ -1002,8 +1110,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           agentDrawerOpen={agentDrawerOpen}
           onToggleAgentDrawer={() => setAgentDrawerOpen((v) => !v)}
           onOpenCommand={() => setCommandOpen(true)}
-          onStartOnboardingDemo={startOnboardingDemo}
+          onStartOnboardingDemo={() => setNewProjectOpen(true)}
           onOpenImportProject={() => setImportOpen(true)}
+          onRenameProject={(name) => void handleRenameProject(name)}
           onOpenNav={() => setNavOpen(true)}
           onSwitchToOngoing={() => {
             selectProject('teenyverse');
@@ -1066,10 +1175,27 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
               />
             )}
 
+            {activeModule === 'humans' && (
+              <HumansView
+                project={activeProject}
+                channels={projChannels}
+                members={members}
+                runners={runners}
+                currentUser={currentUser}
+                selectedId={selectedItemId}
+                onApplyChanges={ws.apply}
+                onNavigate={navigate}
+                onNotice={showNotice}
+              />
+            )}
+
             {activeModule === 'context' && (
               <ContextView
                 docs={projContextDocs}
                 selectedId={selectedItemId}
+                members={members}
+                currentUserId={currentUser.id}
+                onUpdateDoc={handleUpdateContextDoc}
                 onResolveSuggestion={handleResolveSuggestion}
                 onAddComment={handleAddComment}
                 exportHref={live ? (id) => `/api/context/${encodeURIComponent(id)}/export` : undefined}
@@ -1100,6 +1226,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onAddChecklistItem={handleAddChecklistItem}
                 onAddTaskComment={handleAddTaskComment}
                 onRequestChanges={handleRequestChanges}
+                onApproveTask={handleApproveTask}
                 onHeldRun={handleHeldRun}
                 isTeam={!!session && session.mode !== 'local'}
                 onCreateTask={handleCreateTask}
@@ -1108,6 +1235,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onApprovePr={handleApprovePr}
                 onMergePr={handleMergePr}
                 onNavigate={navigate}
+                onSelectTask={setSelectedItemId}
               />
             )}
 
@@ -1118,6 +1246,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onUploadFiles={handleUploadFiles}
                 onCreateFolder={handleCreateFolder}
                 onMoveFileToFolder={handleMoveFileToFolder}
+                onDeleteFile={(id) => void handleDeleteFile(id)}
+                onRenameFile={handleRenameFile}
                 onUpdateCloudMirror={(url) => void linkMirror(projectId, url)}
                 onSyncNow={handleSyncCloudNow}
                 onAskAboutFile={(file) =>
@@ -1140,11 +1270,13 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           </main>
 
           {/* Persistent in-app Agent Chat Drawer */}
-          {agentDrawerOpen && activeModule !== 'agents' && activeModule !== 'canvas' && activeDrawerThread && (
+          {agentDrawerOpen && activeModule !== 'agents' && activeModule !== 'humans' && activeModule !== 'canvas' && activeDrawerThread && (
             <aside className="w-[400px] shrink-0 border-l border-hairline flex flex-col bg-canvas">
               <div className="h-10 px-4 border-b border-hairline flex items-center justify-between bg-surface/40">
                 <span className="text-[12px] text-muted">Project agent</span>
                 <button
+                  type="button"
+                  aria-label="Close project agent drawer"
                   onClick={() => setAgentDrawerOpen(false)}
                   className="text-muted hover:text-primary cursor-pointer"
                 >
@@ -1247,7 +1379,80 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           navigate('agents');
           setInboxOpen(false);
         }}
+        onOpenChannel={(pidTo, channelId) => {
+          if (pidTo !== projectId) selectProject(pidTo);
+          navigate('humans', channelId);
+          setInboxOpen(false);
+        }}
+        onOpenCanvas={(pidTo, boardId) => {
+          if (pidTo !== projectId) selectProject(pidTo);
+          setActiveBoardId(boardId);
+          navigate('canvas');
+          setInboxOpen(false);
+        }}
       />
+
+      {/* New Project Modal */}
+      {newProjectOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create new project"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setNewProjectOpen(false)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const name = newProjectName.trim() || 'Untitled project';
+              const idea = newProjectIdea.trim();
+              setNewProjectOpen(false);
+              setNewProjectName('');
+              setNewProjectIdea('');
+              await startOnboardingDemo(name, idea || undefined);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-medium text-primary">New project</h2>
+              <button type="button" aria-label="Close new project modal" onClick={() => setNewProjectOpen(false)} className="text-muted hover:text-primary cursor-pointer">
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <label className="block space-y-1">
+                <span className="text-[12px] text-secondary">Project name</span>
+                <input
+                  autoFocus
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  placeholder="e.g. Field Notes"
+                  className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[12px] text-secondary">Starting idea (optional)</span>
+                <textarea
+                  rows={3}
+                  value={newProjectIdea}
+                  onChange={(e) => setNewProjectIdea(e.target.value)}
+                  placeholder="Describe what you're building in a sentence or two — Strata drops it on the canvas."
+                  className="w-full p-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong resize-none"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setNewProjectOpen(false)} className="h-8 px-3 rounded-[8px] text-[12px] text-secondary hover:text-primary cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer">
+                Create project
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {session && (
         <ShareModal

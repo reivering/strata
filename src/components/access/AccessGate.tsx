@@ -36,7 +36,9 @@ export function AccessGate({ children }: { children: (session: AccessSession, re
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.add('dark');
+    const saved = localStorage.getItem('strata.theme');
+    if (saved === 'light') document.documentElement.classList.remove('dark');
+    else document.documentElement.classList.add('dark');
     void refresh();
   }, [refresh]);
 
@@ -87,13 +89,25 @@ function Shell({ title, subtitle, children }: { title: string; subtitle?: ReactN
 const inputCls =
   'w-full h-9 px-3 rounded-[8px] bg-surface border border-hairline text-[13px] text-primary placeholder:text-muted outline-none focus:border-strong';
 
-function Field(props: { label: string; type?: string; value: string; onChange: (v: string) => void; autoComplete?: string; autoFocus?: boolean; placeholder?: string }) {
+function Field(props: {
+  label: string;
+  type?: string;
+  value: string;
+  onChange: (v: string) => void;
+  autoComplete?: string;
+  autoFocus?: boolean;
+  placeholder?: string;
+  required?: boolean;
+  minLength?: number;
+}) {
   return (
     <label className="block">
       <span className="block text-[12px] text-secondary mb-1.5">{props.label}</span>
       <input
         type={props.type ?? 'text'}
         value={props.value}
+        required={props.required ?? true}
+        minLength={props.minLength ?? (props.type === 'password' ? 8 : undefined)}
         autoFocus={props.autoFocus}
         autoComplete={props.autoComplete}
         placeholder={props.placeholder}
@@ -132,7 +146,12 @@ function Submit({ busy, label }: { busy: boolean; label: string }) {
   );
 }
 
-const ErrorLine = ({ error }: { error: string | null }) => (error ? <p className="text-[12.5px] text-secondary border-l-2 border-strong pl-2.5">{error}</p> : null);
+const ErrorLine = ({ error }: { error: string | null }) =>
+  error ? (
+    <p role="alert" className="text-[12.5px] font-medium text-red-400 bg-red-500/10 border border-red-500/30 rounded-[8px] px-3 py-2">
+      {error}
+    </p>
+  ) : null;
 
 export function SignInPage({ onDone }: { onDone: () => Promise<void> }) {
   const [email, setEmail] = useState('');

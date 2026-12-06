@@ -40,6 +40,7 @@ interface SidebarProps {
   counts: {
     canvasNodes: number;
     threadsWaiting: number;
+    humanChannels?: number;
     pendingSuggestions: number;
     openTasks: number;
     filesCount: number;
@@ -115,6 +116,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <MessageSquare className="w-4 h-4" strokeWidth={1.5} />,
       count: counts.threadsWaiting > 0 ? counts.threadsWaiting : undefined,
       hasDot: counts.threadsWaiting > 0,
+    },
+    {
+      id: 'humans',
+      label: 'Humans',
+      icon: <Users className="w-4 h-4" strokeWidth={1.5} />,
+      count: counts.humanChannels && counts.humanChannels > 0 ? counts.humanChannels : undefined,
     },
     {
       id: 'context',
@@ -295,12 +302,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {canvases.map((c) => (
                   <div
                     key={c.id}
-                    className={`group h-7 pl-2 pr-1.5 rounded-[6px] flex items-center gap-2 text-[12.5px] cursor-pointer ${
+                    className={`group h-7 pl-2 pr-1.5 rounded-[6px] flex items-center gap-2 text-[12.5px] ${
                       activeModule === 'canvas' && c.id === activeCanvasId ? 'bg-subtle text-primary' : 'text-secondary hover:text-primary hover-surface'
                     }`}
-                    onClick={() => onSelectCanvas(c.id)}
                   >
-                    <span className="flex-1 truncate">{c.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCanvas(c.id)}
+                      className="flex-1 truncate text-left cursor-pointer"
+                    >
+                      {c.name}
+                    </button>
                     {c.state === 'finalized' ? (
                       <button
                         onClick={(e) => {

@@ -1,4 +1,20 @@
-import type { AgentModelId } from '../types/strata';
+import type { AgentModelId, ReasoningEffort } from '../types/strata';
+
+export interface ReasoningOption {
+  id: ReasoningEffort;
+  label: string;
+  hint: string;
+}
+
+export const REASONING_LEVELS: ReasoningOption[] = [
+  { id: 'low', label: 'Low', hint: 'Fastest, minimal reasoning' },
+  { id: 'medium', label: 'Medium', hint: 'Balanced speed and depth' },
+  { id: 'high', label: 'High', hint: 'Deep reasoning for hard tasks' },
+  { id: 'max', label: 'Max', hint: 'Maximum thinking budget' },
+];
+
+export const reasoningLabel = (level?: ReasoningEffort): string =>
+  REASONING_LEVELS.find((r) => r.id === level)?.label ?? 'Medium';
 
 export interface ModelOption {
   id: string;

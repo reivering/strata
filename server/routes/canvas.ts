@@ -13,6 +13,8 @@ import { mirrorAfterLocalChange } from '../integrations/mirror';
 import { tidyCopy, uid } from '../util';
 import { cardKind, inferIntent } from '../canvas/intent';
 import { extractJson, projectContext } from '../projectContext';
+import { actorId, allMembers, extractMentions, inboxItem, notify } from '../inbox';
+import { tryDelegateReply } from './threads';
 
 const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
 const generateSchema = z.object({
@@ -233,7 +235,68 @@ export function canvasRoutes(ctx: AppContext) {
     };
     const origin = c.req.header('x-strata-client');
     const changes = await commit(ctx, [upsert('roomMessages', msg)], origin);
-    const wantsAi = body.data.askAi || !!body.data.askModel || /^\s*@ai\b/i.test(body.data.text);
+    const me = await actorId(ctx, c).catch(() => undefined);
+    const roster = await allMembers(ctx);
+    const mentioned = extractMentions(body.data.text, roster, me);
+    if (mentioned.length) {
+      changes.push(
+        ...(await notify(
+          ctx,
+          mentioned.map((m) =>
+            inboxItem({
+              projectId,
+              recipientId: m.id,
+              kind: 'mention',
+              title: `${body.data.senderName} tagged you in Canvas chat`,
+              body: body.data.text,
+              boardId: board.id,
+              senderId: me,
+              senderName: body.data.senderName,
+            })
+          )
+        ))
+      );
+      for (const m of mentioned) {
+        background(ctx, 'Delegate canvas reply', async () => {
+          const reply = await tryDelegateReply(ctx, {
+            recipientId: m.id,
+            projectId,
+            senderName: body.data.senderName,
+            questionText: body.data.text,
+            sourceLabel: `Canvas "${board.name}" room chat`,
+          });
+          if (!reply) return;
+          const aiMsg: CanvasRoomMessage = {
+            id: uid('crm'),
+            projectId,
+            boardId: board.id,
+            senderName: `${m.name}'s AI`,
+            senderType: 'agent',
+            timestamp: 'Just now',
+            text: reply.text,
+          };
+          await commit(ctx, [upsert('roomMessages', aiMsg)]);
+          await notify(ctx, [
+            inboxItem({
+              projectId,
+              recipientId: m.id,
+              kind: 'note',
+              title: `Your AI answered ${body.data.senderName} in Canvas chat`,
+              body: reply.text,
+              boardId: board.id,
+              aiAnswer: true,
+              aiMeta: {
+                delegateModel: reply.delegateModel,
+                matchedRule: reply.matchedRule,
+                rationale: reply.rationale,
+                questionPrompt: body.data.text,
+              },
+            }),
+          ]);
+        });
+      }
+    }
+    const wantsAi = body.data.askAi || !!body.data.askModel || /(?:^|\s)@(ai|claude|codex|gemini)\b/i.test(body.data.text);
     if (wantsAi) {
       const r = await replyInRoom(ctx, projectId, board.id, body.data.modelId ?? body.data.askModel ?? 'claude-opus', origin);
       changes.push(...r.changes);

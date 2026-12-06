@@ -1,0 +1,351 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { makeApp } from './helpers';
+import { projectContext } from '../server/projectContext';
+
+type App = Awaited<ReturnType<typeof makeApp>>;
+
+async function patch(t: App, url: string, body: unknown) {
+  const res = await t.app.request(url, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json().catch(() => null) };
+}
+
+describe('Humans dev chat channels & project context', () => {
+  it('creates topic channels, routes @mentions to Inbox, summons AI, dispatches actions, and feeds projectContext', async () => {
+    const t = await makeApp();
+    await t.ctx.store.setSetting('accessMode', 'team');
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+
+    // 1. Create a topic channel
+    const created = await t.post(`/api/projects/${projectId}/channels`, {
+      name: 'auth-flow',
+      topic: 'Decide OAuth token rotation and session expiry',
+    });
+    expect(created.status).toBe(200);
+    const channelId = created.data.channel.id as string;
+    expect(created.data.channel.name).toBe('auth-flow');
+
+    // 2. Post message tagging @nuha -> creates Inbox mention for nuha
+    const m1 = await t.post(`/api/channels/${channelId}/messages`, {
+      text: 'Hey @nuha should we rotate refresh tokens every 7 days?',
+      author: { name: 'Anan', memberId: 'anan', handle: '@anan' },
+    });
+    expect(m1.status).toBe(200);
+    await t.settle();
+
+    const ws1 = (await t.get('/api/workspace')).data;
+    const mention = ws1.inbox.find(
+      (i: { kind: string; recipientId: string; channelId?: string }) =>
+        i.kind === 'mention' && i.recipientId === 'nuha' && i.channelId === channelId
+    );
+    expect(mention).toBeTruthy();
+
+    // 3. Inline reply from Inbox posts back into the Humans channel and resolves the Inbox item
+    const replyRes = await t.post(`/api/inbox/${mention.id}/reply`, {
+      text: 'Yes, 7-day rotation with sliding reuse detection.',
+      author: { name: 'Nuha', memberId: 'nuha' },
+    });
+    expect(replyRes.status).toBe(200);
+    const ws2 = (await t.get('/api/workspace')).data;
+    const chAfterReply = ws2.channels.find((c: { id: string }) => c.id === channelId);
+    expect(chAfterReply.messages.some((m: { text: string; senderId?: string }) => m.text.includes('7-day rotation') && m.senderId === 'nuha')).toBe(true);
+    expect(ws2.inbox.find((i: { id: string }) => i.id === mention.id)?.doneAt).toBeTruthy();
+
+    // 4. Summon @claude in the Humans channel -> AI joins the group conversation
+    const m2 = await t.post(`/api/channels/${channelId}/messages`, {
+      text: '@claude give us a quick trade-off check on sliding reuse detection.',
+      author: { name: 'Anan', memberId: 'anan', handle: '@anan' },
+    });
+    expect(m2.status).toBe(200);
+    await t.settle();
+    const ws3 = (await t.get('/api/workspace')).data;
+    const chAfterAi = ws3.channels.find((c: { id: string }) => c.id === channelId);
+    expect(chAfterAi.messages.some((m: { role: string }) => m.role === 'agent')).toBe(true);
+
+    // 5. Verify projectContext includes team roster and Humans channel discussion
+    const promptCtx = await projectContext(t.ctx.store, projectId);
+    expect(promptCtx).toContain('## Team members');
+    expect(promptCtx).toContain('@nuha');
+    expect(promptCtx).toContain('Team discussions (Humans)');
+    expect(promptCtx).toContain('#auth-flow');
+    expect(promptCtx).toContain('7-day rotation');
+
+    // 6. One-click "Send AI to build" from Humans channel creates task + linked thread
+    const actTask = await t.post(`/api/channels/${channelId}/act`, {
+      action: 'task',
+      instruction: 'Implement 7-day refresh token rotation with sliding reuse detection',
+      runnerId: 'claude-opus',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(actTask.status).toBe(200);
+    expect(actTask.data.taskId).toMatch(/^T-\d+$/);
+    expect(actTask.data.threadId).toBeTruthy();
+    await t.settle();
+
+    // 7. One-click "Update Context" creates a Context suggestion
+    const actCtx = await t.post(`/api/channels/${channelId}/act`, {
+      action: 'context',
+      instruction: 'Refresh tokens rotate every 7 days with sliding reuse detection.',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(actCtx.status).toBe(200);
+    expect(actCtx.data.contextId).toBeTruthy();
+    const ws4 = (await t.get('/api/workspace')).data;
+    const doc = ws4.contextDocs.find((d: { id: string }) => d.id === actCtx.data.contextId);
+    expect(doc.suggestions.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Owner AI Delegate boundaries, briefing & override', () => {
+  it('uses chosen delegate runner + reasoning, logs briefing metadata, and supports Override', async () => {
+    const t = await makeApp();
+    await t.ctx.store.setSetting('accessMode', 'team');
+
+    // Configure owner (anan) delegate prefs: delegate to codex at high reasoning, auto-approve naming/ui-polish, handle teammate questions
+    const prefRes = await t.put('/api/inbox/prefs', {
+      autoAnswer: {
+        enabled: true,
+        delegateRunnerId: 'codex',
+        delegateReasoning: 'high',
+        autoApprove: ['naming', 'ui-polish'],
+        escalate: ['schema', 'auth-security'],
+        handleTeammateQuestions: true,
+        rules: 'Use concise UI copy.',
+      },
+    });
+    expect(prefRes.status).toBe(200);
+    expect(prefRes.data.prefs.autoAnswer.delegateRunnerId).toBe('codex');
+    expect(prefRes.data.prefs.autoAnswer.delegateReasoning).toBe('high');
+
+    const capturedRuns: Array<{ runnerId: string; reasoning?: string; prompt: string }> = [];
+    let askedOnce = false;
+    t.ctx.runners.run = (async (req: { runnerId: string; reasoning?: string; prompt: string }) => {
+      capturedRuns.push({ runnerId: req.runnerId, reasoning: req.reasoning, prompt: req.prompt });
+      // Delegate evaluator prompt asks for JSON decision
+      if (/Reply with JSON only/.test(req.prompt)) {
+        return {
+          text: JSON.stringify({
+            optionId: 'opt-1',
+            matchedRule: 'naming',
+            rationale: 'Matches naming & copy auto-approve boundary.',
+          }),
+          backend: 'local',
+        };
+      }
+      if (!askedOnce) {
+        askedOnce = true;
+        return {
+          text:
+            'Quick copy question.\n```strata-question\n' +
+            JSON.stringify({
+              prompt: 'Should button label say Save or Save changes?',
+              options: [
+                { label: 'Short', summary: 'Use Save' },
+                { label: 'Long', summary: 'Use Save changes' },
+              ],
+            }) +
+            '\n```',
+          backend: 'local',
+        };
+      }
+      return { text: 'Updated button label as requested.', backend: 'local' };
+    }) as never;
+
+    const ws0 = (await t.get('/api/workspace')).data;
+    const project = ws0.projects[0];
+    await t.put('/api/collections/tasks/T-910', {
+      id: 'T-910',
+      projectId: project.id,
+      title: 'Polish save button copy',
+      milestone: project.milestones[0],
+      status: 'Ready',
+      assigneeId: 'jaime',
+      reviewerId: 'anan',
+      description: 'Button wording polish',
+      checklist: [],
+      comments: [],
+      startWeek: 1,
+      durationWeeks: 1,
+    });
+
+    const d = await t.post('/api/tasks/T-910/dispatch', { runnerId: 'claude-opus', author: { name: 'Jaime', memberId: 'jaime' } });
+    expect(d.status).toBe(200);
+    await t.settle();
+
+    // Verify delegate runner & reasoning were passed to the evaluator call
+    const delegateCall = capturedRuns.find((r) => /Reply with JSON only/.test(r.prompt));
+    expect(delegateCall).toBeTruthy();
+    expect(delegateCall?.runnerId).toBe('codex');
+    expect(delegateCall?.reasoning).toBe('high');
+
+    // Verify Inbox item is logged in AI Briefing with aiMeta
+    const ws1 = (await t.get('/api/workspace')).data;
+    const briefingItem = ws1.inbox.find((i: { taskId?: string; aiAnswer?: boolean }) => i.taskId === 'T-910' && i.aiAnswer);
+    expect(briefingItem).toBeTruthy();
+    expect(briefingItem.aiMeta?.matchedRule).toBe('naming');
+    expect(briefingItem.aiMeta?.delegateModel).toBeTruthy();
+
+    // Override the AI's ruling from the AI Briefing tab
+    const ov = await t.post(`/api/inbox/${briefingItem.id}/override`, {
+      text: 'Actually use Save changes for clarity.',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(ov.status).toBe(200);
+    await t.settle();
+
+    const ws2 = (await t.get('/api/workspace')).data;
+    const updatedItem = ws2.inbox.find((i: { id: string }) => i.id === briefingItem.id);
+    expect(updatedItem.aiMeta?.overridden).toBe(true);
+    expect(updatedItem.aiMeta?.overrideText).toContain('Save changes');
+  });
+
+  it('auto-answers teammate @owner questions in Humans chat when handleTeammateQuestions is enabled', async () => {
+    const t = await makeApp();
+    await t.ctx.store.setSetting('accessMode', 'team');
+    await t.put('/api/inbox/prefs', {
+      autoAnswer: {
+        enabled: true,
+        delegateRunnerId: 'claude-opus',
+        delegateReasoning: 'medium',
+        autoApprove: ['naming'],
+        escalate: ['schema'],
+        handleTeammateQuestions: true,
+        rules: '',
+      },
+    });
+    t.ctx.runners.run = (async (req: { prompt: string }) => {
+      if (/Reply with JSON only/.test(req.prompt)) {
+        return {
+          text: JSON.stringify({
+            text: 'Use title case for navigation labels.',
+            matchedRule: 'naming',
+            rationale: 'Covered by naming boundary.',
+          }),
+          backend: 'local',
+        };
+      }
+      return { text: 'OK', backend: 'local' };
+    }) as never;
+
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const ch = (await t.post(`/api/projects/${projectId}/channels`, { name: 'ui-copy', topic: 'Copy rules' })).data.channel;
+    await t.post(`/api/channels/${ch.id}/messages`, {
+      text: '@anan should nav labels be title case or sentence case?',
+      author: { name: 'Nuha', memberId: 'nuha', handle: '@nuha' },
+    });
+    await t.settle();
+
+    const ws1 = (await t.get('/api/workspace')).data;
+    const updatedCh = ws1.channels.find((c: { id: string }) => c.id === ch.id);
+    expect(updatedCh.messages.some((m: { role: string; text: string }) => m.role === 'agent' && m.text.includes('title case'))).toBe(true);
+    const briefing = ws1.inbox.find((i: { channelId?: string; aiAnswer?: boolean }) => i.channelId === ch.id && i.aiAnswer);
+    expect(briefing).toBeTruthy();
+    expect(briefing.aiMeta?.matchedRule).toBe('naming');
+  });
+});
+
+describe('Launch fixes: reasoning, task approve, rename, real member filtering, clean import', () => {
+  it('persists model reasoning level and exposes it on runners', async () => {
+    const t = await makeApp();
+    const res = await t.put('/api/models', { runnerId: 'claude-opus', reasoning: 'max' });
+    expect(res.status).toBe(200);
+    const ws = (await t.get('/api/workspace')).data;
+    const claude = ws.runners.find((r: { id: string }) => r.id === 'claude-opus');
+    expect(claude.reasoning).toBe('max');
+  });
+
+  it('approves an In review task to Done and clears review inbox items', async () => {
+    const t = await makeApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const project = ws0.projects[0];
+    await t.put('/api/collections/tasks/T-920', {
+      id: 'T-920',
+      projectId: project.id,
+      title: 'Ship dark mode',
+      milestone: project.milestones[0],
+      status: 'In review',
+      assigneeId: 'anan',
+      description: 'Dark theme polish',
+      checklist: [],
+      comments: [],
+      startWeek: 1,
+      durationWeeks: 1,
+    });
+    const res = await t.post('/api/tasks/T-920/review', { action: 'approve', memberId: 'anan' });
+    expect(res.status).toBe(200);
+    const ws1 = (await t.get('/api/workspace')).data;
+    expect(ws1.tasks.find((x: { id: string }) => x.id === 'T-920')?.status).toBe('Done');
+  });
+
+  it('renames a project and sets leadMemberId via PATCH /api/projects/:id', async () => {
+    const t = await makeApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const res = await patch(t, `/api/projects/${projectId}`, { name: 'Renamed Launch App', leadMemberId: 'nuha' });
+    expect(res.status).toBe(200);
+    expect(res.data.project.name).toBe('Renamed Launch App');
+    expect(res.data.project.leadMemberId).toBe('nuha');
+  });
+
+  it('filters out hardcoded sample teammates once real users exist', async () => {
+    const t = await makeApp();
+    const claimRes = await t.app.request('/api/access/claim', {
+      method: 'POST',
+      headers: { host: 'localhost:5173', 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Founder', email: 'founder@example.com', password: 'correct horse' }),
+    });
+    expect(claimRes.status).toBe(200);
+    const cookie = claimRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const wsRes = await t.app.request('/api/workspace', {
+      method: 'GET',
+      headers: { host: 'localhost:5173', cookie },
+    });
+    expect(wsRes.status).toBe(200);
+    const ws = await wsRes.json();
+    const names = ws.members.map((m: { name: string }) => m.name);
+    expect(names).toContain('Founder');
+    expect(names).not.toContain('Jaime');
+    expect(names).not.toContain('Nuha');
+    expect(names).not.toContain('Anan');
+  });
+
+  it('imports a local repo without leaving a floorplan/ dir behind and converts open_questions to Inbox items', async () => {
+    const t = await makeApp();
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-clean-repo-'));
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Clean Repo\n\nA tiny repo.\n');
+    fs.writeFileSync(path.join(repo, 'src', 'index.ts'), 'export const ok = true;\n');
+
+    const bundle = JSON.stringify({
+      project_name: 'Clean Repo',
+      summary: 'A tiny repo.',
+      open_questions: [{ question: 'Should we expose a REST endpoint?', owner: 'anan' }],
+      tasks: [{ title: 'Add health check', status: 'Ready' }],
+    });
+
+    const res = await t.post('/api/projects/import', { source: repo, bundle });
+    expect(res.status).toBe(200);
+    await t.settle();
+
+    // User's local repo must NOT be dirtied with a generated floorplan/ folder
+    expect(fs.existsSync(path.join(repo, 'floorplan'))).toBe(false);
+
+    // Imported open question must appear in Inbox as a real actionable question
+    const ws = (await t.get('/api/workspace')).data;
+    const pid = res.data.project.id as string;
+    expect(ws.inbox.some((i: { projectId: string; kind: string; title: string }) => i.projectId === pid && i.kind === 'question' && i.title.includes('REST endpoint'))).toBe(true);
+    // Imported task must have a valid member assigneeId (not missing/undefined)
+    const importedTask = ws.tasks.find((x: { projectId: string }) => x.projectId === pid);
+    expect(importedTask?.assigneeId).toBeTruthy();
+
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+});

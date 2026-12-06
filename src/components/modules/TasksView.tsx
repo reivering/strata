@@ -1,5 +1,6 @@
 import { ModelMenu } from '../ModelMenu';
-import React, { useEffect, useState } from 'react';
+import { MentionInput } from '../MentionInput';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Kanban,
   Table2,
@@ -19,6 +20,7 @@ import {
 import {
   AgentModelId,
   AgentRunner,
+  AgentRunnerStatus,
   Member,
   MemberId,
   ModuleId,
@@ -31,7 +33,7 @@ interface TasksViewProps {
   project: Project;
   tasks: TaskItem[];
   members: Record<string, Member>;
-  runners: Record<string, AgentRunner>;
+  runners: Record<string, AgentRunner & Partial<AgentRunnerStatus>>;
   currentUser: Member;
   selectedId?: string;
   onUpdateStatus: (taskId: string, status: TaskStatus) => void;
@@ -40,6 +42,7 @@ interface TasksViewProps {
   onAddChecklistItem: (taskId: string, text: string) => void;
   onAddTaskComment: (taskId: string, body: string, target: SendTarget) => void;
   onRequestChanges: (taskId: string, note: string) => void;
+  onApproveTask?: (taskId: string) => void;
   onHeldRun: (taskId: string, action: 'approve' | 'discard', prompt?: string) => void;
   /** Team mode shows reviewers and sending to the assignee. */
   isTeam: boolean;
@@ -49,12 +52,30 @@ interface TasksViewProps {
   onApprovePr: (taskId: string) => void;
   onMergePr: (taskId: string) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
+  onSelectTask?: (taskId: string | undefined) => void;
 }
 
 type SendTarget = 'agent' | 'assignee' | 'none';
 const SEND_LABEL: Record<SendTarget, string> = { agent: 'Send to agent', assignee: 'Send to assignee', none: 'Comment only' };
 
 const COLUMNS: TaskStatus[] = ['Backlog', 'Ready', 'In progress', 'In review', 'Done'];
+
+function defaultDueIso(daysFromNow = 7): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromNow);
+  return d.toISOString().slice(0, 10);
+}
+
+function weekStartLabel(weekIndex: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + (weekIndex - 1) * 7);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${months[d.getMonth()]} ${d.getDate()}`;
+}
+
+function safeMember(members: Record<string, Member>, id: string): Member {
+  return members[id] ?? { id, name: 'Former member', handle: '', role: 'Member', initials: '?' };
+}
 
 function formatDue(iso?: string): string {
   if (!iso) return 'No date';
@@ -79,6 +100,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onAddChecklistItem,
   onAddTaskComment,
   onRequestChanges,
+  onApproveTask,
   onHeldRun,
   isTeam,
   onCreateTask,
@@ -87,17 +109,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onApprovePr,
   onMergePr,
   onNavigate,
+  onSelectTask,
 }) => {
   const [view, setView] = useState<'board' | 'table' | 'roadmap'>('board');
   const [milestoneFilter, setMilestoneFilter] = useState<string>('all');
-  const [openId, setOpenId] = useState<string | null>(selectedId || null);
+  const [openId, setOpenIdState] = useState<string | null>(selectedId || null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  const setOpenId = (id: string | null) => {
+    setOpenIdState(id);
+    onSelectTask?.(id ?? undefined);
+    if (!id && openerRef.current) {
+      const target = openerRef.current;
+      openerRef.current = null;
+      requestAnimationFrame(() => target.focus());
+    }
+  };
+
+  const openTask = (id: string, trigger?: HTMLElement | null) => {
+    if (trigger) openerRef.current = trigger;
+    setOpenId(id);
+  };
 
   const [addingOpen, setAddingOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newMilestone, setNewMilestone] = useState(project.milestones[0] || 'Milestone 1');
   const [newAssignee, setNewAssignee] = useState<MemberId>(currentUser.id);
-  const [newDueDate, setNewDueDate] = useState('2026-12-12');
+  const [newDueDate, setNewDueDate] = useState(() => defaultDueIso(7));
 
   const [chosenRunner, setChosenRunner] = useState<AgentModelId>('codex');
   const [newCheckText, setNewCheckText] = useState('');
@@ -108,9 +147,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   useEffect(() => {
     if (selectedId && tasks.some((w) => w.id === selectedId)) {
-      setOpenId(selectedId);
+      setOpenIdState(selectedId);
     }
   }, [selectedId, tasks]);
+
+  useEffect(() => {
+    if (!openId && !addingOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (addingOpen) setAddingOpen(false);
+        else if (openId) setOpenId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openId, addingOpen]);
 
   const filtered = tasks.filter((w) =>
     milestoneFilter === 'all' ? true : w.milestone === milestoneFilter
@@ -148,10 +199,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      {/* Focused toolbar */}
-      <div className="h-11 px-6 border-b border-hairline flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-0.5 bg-subtle p-0.5 rounded-[7px]">
+      {/* Focused responsive toolbar */}
+      <div className="min-h-11 px-6 max-md:px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <div className="flex items-center gap-0.5 bg-subtle p-0.5 rounded-[7px]" role="group" aria-label="Task view mode">
             {[
               { id: 'board', label: 'Board', icon: <Kanban className="w-3.5 h-3.5" strokeWidth={1.5} /> },
               { id: 'table', label: 'Table', icon: <Table2 className="w-3.5 h-3.5" strokeWidth={1.5} /> },
@@ -159,8 +210,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
             ].map((v) => (
               <button
                 key={v.id}
+                type="button"
+                aria-pressed={view === v.id}
                 onClick={() => setView(v.id as typeof view)}
-                className={`h-7 px-2.5 rounded-[5px] flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
+                className={`h-7 px-2.5 max-sm:px-2 rounded-[5px] flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
                   view === v.id ? 'bg-surface text-primary font-medium' : 'text-muted hover:text-primary'
                 }`}
               >
@@ -171,9 +224,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </div>
 
           <select
+            aria-label="Filter by milestone"
             value={milestoneFilter}
             onChange={(e) => setMilestoneFilter(e.target.value)}
-            className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-secondary outline-none cursor-pointer"
+            className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-secondary outline-none cursor-pointer max-w-[180px]"
           >
             <option value="all">All milestones</option>
             {project.milestones.map((m) => (
@@ -185,12 +239,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={() => {
             setNewMilestone(project.milestones[0] || 'Milestone 1');
             setNewAssignee(currentUser.id);
+            setNewDueDate(defaultDueIso(7));
             setAddingOpen(true);
           }}
-          className="h-8 px-3 rounded-[8px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer"
+          className="h-8 px-3 rounded-[8px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0"
         >
           <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
           <span>New task</span>
@@ -222,16 +278,25 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
                   <div className="flex-1 overflow-y-auto px-2.5 pb-2.5 space-y-2">
                     {cards.map((task) => {
-                      const assignee = members[task.assigneeId];
+                      const assignee = safeMember(members, task.assigneeId);
                       const runner = task.runnerId ? runners[task.runnerId] : null;
                       const doneChecks = task.checklist.filter((c) => c.done).length;
                       return (
                         <div
                           key={task.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${task.id}: ${task.title}, ${task.status}, assigned to ${assignee.name}`}
                           draggable
                           onDragStart={() => setDraggedId(task.id)}
-                          onClick={() => setOpenId(task.id)}
-                          className="p-3.5 rounded-[10px] bg-elevated border border-hairline hover:border-strong transition-colors cursor-pointer space-y-2.5"
+                          onClick={(e) => openTask(task.id, e.currentTarget)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openTask(task.id, e.currentTarget);
+                            }
+                          }}
+                          className="p-3.5 rounded-[10px] bg-elevated border border-hairline hover:border-strong focus:border-strong focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 transition-colors cursor-pointer space-y-2.5"
                         >
                           <div className="flex items-center justify-between text-[11.5px] text-muted">
                             <span className="font-mono">{task.id}</span>
@@ -268,7 +333,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           )}
 
                           <div className="flex items-center justify-between pt-1 text-[11.5px] text-muted">
-                            <span className="truncate">{runner ? runner.name : 'Unassigned'}</span>
+                            <span className="truncate">{runner ? runner.name : 'No agent'}</span>
                             <div className="flex items-center gap-2 shrink-0">
                               {task.comments.length > 0 && (
                                 <span className="flex items-center gap-0.5 tabular-nums">
@@ -338,7 +403,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <td className="py-3 px-4 text-[12px] text-muted tabular-nums">
                         {formatDue(task.dueDate)}
                       </td>
-                      <td className="py-3 px-4 text-secondary">{members[task.assigneeId].name}</td>
+                      <td className="py-3 px-4 text-secondary">{safeMember(members, task.assigneeId).name}</td>
                     </tr>
                   );
                 })}
@@ -355,8 +420,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <div className="grid grid-cols-12 border-b border-hairline text-[12px] text-muted">
               <div className="col-span-4 px-4 py-2.5 border-r border-hairline">Task</div>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((w) => (
-                <div key={w} className="col-span-1 py-2.5 text-center font-mono border-r border-hairline last:border-r-0">
-                  W{w}
+                <div key={w} className="col-span-1 py-2 text-center border-r border-hairline last:border-r-0">
+                  <div className="font-mono text-[11.5px] text-secondary">W{w}</div>
+                  <div className="text-[10px] text-muted">{weekStartLabel(w)}</div>
                 </div>
               ))}
             </div>
@@ -394,6 +460,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* New Task Modal */}
       {addingOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="New task"
           className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
           onClick={() => setAddingOpen(false)}
         >
@@ -402,9 +471,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-[440px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
           >
-            <div className="text-[15px] font-medium text-primary">New task</div>
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-medium text-primary">New task</h2>
+              <button type="button" aria-label="Close new task modal" onClick={() => setAddingOpen(false)} className="text-muted hover:text-primary cursor-pointer">
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
             <input
               autoFocus
+              aria-label="Task title"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Task title"
@@ -412,8 +487,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
             />
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[11.5px] text-muted">Assignee</label>
+                <label className="text-[11.5px] text-muted" htmlFor="new-task-assignee">Assignee</label>
                 <select
+                  id="new-task-assignee"
+                  aria-label="Assignee"
                   value={newAssignee}
                   onChange={(e) => setNewAssignee(e.target.value as MemberId)}
                   className="w-full h-9 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none"
@@ -426,8 +503,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-[11.5px] text-muted">Due date</label>
+                <label className="text-[11.5px] text-muted" htmlFor="new-task-due">Due date</label>
                 <input
+                  id="new-task-due"
+                  aria-label="Due date"
                   type="date"
                   value={newDueDate}
                   onChange={(e) => setNewDueDate(e.target.value)}
@@ -435,17 +514,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 />
               </div>
             </div>
-            <select
-              value={newMilestone}
-              onChange={(e) => setNewMilestone(e.target.value)}
-              className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none"
-            >
-              {project.milestones.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+            <div className="space-y-1">
+              <label className="text-[11.5px] text-muted" htmlFor="new-task-milestone">Milestone</label>
+              <select
+                id="new-task-milestone"
+                aria-label="Milestone"
+                value={newMilestone}
+                onChange={(e) => setNewMilestone(e.target.value)}
+                className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none"
+              >
+                {(project.milestones.length ? project.milestones : ['Milestone 1']).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -468,6 +552,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Card Detail Modal */}
       {activeTask && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Task ${activeTask.id}: ${activeTask.title}`}
           className="fixed inset-0 z-40 bg-black/55 flex items-center justify-center p-4"
           onClick={() => setOpenId(null)}
         >
@@ -484,7 +571,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 </div>
                 <h2 className="text-[18px] font-semibold text-primary leading-snug">{activeTask.title}</h2>
               </div>
-              <button onClick={() => setOpenId(null)} className="text-muted hover:text-primary cursor-pointer">
+              <button
+                type="button"
+                aria-label="Close task"
+                onClick={() => setOpenId(null)}
+                className="text-muted hover:text-primary cursor-pointer"
+              >
                 <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
@@ -613,15 +705,27 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             {activeTask.status === 'In review' && (
               <div className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[13px] text-primary">Waiting for review</span>
                   {changesNote === null && (
-                    <button
-                      onClick={() => setChangesNote('')}
-                      className="h-8 px-3 rounded-[7px] border border-hairline text-[12px] text-secondary hover:text-primary cursor-pointer"
-                    >
-                      Request changes
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {onApproveTask && (
+                        <button
+                          type="button"
+                          onClick={() => onApproveTask(activeTask.id)}
+                          className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer"
+                        >
+                          Approve &amp; mark done
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setChangesNote('')}
+                        className="h-8 px-3 rounded-[7px] border border-hairline text-[12px] text-secondary hover:text-primary cursor-pointer"
+                      >
+                        Request changes
+                      </button>
+                    </div>
                   )}
                 </div>
                 {changesNote !== null && (
@@ -661,6 +765,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <ModelMenu value={chosenRunner} onChange={setChosenRunner} runners={runners} showStatus />
                 <button
+                  type="button"
                   onClick={() => {
                     onDispatchInChat(activeTask, chosenRunner);
                     setOpenId(null);
@@ -668,7 +773,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   className="h-8 px-3 rounded-[6px] btn-primary flex items-center gap-1.5 text-[12px] font-medium cursor-pointer"
                 >
                   <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>{activeTask.runnerId ? 'Open agent thread' : 'Spawn agent'}</span>
+                  <span>
+                    {activeTask.runnerId
+                      ? 'Open agent thread'
+                      : runners[chosenRunner]?.available === false
+                        ? 'Simulate run (local)'
+                        : 'Spawn agent'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -719,7 +830,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <span className="text-[12px] text-muted">
                       Approved by{' '}
                       {activeTask.pr.approvedBy.length > 0
-                        ? activeTask.pr.approvedBy.map((id) => members[id].name).join(', ')
+                        ? activeTask.pr.approvedBy.map((id) => safeMember(members, id).name).join(', ')
                         : 'no one yet'}
                     </span>
                     <div className="flex items-center gap-2">
@@ -826,11 +937,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
               )}
 
               <form onSubmit={handleAddComment} className="flex items-center gap-1.5">
-                <input
+                <MentionInput
                   value={newCommentText}
-                  onChange={(e) => setNewCommentText(e.target.value)}
-                  placeholder={`Comment as ${currentUser.name}`}
-                  className="flex-1 h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                  onChange={setNewCommentText}
+                  members={members}
+                  currentUserId={currentUser.id}
+                  includeAi
+                  ariaLabel="Add task comment"
+                  placeholder={`Comment as ${currentUser.name} (@ to tag teammate or @agent)`}
+                  className="w-full h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
                 />
                 <div className="relative flex shrink-0">
                   <button

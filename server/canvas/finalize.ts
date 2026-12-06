@@ -68,14 +68,14 @@ function boardDigest(b: BoardSnapshot): string {
 
 const DEFAULT_QUESTIONS: ClarifyQuestion[] = [
   {
-    id: 'q-sync',
-    question: 'How should teammates stay synced while editing together?',
-    options: ['Live multi-user sync via WebSockets with conflict-free edits', 'Async branch snapshots merged on save'],
+    id: 'q-users',
+    question: 'Who is the primary user for the first release?',
+    options: ['A single operator or small internal team', 'External end users signing in on their own'],
   },
   {
-    id: 'q-conflict',
-    question: 'When an agent spots a spec conflict, how should it respond?',
-    options: ['Flag conflicts as inline suggestions for teammates to approve', 'Pause the task and ask in the Agents thread before continuing'],
+    id: 'q-scope',
+    question: 'What matters most for the first milestone?',
+    options: ['Ship the core end-to-end flow quickly with simple local storage', 'Start with polished auth, permissions, and export/reporting'],
   },
 ];
 
@@ -122,16 +122,17 @@ export async function clarify(ctx: AppContext, b: BoardSnapshot, modelId: AgentM
 }
 
 function fallbackBrief(b: BoardSnapshot, name: string, answers: { question: string; answer: string }[]): FinalizeBrief {
-  const titles = b.nodes.map((n) => n.title.toLowerCase());
+  const cleanTitle = (s: string) => s.replace(/\.+$/, '').trim();
+  const titles = b.nodes.map((n) => cleanTitle(n.title).toLowerCase());
   const summary = b.isFeature
     ? `New section "${b.board.name}" extends ${b.project.name} with ${titles.join(', ') || 'the ideas on this canvas'}. It integrates with existing Context and Blueprints while appending new milestone tasks.`
-    : `${name} brings ${titles.slice(0, 4).join(', ') || 'the ideas on this canvas'} into one shared workspace.${answers
-        .map((a) => ` ${a.question.replace(/\?$/, '')}: ${a.answer.toLowerCase()}.`)
+    : `${name} brings ${titles.slice(0, 4).join(', ') || 'the ideas on this canvas'} into one focused workspace.${answers
+        .map((a) => ` ${a.question.replace(/\?$/, '')}: ${cleanTitle(a.answer).toLowerCase()}.`)
         .join('')}`;
   return {
     title: b.isFeature ? `${b.project.name}: ${b.board.name}` : name,
-    summary: tidyCopy(summary),
-    scope: b.nodes.map((n) => ({ title: n.title, note: n.note })),
+    summary: tidyCopy(summary).replace(/\.{2,}/g, '.'),
+    scope: b.nodes.map((n) => ({ title: cleanTitle(n.title), note: tidyCopy(n.note).replace(/\.{2,}/g, '.') })),
   };
 }
 

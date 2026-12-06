@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRight, Copy, Check, User, Users } from 'lucide-react';
 import type { ProviderKey, ProviderStatus } from '../../types/strata';
 import { accessApi } from '../../lib/access';
@@ -40,6 +40,12 @@ export function Welcome({
   const [team, setTeam] = useState(false);
   const [workspace, setWorkspace] = useState('');
   const [addressLocal, setAddressLocal] = useState(true);
+  useEffect(() => {
+    accessApi
+      .address()
+      .then((a) => setAddressLocal(a.isLocal))
+      .catch(() => undefined);
+  }, []);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [projectName, setProjectName] = useState('');

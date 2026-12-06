@@ -1,11 +1,24 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { InboxPrefs, TaskComment, TaskItem } from '../../src/types/strata';
-import { commit, type AppContext } from '../context';
+import type { AgentThread, CanvasRoomMessage, ContextDoc, HumanChannel, InboxItem, InboxPrefs, TaskComment, TaskItem } from '../../src/types/strata';
+import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
-import { actorId, closeItems, inboxItem, memberName, notify, ownerMemberId, prefsFor, recipientFor, teamAskBeforeResume } from '../inbox';
+import {
+  actorId,
+  allMembers,
+  closeItems,
+  extractMentions,
+  inboxItem,
+  memberName,
+  notify,
+  ownerMemberId,
+  prefsFor,
+  projectLeadId,
+  recipientFor,
+  teamAskBeforeResume,
+} from '../inbox';
 import { uid } from '../util';
-import { aiAnswer, answerQuestion, resumeAgent } from './threads';
+import { aiAnswer, answerQuestion, resumeAgent, tryDelegateReply } from './threads';
 
 const author = z.object({ name: z.string().max(60).optional(), memberId: z.string().max(40).optional() }).default({});
 const json = async (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
@@ -15,7 +28,7 @@ export function inboxRoutes(ctx: AppContext) {
 
   /**
    * Comment on a task. "agent" sends it to the agent (also any comment that mentions @agent),
-   * "assignee" puts it in the assignee's Inbox. The choice is remembered on the task.
+   * "assignee" puts it in the assignee's Inbox, and `@handle` mentions notify any teammate directly.
    */
   app.post('/tasks/:taskId/comments', async (c) => {
     const body = z
@@ -27,39 +40,130 @@ export function inboxRoutes(ctx: AppContext) {
     const me = await actorId(ctx, c, body.data.author.memberId);
     const origin = c.req.header('x-strata-client');
     const { text, target } = body.data;
+    const sender = await memberName(ctx, me);
     const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: text };
     const next: TaskItem = { ...task, comments: [...task.comments, comment], sendTarget: target };
     const changes = await commit(ctx, [upsert('tasks', next)], origin);
     let agent: string | undefined;
     if (target === 'agent' || /(^|\s)@agent\b/i.test(text)) {
-      agent = await resumeAgent(ctx, { taskId: task.id, actorId: me, prompt: `${await memberName(ctx, me)} commented on ${task.id}: ${text}`, origin });
+      agent = await resumeAgent(ctx, { taskId: task.id, actorId: me, prompt: `${sender} commented on ${task.id}: ${text}`, origin });
     }
-    if (target === 'assignee' && task.assigneeId !== me) {
-      changes.push(
-        ...(await notify(ctx, [inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${await memberName(ctx, me)} commented on ${task.id}`, body: text, taskId: task.id })]))
+    const roster = await allMembers(ctx);
+    const mentioned = extractMentions(text, roster, me);
+    const notifiedIds = new Set<string>();
+    const inboxNotes: InboxItem[] = [];
+    for (const m of mentioned) {
+      notifiedIds.add(m.id);
+      inboxNotes.push(
+        inboxItem({
+          projectId: task.projectId,
+          recipientId: m.id,
+          kind: 'mention',
+          title: `${sender} mentioned you on ${task.id}`,
+          body: text,
+          taskId: task.id,
+          senderId: me,
+          senderName: sender,
+        })
       );
     }
+    if (target === 'assignee' && task.assigneeId !== me && !notifiedIds.has(task.assigneeId)) {
+      notifiedIds.add(task.assigneeId);
+      inboxNotes.push(
+        inboxItem({
+          projectId: task.projectId,
+          recipientId: task.assigneeId,
+          kind: 'note',
+          title: `${sender} commented on ${task.id}`,
+          body: text,
+          taskId: task.id,
+          senderId: me,
+          senderName: sender,
+        })
+      );
+    }
+    if (inboxNotes.length) changes.push(...(await notify(ctx, inboxNotes)));
+
+    // If a mentioned teammate has AI Delegate enabled for teammate questions, let their delegate respond cleanly.
+    for (const m of mentioned) {
+      background(ctx, 'Delegate task reply', async () => {
+        const reply = await tryDelegateReply(ctx, {
+          recipientId: m.id,
+          projectId: task.projectId,
+          senderName: sender,
+          questionText: text,
+          sourceLabel: `task ${task.id} (${task.title})`,
+        });
+        if (!reply) return;
+        const latest = (await ctx.store.get('tasks', task.id)) as TaskItem | undefined;
+        if (!latest) return;
+        const aiComment: TaskComment = { id: uid('cm'), authorId: m.id, timestamp: 'Just now', body: `[${m.name}'s AI] ${reply.text}` };
+        await commit(ctx, [upsert('tasks', { ...latest, comments: [...latest.comments, aiComment] })]);
+        await closeItems(ctx, (i) => i.kind === 'mention' && i.taskId === task.id && i.recipientId === m.id, m.id);
+        await notify(ctx, [
+          inboxItem({
+            projectId: task.projectId,
+            recipientId: m.id,
+            kind: 'note',
+            title: `Your AI answered ${sender} on ${task.id}`,
+            body: reply.text,
+            taskId: task.id,
+            aiAnswer: true,
+            aiMeta: {
+              delegateModel: reply.delegateModel,
+              matchedRule: reply.matchedRule,
+              rationale: reply.rationale,
+              questionPrompt: text,
+            },
+          }),
+        ]);
+      });
+    }
+
     return c.json({ changes, agent });
   });
 
-  /** Reviewer asks for changes: the note goes to the agent and the task moves back to In progress. */
+  /** Reviewer approves a task or asks for changes. */
   app.post('/tasks/:taskId/review', async (c) => {
-    const body = z.object({ action: z.literal('request-changes'), note: z.string().min(1).max(8000), author }).safeParse(await json(c));
-    if (!body.success) return c.json({ error: 'Write what should change' }, 400);
+    const body = z
+      .object({
+        action: z.enum(['request-changes', 'approve']),
+        note: z.string().max(8000).optional(),
+        author,
+      })
+      .safeParse(await json(c));
+    if (!body.success) return c.json({ error: 'Invalid review action' }, 400);
+    if (body.data.action === 'request-changes' && !body.data.note?.trim()) return c.json({ error: 'Write what should change' }, 400);
     const task = (await ctx.store.get('tasks', c.req.param('taskId'))) as TaskItem | undefined;
     if (!task) return c.json({ error: 'Task not found' }, 404);
     const me = await actorId(ctx, c, body.data.author.memberId);
     const reviewer = await recipientFor(ctx, task);
-    if (me !== reviewer && me !== task.reviewerId && me !== (await ownerMemberId(ctx))) return c.json({ error: 'Only the reviewer or the owner can request changes' }, 403);
+    const owner = await ownerMemberId(ctx);
+    const lead = await projectLeadId(ctx, task.projectId);
+    if (me !== reviewer && me !== task.reviewerId && me !== owner && me !== lead && me !== task.assigneeId) {
+      return c.json({ error: 'Only the reviewer, project lead, assignee, or owner can review this' }, 403);
+    }
     const origin = c.req.header('x-strata-client');
     const name = await memberName(ctx, me);
-    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Requested changes: ${body.data.note}` };
+
+    if (body.data.action === 'approve') {
+      const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: body.data.note?.trim() ? `Approved: ${body.data.note.trim()}` : 'Approved and marked done.' };
+      const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'Done', comments: [...task.comments, comment] })], origin);
+      changes.push(...(await closeItems(ctx, (i) => i.kind === 'review' && i.taskId === task.id, me, origin)));
+      if (task.assigneeId !== me) {
+        changes.push(...(await notify(ctx, [inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${name} approved ${task.id}`, body: task.title, taskId: task.id })])));
+      }
+      return c.json({ changes });
+    }
+
+    const note = body.data.note!.trim();
+    const comment: TaskComment = { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Requested changes: ${note}` };
     const changes = await commit(ctx, [upsert('tasks', { ...task, status: 'In progress', comments: [...task.comments, comment] })], origin);
     changes.push(...(await closeItems(ctx, (i) => i.kind === 'review' && i.taskId === task.id, me, origin)));
     if (task.assigneeId !== me) {
-      changes.push(...(await notify(ctx, [inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${name} requested changes on ${task.id}`, body: body.data.note, taskId: task.id })])));
+      changes.push(...(await notify(ctx, [inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${name} requested changes on ${task.id}`, body: note, taskId: task.id })])));
     }
-    const agent = await resumeAgent(ctx, { taskId: task.id, actorId: me, prompt: `${name} reviewed your work on ${task.id} and requested changes:\n${body.data.note}\nMake these changes in the same worktree, run the tests and summarize.`, origin });
+    const agent = await resumeAgent(ctx, { taskId: task.id, actorId: me, prompt: `${name} reviewed your work on ${task.id} and requested changes:\n${note}\nMake these changes in the same worktree, run the tests and summarize.`, origin });
     return c.json({ changes, agent });
   });
 
@@ -80,9 +184,160 @@ export function inboxRoutes(ctx: AppContext) {
     return c.json({ changes, agent });
   });
 
-  /** "Let my AI answer" a question waiting on you. The answer is labelled as your AI's. */
+  /** Inline reply to a mention or note directly from Inbox (no jumping apps or WhatsApp needed). */
+  app.post('/inbox/:id/reply', async (c) => {
+    const item = (await ctx.store.get('inbox', c.req.param('id'))) as InboxItem | undefined;
+    if (!item) return c.json({ error: 'Inbox item not found' }, 404);
+    const body = z.object({ text: z.string().trim().min(1).max(4000), author }).safeParse(await json(c));
+    if (!body.success) return c.json({ error: 'Write a reply' }, 400);
+    const me = await actorId(ctx, c, body.data.author.memberId);
+    const name = await memberName(ctx, me);
+    const origin = c.req.header('x-strata-client');
+    const text = body.data.text;
+    const out = [];
+
+    if (item.channelId) {
+      const ch = (await ctx.store.get('channels', item.channelId)) as HumanChannel | undefined;
+      if (ch) {
+        out.push(
+          upsert('channels', {
+            ...ch,
+            updatedAt: 'Just now',
+            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: 'Just now', text }],
+          })
+        );
+      }
+    } else if (item.taskId) {
+      const task = (await ctx.store.get('tasks', item.taskId)) as TaskItem | undefined;
+      if (task) {
+        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: 'Just now', body: text }] }));
+      }
+    } else if (item.boardId) {
+      const msg: CanvasRoomMessage = {
+        id: uid('crm'),
+        projectId: item.projectId,
+        boardId: item.boardId,
+        senderName: name,
+        senderType: 'human',
+        timestamp: 'Just now',
+        text,
+      };
+      out.push(upsert('roomMessages', msg));
+    }
+
+    const now = Date.now();
+    out.push(upsert('inbox', { ...item, readAt: item.readAt ?? now, doneAt: now, doneBy: me }));
+    if (item.senderId && item.senderId !== me) {
+      out.push(
+        upsert(
+          'inbox',
+          inboxItem({
+            projectId: item.projectId,
+            recipientId: item.senderId,
+            kind: 'mention',
+            title: `${name} replied to you`,
+            body: text,
+            taskId: item.taskId,
+            channelId: item.channelId,
+            boardId: item.boardId,
+            senderId: me,
+            senderName: name,
+          })
+        )
+      );
+    }
+    const changes = await commit(ctx, out, origin);
+    return c.json({ changes });
+  });
+
+  /** Override/reverse an AI delegate ruling from the AI Briefing trace. */
+  app.post('/inbox/:id/override', async (c) => {
+    const item = (await ctx.store.get('inbox', c.req.param('id'))) as InboxItem | undefined;
+    if (!item || !item.aiAnswer) return c.json({ error: 'AI briefing item not found' }, 404);
+    const body = z.object({ text: z.string().trim().min(1).max(4000), author }).safeParse(await json(c));
+    if (!body.success) return c.json({ error: 'Write the corrected ruling' }, 400);
+    const me = await actorId(ctx, c, body.data.author.memberId);
+    const owner = await ownerMemberId(ctx);
+    if (me !== item.recipientId && me !== owner) return c.json({ error: 'Only the person or owner can override this AI answer' }, 403);
+    const name = await memberName(ctx, me);
+    const origin = c.req.header('x-strata-client');
+    const overrideText = body.data.text;
+    const out = [];
+
+    out.push(
+      upsert('inbox', {
+        ...item,
+        readAt: item.readAt ?? Date.now(),
+        doneAt: item.doneAt ?? Date.now(),
+        doneBy: me,
+        aiMeta: { ...item.aiMeta, overridden: true, overriddenAt: Date.now(), overrideText },
+      })
+    );
+
+    if (item.threadId) {
+      const thread = (await ctx.store.get('threads', item.threadId)) as AgentThread | undefined;
+      if (thread) {
+        out.push(
+          upsert('threads', {
+            ...thread,
+            updatedAt: 'Just now',
+            messages: [
+              ...thread.messages,
+              { id: uid('m'), role: 'human' as const, senderName: name, timestamp: 'Just now', text: `Override of AI answer: ${overrideText}` },
+            ],
+          })
+        );
+      }
+    }
+    if (item.channelId) {
+      const ch = (await ctx.store.get('channels', item.channelId)) as HumanChannel | undefined;
+      if (ch) {
+        out.push(
+          upsert('channels', {
+            ...ch,
+            updatedAt: 'Just now',
+            messages: [...ch.messages, { id: uid('hm'), role: 'human' as const, senderId: me, senderName: name, timestamp: 'Just now', text: `Override of my AI's answer: ${overrideText}` }],
+          })
+        );
+      }
+    }
+    if (item.taskId) {
+      const task = (await ctx.store.get('tasks', item.taskId)) as TaskItem | undefined;
+      if (task) {
+        out.push(upsert('tasks', { ...task, comments: [...task.comments, { id: uid('cm'), authorId: me, timestamp: 'Just now', body: `Override of AI answer: ${overrideText}` }] }));
+      }
+    }
+    const docs = (await ctx.store.all('contextDocs')).filter((d) => d.projectId === item.projectId);
+    if (docs[0]) {
+      const doc = docs[0] as ContextDoc;
+      out.push(
+        upsert('contextDocs', {
+          ...doc,
+          suggestions: [
+            { id: uid('sug'), author: name, createdAt: 'Just now', beforeText: item.body ?? '', afterText: overrideText, reason: `Overrode AI delegate ruling: ${item.aiMeta?.questionPrompt ?? item.title}`, status: 'pending' as const },
+            ...doc.suggestions,
+          ],
+        })
+      );
+    }
+
+    const changes = await commit(ctx, out, origin);
+    let resume;
+    if (item.threadId || item.taskId) {
+      resume = await resumeAgent(ctx, {
+        threadId: item.threadId,
+        taskId: item.taskId,
+        actorId: me,
+        prompt: `${name} overrode the earlier AI delegate answer ("${item.body ?? ''}"). New binding ruling:\n${overrideText}\nAdjust your work accordingly.`,
+        origin,
+      });
+    }
+    return c.json({ changes, resume });
+  });
+
+  /** "Let my AI answer" a question waiting on you. Uses your configured delegate model and account. */
   app.post('/inbox/:id/ai-answer', async (c) => {
-    const item = (await ctx.store.get('inbox', c.req.param('id'))) as ReturnType<typeof inboxItem> | undefined;
+    const item = (await ctx.store.get('inbox', c.req.param('id'))) as InboxItem | undefined;
     if (!item || item.kind !== 'question' || !item.threadId || !item.messageId) return c.json({ error: 'Question not found' }, 404);
     const body = z.object({ author }).safeParse((await json(c)) ?? {});
     const me = await actorId(ctx, c, body.success ? body.data.author.memberId : undefined);
@@ -90,14 +345,31 @@ export function inboxRoutes(ctx: AppContext) {
     const thread = await ctx.store.get('threads', item.threadId);
     const q = thread?.messages.find((m) => m.id === item.messageId)?.question;
     if (!thread || !q) return c.json({ error: 'Question not found' }, 404);
-    const answer = await aiAnswer(ctx, q, { runnerId: thread.runnerId, projectId: thread.projectId });
+    const prefs = await prefsFor(ctx, me);
+    const delegateRunner = prefs.autoAnswer.delegateRunnerId ?? thread.runnerId;
+    const answer = await aiAnswer(ctx, q, {
+      runnerId: delegateRunner,
+      reasoning: prefs.autoAnswer.delegateReasoning,
+      memberId: me,
+      projectId: thread.projectId,
+    });
     if (!answer) return c.json({ error: 'The AI could not answer this one. Connect an AI account in Setup guide, or answer it yourself.' }, 422);
-    const res = await answerQuestion(ctx, { threadId: thread.id, messageId: item.messageId, actorId: me, ...answer, byAi: true, origin: c.req.header('x-strata-client') });
+    const { optionId, text, matchedRule, rationale, delegateModel } = answer;
+    const res = await answerQuestion(ctx, {
+      threadId: thread.id,
+      messageId: item.messageId,
+      actorId: me,
+      optionId,
+      text,
+      byAi: true,
+      aiMeta: { delegateModel, matchedRule, rationale },
+      origin: c.req.header('x-strata-client'),
+    });
     if (!res.ok) return c.json({ error: res.error }, res.status);
     return c.json({ changes: res.changes, resume: res.resume });
   });
 
-  /** Every answer an AI gave on someone's behalf. */
+  /** Every answer an AI gave on someone's behalf (AI Briefing trace). */
   app.get('/inbox/ai-log', async (c) => {
     const me = await actorId(ctx, c);
     const owner = me === (await ownerMemberId(ctx));
@@ -112,11 +384,29 @@ export function inboxRoutes(ctx: AppContext) {
 
   app.put('/inbox/prefs', async (c) => {
     const body = z
-      .object({ askBeforeResume: z.enum(['team', 'always', 'never']).optional(), autoAnswer: z.object({ enabled: z.boolean(), rules: z.string().max(4000) }).optional() })
+      .object({
+        askBeforeResume: z.enum(['team', 'always', 'never']).optional(),
+        autoAnswer: z
+          .object({
+            enabled: z.boolean(),
+            rules: z.string().max(4000),
+            delegateRunnerId: z.enum(['claude-opus', 'codex', 'gemini', 'fable']).optional(),
+            delegateReasoning: z.enum(['low', 'medium', 'high', 'max']).optional(),
+            autoApprove: z.array(z.enum(['naming', 'tests', 'ui-polish', 'docs', 'tooling'])).optional(),
+            escalate: z.array(z.enum(['schema', 'auth-security', 'api-breaking', 'billing', 'scope'])).optional(),
+            handleTeammateQuestions: z.boolean().optional(),
+          })
+          .optional(),
+      })
       .safeParse(await json(c));
     if (!body.success) return c.json({ error: 'Invalid preferences' }, 400);
     const me = await actorId(ctx, c);
-    const prefs: InboxPrefs = { ...(await prefsFor(ctx, me)), ...body.data };
+    const cur = await prefsFor(ctx, me);
+    const prefs: InboxPrefs = {
+      ...cur,
+      ...(body.data.askBeforeResume ? { askBeforeResume: body.data.askBeforeResume } : {}),
+      ...(body.data.autoAnswer ? { autoAnswer: { ...cur.autoAnswer, ...body.data.autoAnswer } } : {}),
+    };
     await ctx.store.setSetting(`inboxPrefs:${me}`, prefs);
     return c.json({ prefs });
   });

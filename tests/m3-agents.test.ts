@@ -93,12 +93,15 @@ describe('agent threads', () => {
     await t.settle();
     const snap = (await t.get('/api/workspace')).data;
     const task = snap.tasks.find((x: { id: string }) => x.id === res.data.taskId);
-    expect(task).toMatchObject({ status: 'In review', runnerId: 'claude-opus', branch: `agent/${res.data.taskId.toLowerCase()}` });
+    // In local runner mode, simulated runs must NOT falsely enter 'In review' or Inbox review queue (UX-02).
+    expect(task).toMatchObject({ status: 'In progress', runnerId: 'claude-opus', branch: `agent/${res.data.taskId.toLowerCase()}` });
     const wt = path.join(t.dir, 'worktrees', 'new-project', res.data.taskId.toLowerCase());
     expect(fs.existsSync(path.join(wt, '.git'))).toBe(true);
     const th = snap.threads.find((x: { id: string }) => x.id === 'th-onb');
     expect(th.linkedTaskId).toBe(res.data.taskId);
     expect(th.worktreePath).toBeUndefined();
+    expect(th.messages.at(-1)?.simulated).toBe(true);
+    expect(snap.inbox.filter((i: { taskId?: string; kind: string }) => i.taskId === res.data.taskId && i.kind === 'review')).toHaveLength(0);
   });
 
   it('creates real git worktrees from a linked repository', async () => {

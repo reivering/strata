@@ -28,6 +28,7 @@ const SEED: { [K in CollectionName]: CollectionMap[K][] } = {
   files: INITIAL_DRIVE_FILES,
   connectors: INITIAL_CONNECTORS.map((c) => ({ ...c, kind: c.category === 'MCP' ? 'mcp' : c.category === 'Bridge' ? 'composio' : 'native' })),
   threads: INITIAL_THREADS,
+  channels: [],
   contextDocs: INITIAL_CONTEXT_DOCS,
   blueprints: INITIAL_BLUEPRINTS,
   tasks: INITIAL_TASKS,

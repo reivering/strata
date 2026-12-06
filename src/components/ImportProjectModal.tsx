@@ -55,6 +55,23 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
     if (open && loadPrompt) loadPrompt().then(setPrompt).catch(() => undefined);
   }, [open, loadPrompt]);
 
+  useEffect(() => {
+    if (!open) {
+      setStep('repo');
+      setRepoInput('');
+      setDriveInput('');
+      setBundleInput('');
+      setCopied(false);
+      setError(null);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onClose]);
+
   if (!open) return null;
 
   const handleImport = async () => {
@@ -82,25 +99,29 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Import existing project"
       className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] max-h-[86vh] overflow-y-auto rounded-[14px] bg-elevated border border-strong p-6 space-y-5"
+        className="w-full max-w-[600px] max-h-[86vh] rounded-[14px] bg-elevated border border-strong flex flex-col overflow-hidden"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="p-5 pb-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
           <div>
             <div className="text-[12px] text-muted">
               Step {step === 'repo' ? '1' : '2'} of 2
             </div>
             <h2 className="text-[18px] font-semibold text-primary mt-0.5">Import existing project</h2>
           </div>
-          <button onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
+          <button type="button" aria-label="Close import modal" onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
             <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
+        <div className="flex-1 overflow-y-auto p-5">
         {step === 'repo' ? (
           <div className="space-y-4">
             <p className="text-[13px] text-secondary leading-relaxed">
@@ -128,22 +149,6 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
                 placeholder="https://drive.google.com/drive/folders/..."
                 className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
               />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={onClose}
-                className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => setStep('chat')}
-                disabled={!repoInput.trim()}
-                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
-              >
-                Next: migrate chat context
-              </button>
             </div>
           </div>
         ) : (
@@ -197,25 +202,53 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({
                 Cloning and scanning {repoInput.trim()}. Floorplan keeps mapping the codebase in the background.
               </div>
             )}
-            {error && <div className="p-3 rounded-[8px] bg-surface border border-strong text-[12.5px] text-primary">{error}</div>}
+            {error && <div role="alert" className="p-3 rounded-[8px] bg-surface border border-strong text-[12.5px] text-primary">{error}</div>}
+          </div>
+        )}
+        </div>
 
-            <div className="flex justify-between items-center pt-1">
+        <div className="p-4 px-5 border-t border-hairline bg-elevated flex justify-between items-center gap-2 shrink-0">
+          {step === 'repo' ? (
+            <>
               <button
+                type="button"
+                onClick={onClose}
+                className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('chat');
+                }}
+                disabled={!repoInput.trim()}
+                className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
+              >
+                Next: migrate chat context
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
                 onClick={() => setStep('repo')}
                 className="h-9 px-3.5 rounded-[8px] text-[13px] text-secondary hover:text-primary cursor-pointer"
               >
                 Back
               </button>
               <button
+                type="button"
                 onClick={() => void handleImport()}
                 disabled={busy}
                 className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
               >
-                Import into Strata
+                {busy ? 'Importing...' : 'Import into Strata'}
               </button>
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

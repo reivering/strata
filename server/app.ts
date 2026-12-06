@@ -19,6 +19,7 @@ import { workspaceRoutes } from './routes/workspace';
 import { canvasRoutes } from './routes/canvas';
 import { projectRoutes } from './routes/projects';
 import { threadRoutes } from './routes/threads';
+import { channelRoutes } from './routes/channels';
 import { inboxRoutes } from './routes/inbox';
 import { accountRoutes } from './routes/accounts';
 import { fileRoutes } from './routes/files';
@@ -89,7 +90,14 @@ export async function createApp(opts: CreateOptions = {}) {
     access: new AccessService(store, config),
     share: new ShareService(config),
     address: new AddressService(store, config, fetchFn, opts.tailscaleStatus),
-    runners: new Orchestrator(auth, config, fetchFn, async () => (await store.getSetting<Record<string, string>>('modelPrefs')) ?? {}, accounts),
+    runners: new Orchestrator(
+      auth,
+      config,
+      fetchFn,
+      async () => (await store.getSetting<Record<string, string>>('modelPrefs')) ?? {},
+      accounts,
+      async () => (await store.getSetting<Record<string, 'low' | 'medium' | 'high' | 'max'>>('reasoningPrefs')) ?? {}
+    ),
     accounts,
     mail: new MailService(store, config.env, opts.mailTransport),
     fetch: fetchFn,
@@ -132,6 +140,7 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api', canvasRoutes(ctx));
   app.route('/api', projectRoutes(ctx));
   app.route('/api', threadRoutes(ctx));
+  app.route('/api', channelRoutes(ctx));
   app.route('/api', inboxRoutes(ctx));
   app.route('/api', accountRoutes(ctx));
   app.route('/api', fileRoutes(ctx));

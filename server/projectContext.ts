@@ -1,21 +1,35 @@
-import type { Project } from '../src/types/strata';
+import type { Member, Project } from '../src/types/strata';
+import { members as membersTable, users as usersTable } from './db/schema';
 import type { Store } from './db/store';
 
 /** Plain-text project context every agent thread and generation reads before answering. */
 export async function projectContext(store: Store, projectId: string, opts: { maxChars?: number } = {}): Promise<string> {
   const project = (await store.get('projects', projectId)) as Project | undefined;
   if (!project) return '';
-  const [docs, bps, tasks, files] = await Promise.all([
+  const [docs, bps, tasks, files, channels, rawMembers, rawUsers] = await Promise.all([
     store.all('contextDocs'),
     store.all('blueprints'),
     store.all('tasks'),
     store.all('files'),
+    store.all('channels'),
+    store.db.select().from(membersTable),
+    store.db.select({ memberId: usersTable.memberId }).from(usersTable),
   ]);
+  const realIds = rawUsers.length ? new Set(rawUsers.map((u) => u.memberId)) : null;
+  const team = (rawMembers as Member[]).filter((m) => !realIds || realIds.has(m.id));
+
   const lines: string[] = [];
   lines.push(`You are an agent working inside Strata on the project "${project.name}".`);
   lines.push(`Project summary: ${project.summary}`);
   lines.push(`Milestones: ${project.milestones.join('; ')}`);
   lines.push('Write in sentence case. Do not use em dashes or exclamation marks.');
+  if (team.length) {
+    lines.push('\n## Team members');
+    for (const m of team) {
+      const lead = project.leadMemberId === m.id ? ', project lead' : '';
+      lines.push(`- ${m.name} (${m.handle}, id: ${m.id}, role: ${m.role}${lead})`);
+    }
+  }
   const pDocs = docs.filter((d) => d.projectId === projectId);
   if (pDocs.length) {
     lines.push('\n## Context documents');
@@ -34,7 +48,18 @@ export async function projectContext(store: Store, projectId: string, opts: { ma
     lines.push('\n## Tasks');
     for (const t of pTasks.slice(0, 40)) {
       const done = t.checklist.filter((c) => c.done).length;
-      lines.push(`- ${t.id} [${t.status}] ${t.title} (${t.milestone}, checklist ${done}/${t.checklist.length}${t.branch ? `, branch ${t.branch}` : ''})`);
+      const owner = team.find((m) => m.id === t.assigneeId)?.name;
+      lines.push(`- ${t.id} [${t.status}] ${t.title} (${t.milestone}${owner ? `, assignee ${owner}` : ''}, checklist ${done}/${t.checklist.length}${t.branch ? `, branch ${t.branch}` : ''})`);
+    }
+  }
+  const pChannels = channels.filter((ch) => ch.projectId === projectId && ch.messages.length > 0);
+  if (pChannels.length) {
+    lines.push('\n## Team discussions (Humans)');
+    for (const ch of pChannels.slice(0, 8)) {
+      lines.push(`### #${ch.name}${ch.topic ? ` (${ch.topic})` : ''}`);
+      for (const m of ch.messages.slice(-10)) {
+        lines.push(`- ${m.senderName}${m.role === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 260)}`);
+      }
     }
   }
   const pFiles = files.filter((f) => f.projectId === projectId && f.kind !== 'folder');

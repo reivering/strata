@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { CanvasBoard, Project } from '../../src/types/strata';
+import type { CanvasBoard, HumanChannel, Project } from '../../src/types/strata';
 import { brief, checkPlan, clarify, draftPlan, forge, loadBoard, resetPreview, revisePlan } from '../canvas/finalize';
 import { del } from '../db/store';
+import { actorId, ownerMemberId } from '../inbox';
 import { planImpact } from '../../src/lib/plan';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
@@ -38,23 +39,43 @@ const fail = (e: unknown) => ({ error: (e as Error).message, status: ((e as { st
 export function projectRoutes(ctx: AppContext) {
   const app = new Hono();
 
-  /** A blank project: one empty canvas and one empty agent chat, nothing else. */
+  /** A blank project: one empty canvas, one general Humans channel, and one empty agent chat. */
   app.post('/projects', async (c) => {
     const body = z.object({ name: z.string().trim().max(80).optional() }).safeParse(await c.req.json().catch(() => ({})));
     const name = (body.success && body.data.name) || 'Untitled project';
+    const leadMemberId = await actorId(ctx, c).catch(() => ownerMemberId(ctx));
     const project: Project = {
       id: uid('prj'),
       name,
       summary: 'A blank canvas. Add notes, sketches and files, then finalize into milestones.',
-      floorplanSlug: 'canvas-forge',
+      floorplanSlug: '',
       milestones: [],
       isOnboarding: true,
+      leadMemberId,
       cloudMirror: { provider: 'none', folderName: '', folderUrl: '', twoWayEnabled: false, lastSynced: 'Not linked' },
     };
     const board: CanvasBoard = { id: uid('brd'), projectId: project.id, name: 'Main canvas', scope: 'initial' };
+    const channel: HumanChannel = { id: uid('ch'), projectId: project.id, name: 'general', topic: `Team dev chat for ${name}`, updatedAt: 'Just now', messages: [] };
     const thread = { id: uid('th'), projectId: project.id, title: 'Project chat', runnerId: 'claude-opus' as const, status: 'idle' as const, updatedAt: 'Just now', messages: [] };
-    const changes = await commit(ctx, [upsert('projects', project), upsert('boards', board), upsert('threads', thread)], c.req.header('x-strata-client'));
-    return c.json({ project, board, thread, changes });
+    const changes = await commit(ctx, [upsert('projects', project), upsert('boards', board), upsert('channels', channel), upsert('threads', thread)], c.req.header('x-strata-client'));
+    return c.json({ project, board, channel, thread, changes });
+  });
+
+  /** Rename a project or appoint its Project Lead / Head. */
+  app.patch('/projects/:projectId', async (c) => {
+    const project = (await ctx.store.get('projects', c.req.param('projectId'))) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const body = z
+      .object({ name: z.string().trim().min(1).max(80).optional(), leadMemberId: z.string().max(60).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid project update' }, 400);
+    const next: Project = {
+      ...project,
+      ...(body.data.name ? { name: body.data.name } : {}),
+      ...(body.data.leadMemberId !== undefined ? { leadMemberId: body.data.leadMemberId || undefined } : {}),
+    };
+    const changes = await commit(ctx, [upsert('projects', next)], c.req.header('x-strata-client'));
+    return c.json({ project: next, changes });
   });
 
   /** The example canvas, only when someone asks for it. A fresh install starts empty. */
@@ -169,18 +190,19 @@ export function projectRoutes(ctx: AppContext) {
         brief: briefShape,
         plan: planShape,
         author: z.string().max(60).default('Teammate'),
-        assigneeId: z.string().max(40).default('jaime'),
+        assigneeId: z.string().max(40).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     try {
       const b = await loadBoard(ctx, c.req.param('projectId'), body.data.boardId);
+      const assigneeId = body.data.assigneeId || (await actorId(ctx, c).catch(() => ownerMemberId(ctx)));
       const res = await forge(ctx, b, {
         name: body.data.projectName,
         brief: body.data.brief,
         answers: body.data.answers,
         author: body.data.author,
-        assigneeId: body.data.assigneeId,
+        assigneeId,
         plan: body.data.plan,
       });
       const changes = await commit(ctx, res.changes, c.req.header('x-strata-client'));

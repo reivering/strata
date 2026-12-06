@@ -40,7 +40,7 @@ export interface Cursor {
 export type SyncStatus = 'loading' | 'live' | 'offline';
 
 /** Collections the server orders newest first. */
-const PREPEND: CollectionName[] = ['files', 'threads', 'tasks', 'feedback'];
+const PREPEND: CollectionName[] = ['files', 'threads', 'channels', 'tasks', 'feedback'];
 
 const MOCK: Collections = {
   projects: INITIAL_PROJECTS,
@@ -51,6 +51,7 @@ const MOCK: Collections = {
   files: INITIAL_DRIVE_FILES,
   connectors: INITIAL_CONNECTORS,
   threads: INITIAL_THREADS,
+  channels: [],
   contextDocs: INITIAL_CONTEXT_DOCS,
   blueprints: INITIAL_BLUEPRINTS,
   tasks: INITIAL_TASKS,
@@ -116,7 +117,7 @@ export function useWorkspace(projectId: string, boardId: string | undefined, onN
       const next = {} as Record<CollectionName, unknown[]>;
       for (const k of Object.keys(MOCK) as CollectionName[]) next[k] = snap[k] ?? [];
       replace(next as Collections);
-      if (snap.members?.length) setMembers(Object.fromEntries(snap.members.map((m) => [m.id, m])) as Record<MemberId, Member>);
+      if (snap.members) setMembers(Object.fromEntries(snap.members.map((m) => [m.id, m])) as Record<MemberId, Member>);
       if (snap.runners?.length) setRunners(Object.fromEntries(snap.runners.map((r) => [r.id, r])) as Record<AgentModelId, AgentRunnerStatus>);
       setOnboardingComplete(!!snap.onboardingComplete);
       statusRef.current = 'live';

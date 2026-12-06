@@ -95,7 +95,12 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
     setInviteNote(null);
     setName(session.workspaceName ?? '');
     void load();
-  }, [open, load, initialTab, session.workspaceName]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, load, initialTab, session.workspaceName, onClose]);
 
   if (!open) return null;
 

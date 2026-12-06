@@ -110,8 +110,10 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
 
         {tab === 'mermaid' && (
           <button
+            type="button"
+            disabled={!activeDoc}
             onClick={() => setShowMermaidSource((v) => !v)}
-            className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary cursor-pointer"
+            className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
             {showMermaidSource ? 'Hide Mermaid code' : 'View Mermaid code'}
           </button>
@@ -121,58 +123,72 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
       {/* 1. Embedded interactive Floorplan map + Floating Fast Ask Bar */}
       {tab === 'floorplan' && (
         <div className="flex-1 w-full h-full bg-canvas overflow-hidden relative">
-          <iframe
-            ref={iframeRef}
-            title={`${project.name} Floorplan`}
-            src={`${project.floorplanUrl ?? `/floorplan/${project.floorplanSlug}/index.html`}#tour=0&ask=host`}
-            onLoad={() => {
-              try {
-                const win = iframeRef.current?.contentWindow as (Window & {
-                  floorplanTheme?: { set: (m: 'dark' | 'light') => void };
-                }) | null;
-                win?.floorplanTheme?.set(theme);
-              } catch {
-                // ignore
-              }
-            }}
-            className="w-full h-full border-0"
-          />
-
-          {/* Fast Ask Bar anchored inside Floorplan above attribution pill */}
-          <div className="absolute bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[540px] px-4 z-20">
-            <form
-              onSubmit={handleFloorplanAsk}
-              className="rounded-[12px] bg-elevated border border-strong p-2 pl-3 flex items-center gap-2"
-            >
-              {focusedComponent && (
-                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-subtle border border-hairline text-[11.5px] text-primary shrink-0">
-                  <span className="truncate max-w-[140px]">{focusedComponent}</span>
-                  <button
-                    type="button"
-                    onClick={() => setFocusedComponent(null)}
-                    className="text-muted hover:text-primary cursor-pointer"
-                  >
-                    <X className="w-3 h-3" strokeWidth={1.5} />
-                  </button>
-                </span>
-              )}
-
-              <input
-                value={askInput}
-                onChange={(e) => setAskInput(e.target.value)}
-                placeholder={`Ask anything about ${project.name}'s architecture...`}
-                className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none min-w-0"
+          {!project.floorplanUrl && (!project.floorplanSlug || (project.isOnboarding && project.floorplanSlug === 'canvas-forge')) ? (
+            <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
+              <div className="text-[14px] font-medium text-primary">No architecture map yet</div>
+              <p className="text-[12.5px] text-muted max-w-[380px]">
+                Finalize your Canvas or import an existing repository to generate an interactive Floorplan architecture map.
+              </p>
+            </div>
+          ) : (
+            <>
+              <iframe
+                ref={iframeRef}
+                title={`${project.name} Floorplan`}
+                src={`${project.floorplanUrl ?? `/floorplan/${project.floorplanSlug}/index.html`}#tour=0&ask=host`}
+                onLoad={() => {
+                  try {
+                    const win = iframeRef.current?.contentWindow as (Window & {
+                      floorplanTheme?: { set: (m: 'dark' | 'light') => void };
+                    }) | null;
+                    win?.floorplanTheme?.set(theme);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="w-full h-full border-0"
               />
 
-              <button
-                type="submit"
-                disabled={!askInput.trim()}
-                className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 shrink-0"
-              >
-                <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
-              </button>
-            </form>
-          </div>
+              {/* Fast Ask Bar anchored at top-center clear of Floorplan bottom zoom & attribution controls */}
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 w-full max-w-[520px] px-4 z-20">
+                <form
+                  onSubmit={handleFloorplanAsk}
+                  className="rounded-[12px] bg-elevated/95 backdrop-blur border border-strong p-1.5 pl-3 flex items-center gap-2 shadow-sm"
+                >
+                  {focusedComponent && (
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-subtle border border-hairline text-[11.5px] text-primary shrink-0">
+                      <span className="truncate max-w-[140px]">{focusedComponent}</span>
+                      <button
+                        type="button"
+                        aria-label="Clear focused component"
+                        onClick={() => setFocusedComponent(null)}
+                        className="text-muted hover:text-primary cursor-pointer"
+                      >
+                        <X className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                    </span>
+                  )}
+
+                  <input
+                    value={askInput}
+                    onChange={(e) => setAskInput(e.target.value)}
+                    placeholder={`Ask anything about ${project.name}'s architecture...`}
+                    aria-label="Ask about architecture"
+                    className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none min-w-0"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={!askInput.trim()}
+                    aria-label="Send architecture question"
+                    className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 shrink-0"
+                  >
+                    <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
+                  </button>
+                </form>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -298,8 +314,24 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
 
       {/* 3. Blueprint Documents */}
       {tab === 'documents' && (
-        <div className="flex-1 flex overflow-hidden">
-          <div className="w-[256px] shrink-0 border-r border-hairline bg-surface/40 p-2.5 overflow-y-auto space-y-5">
+        <div className="flex-1 flex max-md:flex-col overflow-hidden">
+          {blueprints.length > 0 && (
+            <div className="hidden max-md:flex items-center px-3 py-2 border-b border-hairline bg-surface/40 shrink-0">
+              <select
+                aria-label="Select blueprint document"
+                value={activeDoc?.id ?? ''}
+                onChange={(e) => setActiveDocId(e.target.value)}
+                className="w-full h-8 px-2.5 rounded-[6px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none"
+              >
+                {blueprints.map((bp) => (
+                  <option key={bp.id} value={bp.id}>
+                    {bp.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="w-[256px] max-md:hidden shrink-0 border-r border-hairline bg-surface/40 p-2.5 overflow-y-auto space-y-5">
             {(['Containers', 'Components', 'Feature Blueprints'] as const).map((cat) => {
               const list = blueprints.filter((b) => b.category === cat);
               if (list.length === 0) return null;

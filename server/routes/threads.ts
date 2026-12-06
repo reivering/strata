@@ -1,16 +1,32 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { RUNNERS } from '../../src/data/mockData';
-import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, Project, TaskItem } from '../../src/types/strata';
+import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, InboxItem, InboxPrefs, Project, ReasoningEffort, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { extractJson, projectContext } from '../projectContext';
 import { changedFiles, ensureWorktree, branchFor } from '../runners/worktrees';
 import { isoDate, tidyCopy, uid } from '../util';
-import type { Change, InboxItem } from '../../src/types/strata';
-import { actorId, closeItems, inboxItem, isRunning, markRunning, MAX_AUTO_RESUMES, mayAnswer, memberName, notify, prefsFor, recipientFor, shouldHold } from '../inbox';
+import type { Change } from '../../src/types/strata';
+import {
+  actorId,
+  buildBoundaryPrompt,
+  closeItems,
+  hasAutoAnswerPolicy,
+  inboxItem,
+  isRunning,
+  markRunning,
+  MAX_AUTO_RESUMES,
+  mayAnswer,
+  memberName,
+  notify,
+  prefsFor,
+  recipientFor,
+  shouldHold,
+} from '../inbox';
 
 const runnerId = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
+const reasoningOpt = z.enum(['low', 'medium', 'high', 'max']).optional();
 const author = z
   .object({ name: z.string().max(60).default('Teammate'), handle: z.string().max(60).optional(), memberId: z.string().max(40).optional() })
   .default({ name: 'Teammate' });
@@ -18,7 +34,7 @@ const author = z
 type ThreadRow = AgentThread & { worktreePath?: string };
 
 const QUESTION_RULE =
-  'If you need a decision from the team before you can continue, finish your reply with a fenced block tagged strata-question containing JSON: {"prompt":"question","options":[{"label":"short","summary":"one sentence ruling"}],"to":"owner","free":true}. "to" is optional: a member id, or "owner"; leave it out to ask the task reviewer. Set "free" to true when the person may answer in their own words; then options may be empty. Otherwise do not include that block.';
+  'If you need a decision from the team or another person/agent before you can continue, finish your reply with a fenced block tagged strata-question containing JSON: {"prompt":"question","options":[{"label":"short","summary":"one sentence ruling"}],"to":"lead","free":true}. "to" is optional: a member id, @handle from Team members, "lead", or "owner"; leave it out to ask the task reviewer or project lead. If that person has an AI delegate enabled, Strata will automatically consult their AI delegate first so nobody has to relay messages by hand. Set "free" to true when the person may answer in their own words; then options may be empty. Otherwise do not include that block.';
 
 /** Pull an inline blocking question out of an agent reply. */
 export function extractQuestion(text: string): { text: string; question?: ChatMessage['question'] } {
@@ -80,7 +96,16 @@ export function streamReply(ctx: AppContext, opts: ReplyOpts) {
   });
 }
 
-type ReplyOpts = { threadId: string; messageId: string; runner: AgentModelId; prompt: string; mode: 'chat' | 'task'; taskId?: string; memberId?: string };
+type ReplyOpts = {
+  threadId: string;
+  messageId: string;
+  runner: AgentModelId;
+  reasoning?: ReasoningEffort;
+  prompt: string;
+  mode: 'chat' | 'task';
+  taskId?: string;
+  memberId?: string;
+};
 
 async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
   {
@@ -93,6 +118,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     let pending: Promise<unknown> = Promise.resolve();
     const res = await ctx.runners.run({
       runnerId: opts.runner,
+      reasoning: opts.reasoning ?? thread.reasoning,
       system,
       prompt: opts.prompt,
       mode: opts.mode,
@@ -112,6 +138,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     const { text: body, question: raw } = extractQuestion(res.text || text);
     const files = opts.mode === 'task' && thread.worktreePath ? await changedFiles(thread.worktreePath) : [];
     const quotaHit = !!res.error && QUOTA_RE.test(res.error);
+    const simulated = !!res.simulated && files.length === 0;
     const taskId = opts.taskId ?? thread.linkedTaskId;
     const task = taskId ? ((await ctx.store.get('tasks', taskId)) as TaskItem | undefined) : undefined;
     const question = raw
@@ -120,6 +147,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     const patch: Partial<ChatMessage> = {
       text: body || 'Done.',
       streaming: false,
+      ...(simulated ? { simulated: true } : {}),
       ...(files.length ? { filesTouched: files.slice(0, 20) } : {}),
       ...(question ? { question } : {}),
       ...(quotaHit ? { quotaWarning: { remainingPercent: 0, branch: thread.branch ?? 'main', testsStatus: 'Paused at quota limit' } } : {}),
@@ -141,7 +169,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       ]);
     }
     if (task) {
-      const toReview = !question && opts.mode === 'task' && !res.error && task.status === 'In progress';
+      const toReview = !question && !simulated && opts.mode === 'task' && !res.error && task.status === 'In progress';
       const next: TaskItem = question ? { ...task, blockedQuestion: question.prompt } : toReview ? { ...task, status: 'In review' } : task;
       if (next !== task) await commit(ctx, [upsert('tasks', next)]);
       if (toReview) {
@@ -162,7 +190,16 @@ type Question = NonNullable<ChatMessage['question']>;
  */
 export async function answerQuestion(
   ctx: AppContext,
-  opts: { threadId: string; messageId: string; actorId: string; optionId?: string; text?: string; byAi?: boolean; origin?: string }
+  opts: {
+    threadId: string;
+    messageId: string;
+    actorId: string;
+    optionId?: string;
+    text?: string;
+    byAi?: boolean;
+    aiMeta?: InboxItem['aiMeta'];
+    origin?: string;
+  }
 ): Promise<{ ok: true; changes: Change[]; resume: ResumeResult } | { ok: false; status: 400 | 403 | 404 | 409; error: string }> {
   const thread = (await ctx.store.get('threads', opts.threadId)) as ThreadRow | undefined;
   const msg = thread?.messages.find((m) => m.id === opts.messageId);
@@ -219,7 +256,23 @@ export async function answerQuestion(
     notes.push(inboxItem({ projectId: task.projectId, recipientId: task.assigneeId, kind: 'note', title: `${said.senderName} answered the agent on ${task.id}`, body: `${q.prompt} ${ruling}`, taskId: task.id, threadId: thread.id }));
   }
   if (opts.byAi) {
-    notes.push(inboxItem({ projectId: thread.projectId, recipientId: opts.actorId, kind: 'note', title: `Your AI answered: ${q.prompt}`, body: ruling, taskId, threadId: thread.id, messageId: msg!.id, aiAnswer: true }));
+    notes.push(
+      inboxItem({
+        projectId: thread.projectId,
+        recipientId: opts.actorId,
+        kind: 'note',
+        title: `Your AI answered: ${q.prompt}`,
+        body: ruling,
+        taskId,
+        threadId: thread.id,
+        messageId: msg!.id,
+        aiAnswer: true,
+        aiMeta: {
+          ...opts.aiMeta,
+          questionPrompt: q.prompt,
+        },
+      })
+    );
   }
   changes.push(...(await notify(ctx, notes)));
 
@@ -281,43 +334,118 @@ export async function resumeAgent(ctx: AppContext, opts: { threadId?: string; ta
   return 'started';
 }
 
-/** Ask the person's AI to answer. With rules, it answers only when the rules cover the question. */
-export async function aiAnswer(ctx: AppContext, q: Question, opts: { runnerId: AgentModelId; projectId: string; rules?: string }): Promise<{ optionId?: string; text?: string } | null> {
+/** Ask the person's AI delegate to answer. With boundaries/rules, it answers only what is permitted and escalates major decisions. */
+export async function aiAnswer(
+  ctx: AppContext,
+  q: Question,
+  opts: {
+    runnerId: AgentModelId;
+    reasoning?: ReasoningEffort;
+    memberId?: string;
+    projectId: string;
+    rules?: string;
+    prefs?: InboxPrefs['autoAnswer'];
+  }
+): Promise<{ optionId?: string; text?: string; matchedRule?: string; rationale?: string; delegateModel?: string } | null> {
   const options = q.options.map((o) => `${o.id}: ${o.label}. ${o.summary}`).join('\n');
+  const policy = opts.prefs ? buildBoundaryPrompt(opts.prefs) : opts.rules?.trim() || '';
+  const runnerInfo = await ctx.runners.runner(opts.runnerId);
   const res = await ctx.runners.run({
     runnerId: opts.runnerId,
+    reasoning: opts.reasoning ?? opts.prefs?.delegateReasoning,
+    memberId: opts.memberId,
     system: await projectContext(ctx.store, opts.projectId),
-    prompt: `An agent asked a question while working.\nQuestion: ${q.prompt}\n${options ? `Options:\n${options}\n` : ''}${q.free ? 'A free answer is allowed.\n' : ''}${
-      opts.rules ? `Answer only if these rules from the person cover it:\n${opts.rules}\nIf they do not, reply {"answer":false}.\n` : ''
-    }Reply with JSON only: {"optionId":"opt-1"}${q.free ? ' or {"text":"your answer"}' : ''}.`,
-    fallback: () => localAnswer(q, opts.rules),
+    prompt: `You are acting as a teammate's AI delegate inside Strata.\nAn agent asked a question while working.\nQuestion: ${q.prompt}\n${options ? `Options:\n${options}\n` : ''}${q.free ? 'A free answer is allowed.\n' : ''}${
+      policy
+        ? `Follow these delegation boundaries strictly:\n${policy}\nIf this touches an escalation boundary, is a major engineering decision, or is not covered by the permitted rules, reply {"answer":false}.\n`
+        : ''
+    }Reply with JSON only: {"optionId":"opt-1","matchedRule":"short rule name","rationale":"one sentence why"}${q.free ? ' or {"text":"your answer","matchedRule":"short rule name","rationale":"one sentence why"}' : ''}.`,
+    fallback: () => localAnswer(q, opts.prefs?.rules ?? opts.rules),
   });
-  const parsed = extractJson<{ optionId?: string; text?: string; answer?: boolean }>(res.text);
+  const parsed = extractJson<{ optionId?: string; text?: string; answer?: boolean; matchedRule?: string; rationale?: string }>(res.text);
   if (!parsed || parsed.answer === false) return null;
-  if (parsed.optionId && q.options.some((o) => o.id === parsed.optionId)) return { optionId: parsed.optionId };
-  if (q.free && typeof parsed.text === 'string' && parsed.text.trim()) return { text: tidyCopy(parsed.text).slice(0, 1000) };
+  const meta = {
+    delegateModel: runnerInfo.name,
+    ...(parsed.matchedRule ? { matchedRule: tidyCopy(String(parsed.matchedRule)).slice(0, 120) } : {}),
+    ...(parsed.rationale ? { rationale: tidyCopy(String(parsed.rationale)).slice(0, 300) } : {}),
+  };
+  if (parsed.optionId && q.options.some((o) => o.id === parsed.optionId)) return { optionId: parsed.optionId, ...meta };
+  if (q.free && typeof parsed.text === 'string' && parsed.text.trim()) return { text: tidyCopy(parsed.text).slice(0, 1000), ...meta };
   return null;
+}
+
+/** Let a teammate's AI delegate answer a routine human-to-human clarification if their boundaries allow it. */
+export async function tryDelegateReply(
+  ctx: AppContext,
+  opts: { recipientId: string; projectId: string; senderName: string; questionText: string; sourceLabel: string }
+): Promise<{ text: string; delegateModel: string; matchedRule?: string; rationale?: string } | null> {
+  const prefs = await prefsFor(ctx, opts.recipientId);
+  if (!hasAutoAnswerPolicy(prefs.autoAnswer) || prefs.autoAnswer.handleTeammateQuestions === false) return null;
+  const policy = buildBoundaryPrompt(prefs.autoAnswer);
+  const runner = prefs.autoAnswer.delegateRunnerId ?? 'claude-opus';
+  const runnerInfo = await ctx.runners.runner(runner);
+  const res = await ctx.runners.run({
+    runnerId: runner,
+    reasoning: prefs.autoAnswer.delegateReasoning,
+    memberId: opts.recipientId,
+    system: await projectContext(ctx.store, opts.projectId),
+    prompt: `You are acting as ${await memberName(ctx, opts.recipientId)}'s AI delegate in ${opts.sourceLabel}.\n${opts.senderName} asked:\n"${opts.questionText}"\n\nFollow these delegation boundaries strictly:\n${policy}\nIf this is a routine clarification covered by the rules and does NOT cross an escalation boundary, give a concise helpful answer.\nOtherwise reply {"answer":false} so the human answers personally.\nReply with JSON only: {"text":"concise ruling","matchedRule":"short rule","rationale":"one sentence why"} or {"answer":false}.`,
+    fallback: () => {
+      const textLower = opts.questionText.toLowerCase();
+      const lines = (prefs.autoAnswer.rules || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const hit = lines.find((line) => {
+        const words = line.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+        return words.some((w) => textLower.includes(w));
+      });
+      if (!hit) return JSON.stringify({ answer: false });
+      return JSON.stringify({ text: hit, matchedRule: 'Custom rule match', rationale: 'Matched your saved delegation rule.' });
+    },
+  });
+  const parsed = extractJson<{ answer?: boolean; text?: string; matchedRule?: string; rationale?: string }>(res.text);
+  if (!parsed || parsed.answer === false || !parsed.text?.trim()) return null;
+  return {
+    text: tidyCopy(parsed.text).slice(0, 1200),
+    delegateModel: runnerInfo.name,
+    ...(parsed.matchedRule ? { matchedRule: tidyCopy(String(parsed.matchedRule)).slice(0, 120) } : {}),
+    ...(parsed.rationale ? { rationale: tidyCopy(String(parsed.rationale)).slice(0, 300) } : {}),
+  };
 }
 
 /** Offline: follow a rule that names an option, else take the first option when no rules apply. */
 function localAnswer(q: Question, rules?: string): string {
   if (rules) {
     const hit = q.options.find((o) => rules.toLowerCase().includes(o.label.toLowerCase()));
-    return JSON.stringify(hit ? { optionId: hit.id } : { answer: false });
+    return JSON.stringify(hit ? { optionId: hit.id, matchedRule: 'Custom rule', rationale: `Matched rule mentioning ${hit.label}.` } : { answer: false });
   }
   return JSON.stringify(q.options[0] ? { optionId: q.options[0].id } : { answer: false });
 }
 
-/** A question for someone with auto-answer rules on gets an AI answer when the rules cover it. */
+/** A question for someone with auto-answer rules/boundaries on gets an AI delegate answer when permitted. */
 async function maybeAutoAnswer(ctx: AppContext, threadId: string, messageId: string) {
   const thread = (await ctx.store.get('threads', threadId)) as ThreadRow | undefined;
   const q = thread?.messages.find((m) => m.id === messageId)?.question;
   if (!thread || !q?.to) return;
   const prefs = await prefsFor(ctx, q.to);
-  if (!prefs.autoAnswer.enabled || !prefs.autoAnswer.rules.trim()) return;
-  const answer = await aiAnswer(ctx, q, { runnerId: thread.runnerId, projectId: thread.projectId, rules: prefs.autoAnswer.rules });
+  if (!hasAutoAnswerPolicy(prefs.autoAnswer)) return;
+  const delegateRunner = prefs.autoAnswer.delegateRunnerId ?? thread.runnerId;
+  const answer = await aiAnswer(ctx, q, {
+    runnerId: delegateRunner,
+    reasoning: prefs.autoAnswer.delegateReasoning,
+    memberId: q.to,
+    projectId: thread.projectId,
+    prefs: prefs.autoAnswer,
+  });
   if (!answer) return;
-  await answerQuestion(ctx, { threadId, messageId, actorId: q.to, ...answer, byAi: true });
+  const { optionId, text, matchedRule, rationale, delegateModel } = answer;
+  await answerQuestion(ctx, {
+    threadId,
+    messageId,
+    actorId: q.to,
+    optionId,
+    text,
+    byAi: true,
+    aiMeta: { delegateModel, matchedRule, rationale },
+  });
 }
 
 function localReply(thread: AgentThread, opts: { prompt: string; mode: 'chat' | 'task'; taskId?: string }): string {
@@ -354,7 +482,7 @@ export function threadRoutes(ctx: AppContext) {
   const app = new Hono();
 
   app.post('/threads', async (c) => {
-    const body = z.object({ projectId: z.string(), runnerId: runnerId.default('codex'), title: z.string().max(120).optional() }).safeParse(await c.req.json().catch(() => null));
+    const body = z.object({ projectId: z.string(), runnerId: runnerId.default('codex'), reasoning: reasoningOpt, title: z.string().max(120).optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     const project = (await ctx.store.get('projects', body.data.projectId)) as Project | undefined;
     if (!project) return c.json({ error: 'Project not found' }, 404);
@@ -364,6 +492,7 @@ export function threadRoutes(ctx: AppContext) {
       projectId: project.id,
       title: body.data.title ?? 'New conversation',
       runnerId: body.data.runnerId,
+      ...(body.data.reasoning ? { reasoning: body.data.reasoning } : {}),
       status: 'active',
       updatedAt: 'Just now',
       messages: [
@@ -377,27 +506,30 @@ export function threadRoutes(ctx: AppContext) {
   /** Send a message; optionally dispatch it as a new task in an isolated worktree. */
   app.post('/threads/:threadId/messages', async (c) => {
     const body = z
-      .object({ text: z.string().min(1).max(20_000), runnerId: runnerId.optional(), dispatch: z.boolean().default(false), author })
+      .object({ text: z.string().min(1).max(20_000), runnerId: runnerId.optional(), reasoning: reasoningOpt, dispatch: z.boolean().default(false), author })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid message' }, 400);
     let thread = (await ctx.store.get('threads', c.req.param('threadId'))) as ThreadRow | undefined;
     if (!thread) return c.json({ error: 'Thread not found' }, 404);
     const origin = c.req.header('x-strata-client');
     const runner = body.data.runnerId ?? thread.runnerId;
+    const reasoning = body.data.reasoning ?? thread.reasoning;
     const changes = [];
     let taskId: string | undefined;
     if (body.data.dispatch) {
       const project = (await ctx.store.get('projects', thread.projectId)) as Project;
+      const assigneeId = await actorId(ctx, c, body.data.author.memberId);
       taskId = await nextTaskId(ctx);
       const task: TaskItem = {
         id: taskId,
         projectId: thread.projectId,
         title: body.data.text.length > 56 ? `${body.data.text.slice(0, 56)}...` : body.data.text,
-        milestone: project.milestones[0],
+        milestone: project.milestones[0] || 'Backlog',
         status: 'In progress',
-        assigneeId: (body.data.author.memberId ?? 'jaime') as TaskItem['assigneeId'],
+        assigneeId,
         dueDate: isoDate(7),
         runnerId: runner,
+        ...(reasoning ? { reasoning } : {}),
         description: body.data.text,
         checklist: [{ id: uid('ck'), text: 'Implement and verify changes', done: false }],
         comments: [],
@@ -507,13 +639,14 @@ export function threadRoutes(ctx: AppContext) {
 
   /** Dispatch a board task to an agent: isolated worktree, linked thread, streaming run. */
   app.post('/tasks/:taskId/dispatch', async (c) => {
-    const body = z.object({ runnerId: runnerId.default('codex'), author }).safeParse(await c.req.json().catch(() => ({})));
+    const body = z.object({ runnerId: runnerId.default('codex'), reasoning: reasoningOpt, author }).safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     const task = (await ctx.store.get('tasks', c.req.param('taskId'))) as TaskItem | undefined;
     if (!task) return c.json({ error: 'Task not found' }, 404);
     const existing = (await ctx.store.all('threads')).find((t) => t.linkedTaskId === task.id);
     if (existing) return c.json({ threadId: existing.id, changes: [] });
     const runner = body.data.runnerId;
+    const reasoning = body.data.reasoning ?? task.reasoning;
     const origin = c.req.header('x-strata-client');
     const branch = task.branch || branchFor(task.id);
     let thread: ThreadRow = {
@@ -521,6 +654,7 @@ export function threadRoutes(ctx: AppContext) {
       projectId: task.projectId,
       title: `${task.title} (${task.id})`,
       runnerId: runner,
+      ...(reasoning ? { reasoning } : {}),
       linkedTaskId: task.id,
       branch,
       status: 'active',
@@ -539,12 +673,13 @@ export function threadRoutes(ctx: AppContext) {
       linkedTaskId: task.id,
     };
     thread.messages = [agent];
-    const changes = await commit(ctx, [upsert('tasks', { ...task, runnerId: runner, status: 'In progress', branch }), upsert('threads', thread)], origin);
+    const changes = await commit(ctx, [upsert('tasks', { ...task, runnerId: runner, ...(reasoning ? { reasoning } : {}), status: 'In progress', branch }), upsert('threads', thread)], origin);
     const checklist = task.checklist.map((i) => `- [${i.done ? 'x' : ' '}] ${i.text}`).join('\n');
     streamReply(ctx, {
       threadId: thread.id,
       messageId: agent.id,
       runner,
+      reasoning,
       mode: 'task',
       taskId: task.id,
       prompt: `Task ${task.id}: ${task.title}\n\n${task.description}\n\nChecklist:\n${checklist || '- none'}\n\nLinked Context: ${task.linkedContextId ?? 'none'}. Linked Blueprint: ${task.linkedBlueprintId ?? 'none'}.`,

@@ -12,6 +12,7 @@ export const projects = sqliteTable('projects', {
   repoPath: text('repo_path'),
   milestones: json<string[]>('milestones').notNull(),
   isOnboarding: integer('is_onboarding', { mode: 'boolean' }).notNull().default(false),
+  leadMemberId: text('lead_member_id'),
   cloudMirror: json<Record<string, unknown>>('cloud_mirror').notNull(),
   sortOrder: integer('sort_order').notNull().default(0),
 });
@@ -128,6 +129,7 @@ export const agentThreads = sqliteTable('agent_threads', {
   projectId: text('project_id').notNull(),
   title: text('title').notNull(),
   runnerId: text('runner_id').notNull(),
+  reasoning: text('reasoning'),
   linkedTaskId: text('linked_task_id'),
   branch: text('branch'),
   worktreePath: text('worktree_path'),
@@ -152,9 +154,41 @@ export const chatMessages = sqliteTable(
     question: json<Record<string, unknown>>('question'),
     quotaWarning: json<Record<string, unknown>>('quota_warning'),
     streaming: integer('streaming', { mode: 'boolean' }),
+    simulated: integer('simulated', { mode: 'boolean' }),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (t) => [index('chat_messages_thread').on(t.threadId)]
+);
+
+export const humanChannels = sqliteTable('human_channels', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull(),
+  name: text('name').notNull(),
+  topic: text('topic'),
+  updatedAt: text('updated_at').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const humanMessages = sqliteTable(
+  'human_messages',
+  {
+    id: text('id').primaryKey(),
+    channelId: text('channel_id').notNull(),
+    role: text('role').notNull(),
+    senderId: text('sender_id'),
+    senderName: text('sender_name').notNull(),
+    senderHandle: text('sender_handle'),
+    runnerId: text('runner_id'),
+    timestamp: text('timestamp').notNull(),
+    text: text('text').notNull(),
+    mentions: json<string[]>('mentions'),
+    byDelegateFor: text('by_delegate_for'),
+    linkedTaskId: text('linked_task_id'),
+    linkedContextId: text('linked_context_id'),
+    streaming: integer('streaming', { mode: 'boolean' }),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (t) => [index('human_messages_channel').on(t.channelId)]
 );
 
 export const contextDocs = sqliteTable('context_docs', {
@@ -218,6 +252,7 @@ export const tasks = sqliteTable('tasks', {
   assigneeId: text('assignee_id').notNull(),
   dueDate: text('due_date'),
   runnerId: text('runner_id'),
+  reasoning: text('reasoning'),
   description: text('description').notNull(),
   checklist: json<{ id: string; text: string; done: boolean }[]>('checklist').notNull(),
   comments: json<{ id: string; authorId: string; timestamp: string; body: string }[]>('comments').notNull(),
@@ -273,11 +308,17 @@ export const inboxItems = sqliteTable('inbox_items', {
   taskId: text('task_id'),
   threadId: text('thread_id'),
   messageId: text('message_id'),
+  channelId: text('channel_id'),
+  boardId: text('board_id'),
+  contextId: text('context_id'),
+  senderId: text('sender_id'),
+  senderName: text('sender_name'),
   createdAt: integer('created_at').notNull(),
   readAt: integer('read_at'),
   doneAt: integer('done_at'),
   doneBy: text('done_by'),
   aiAnswer: integer('ai_answer', { mode: 'boolean' }),
+  aiMeta: json<Record<string, unknown>>('ai_meta'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 

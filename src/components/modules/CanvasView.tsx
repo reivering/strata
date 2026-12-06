@@ -1,6 +1,8 @@
 import { PlanEditor } from '../canvas/PlanEditor';
 import { VoiceButton } from '../canvas/VoiceButton';
 import { ModelMenu } from '../ModelMenu';
+import { MentionInput } from '../MentionInput';
+import { confirmDialog } from '../../lib/confirm';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -21,10 +23,12 @@ import {
   FileText,
   PanelRight,
   FolderInput,
+  Maximize2,
 } from 'lucide-react';
 import {
   AgentModelId,
   AgentRunner,
+  AgentRunnerStatus,
   CanvasBoard,
   CanvasEdge,
   CanvasNode,
@@ -50,7 +54,7 @@ interface CanvasViewProps {
   edges: CanvasEdge[];
   roomMessages: CanvasRoomMessage[];
   members: Record<string, Member>;
-  runners: Record<string, AgentRunner>;
+  runners: Record<string, AgentRunner & Partial<AgentRunnerStatus>>;
   currentUser: Member;
   onMoveNode: (nodeId: string, x: number, y: number) => void;
   onAddNode: (title: string, note: string, kind?: CanvasNodeKind) => void;
@@ -305,6 +309,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onCursorMove,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
   // On narrow screens Room chat opens over the canvas, so it starts closed there.
   const [roomOpen, setRoomOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
@@ -342,6 +347,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [finalizeOpen, setFinalizeOpen] = useState(false);
   const [finalizeStep, setFinalizeStep] = useState<'clarify' | 'brief' | 'milestones'>('clarify');
   const [plan, setPlan] = useState<FinalizePlan | null>(null);
+  const [planBriefSig, setPlanBriefSig] = useState<string | null>(null);
   const [planBoards, setPlanBoards] = useState<string[]>([]);
   const [frontierModel, setFrontierModel] = useState<AgentModelId>('claude-opus');
   const [projectNameInput, setProjectNameInput] = useState(
@@ -363,8 +369,24 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
   const selectedNode = nodes.find((n) => n.id === selectedId) || null;
+  const expandedNode = nodes.find((n) => n.id === expandedId) || null;
   const isFeatureExpansion = serverFeature ?? (activeBoard.scope === 'feature' && !project.isOnboarding);
   const answerList = questions.map((q) => ({ question: q.question, answer: answers[q.id] ?? q.options[0] ?? '' }));
+  const frontierIsLocal = runners[frontierModel]?.available === false;
+  const frontierLabel = frontierIsLocal ? 'Local template (no AI connected)' : runners[frontierModel]?.name ?? 'The model';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (expandedId) setExpandedId(null);
+      else if (finalizeOpen && !finalizeBusy) setFinalizeOpen(false);
+      else if (newBoardOpen) setNewBoardOpen(false);
+      else if (addingCard) setAddingCard(false);
+      else if (selectedId) setSelectedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expandedId, finalizeOpen, finalizeBusy, newBoardOpen, addingCard, selectedId]);
 
   const runFinalize = async (label: string, fn: () => Promise<void>) => {
     setFinalizeBusy(label);
@@ -842,13 +864,29 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </button>
                 </div>
 
-                <button
-                  onClick={() => setLinkingFromId(node.id)}
-                  className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
-                >
-                  <Link2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Link</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Expand ${node.title}`}
+                    title="Expand card & media"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedId(node.id);
+                    }}
+                    className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Expand</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLinkingFromId(node.id)}
+                    className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Link</span>
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -871,11 +909,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         ))}
         </div>
 
-        {/* Quiet Obsidian-style Zoom / Pan Reset Controls */}
+        {/* Quiet Obsidian-style Zoom / Pan Reset Controls — clears bottom prompt bar */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-5 left-5 z-20 h-8 px-1 rounded-[8px] bg-surface border border-hairline flex items-center gap-0.5 text-[11.5px] font-mono tabular-nums text-secondary"
+          className="absolute bottom-[122px] lg:bottom-5 left-4 z-20 h-8 px-1 rounded-[8px] bg-surface border border-hairline flex items-center gap-0.5 text-[11.5px] font-mono tabular-nums text-secondary"
         >
           <button
             type="button"
@@ -906,20 +944,31 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </button>
         </div>
 
-        {/* Floating Card Feedback Inspector */}
+        {/* Floating Card Feedback Inspector — bounded height & scrollable so it never clips behind prompt bar */}
         {selectedNode && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-16 right-5 w-[280px] rounded-[12px] bg-elevated border border-strong p-4 z-20 space-y-3"
+            className="absolute top-16 right-4 w-[310px] max-w-[calc(100%-32px)] max-h-[calc(100%-190px)] rounded-[12px] bg-elevated border border-strong z-30 flex flex-col overflow-hidden shadow-lg"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-[13.5px] font-medium text-primary">{selectedNode.title}</div>
-                <div className="text-[11.5px] text-muted mt-0.5">{selectedNode.milestone}</div>
+            <div className="p-3.5 pb-2.5 border-b border-hairline flex items-start justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-primary leading-snug">{selectedNode.title}</div>
+                {selectedNode.milestone && <div className="text-[11.5px] text-muted mt-0.5">{selectedNode.milestone}</div>}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
+                  type="button"
+                  aria-label="Expand card full screen"
+                  onClick={() => setExpandedId(selectedNode.id)}
+                  title="Expand full view"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-muted hover:text-primary hover-surface cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete card"
                   onClick={() => {
                     onDeleteNode(selectedNode.id);
                     setSelectedId(null);
@@ -929,44 +978,74 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 >
                   <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                 </button>
-                <button onClick={() => setSelectedId(null)} className="w-6 h-6 flex items-center justify-center text-muted hover:text-primary cursor-pointer">
+                <button
+                  type="button"
+                  aria-label="Close card inspector"
+                  onClick={() => setSelectedId(null)}
+                  className="w-6 h-6 flex items-center justify-center text-muted hover:text-primary cursor-pointer"
+                >
                   <X className="w-4 h-4" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
 
-            <p className="text-[12.5px] text-secondary leading-relaxed">{selectedNode.note}</p>
-
-            <div className="border-t border-hairline pt-3 space-y-2">
-              <div className="text-[12px] text-muted">Feedback</div>
-              {selectedNode.comments.length === 0 ? (
-                <div className="text-[12px] text-muted">No comments yet</div>
-              ) : (
-                <div className="space-y-2 max-h-[140px] overflow-y-auto">
-                  {selectedNode.comments.map((c) => (
-                    <div key={c.id} className="p-2.5 rounded-[8px] bg-surface border border-hairline text-[12px]">
-                      <div className="font-medium text-primary">{c.authorName}</div>
-                      <div className="text-secondary mt-0.5">{c.text}</div>
-                    </div>
-                  ))}
-                </div>
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-0">
+              {selectedNode.assetUrl && selectedNode.kind === 'visual' && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedId(selectedNode.id)}
+                  className="w-full block rounded-[8px] overflow-hidden border border-hairline hover:border-strong cursor-pointer"
+                  title="Click to expand image"
+                >
+                  <img src={selectedNode.assetUrl} alt={selectedNode.title} className="w-full max-h-[160px] object-contain bg-canvas" />
+                </button>
               )}
 
-              <form onSubmit={handleCommentSubmit} className="flex items-center gap-1.5 pt-1">
-                <input
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder={`Reply as ${currentUser.name}`}
-                  className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong"
-                />
+              {selectedNode.assetUrl && selectedNode.kind === 'wireframe' && (
                 <button
-                  type="submit"
-                  className="h-8 px-2.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
+                  type="button"
+                  onClick={() => setExpandedId(selectedNode.id)}
+                  className="w-full h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center justify-center gap-1.5 text-[12px] text-primary cursor-pointer"
                 >
-                  Post
+                  <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>Open full-size wireframe</span>
                 </button>
-              </form>
+              )}
+
+              <p className="text-[12.5px] text-secondary leading-relaxed whitespace-pre-wrap">{selectedNode.note}</p>
+
+              <div className="border-t border-hairline pt-3 space-y-2">
+                <div className="text-[12px] text-muted">Feedback</div>
+                {selectedNode.comments.length === 0 ? (
+                  <div className="text-[12px] text-muted">No comments yet</div>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedNode.comments.map((c) => (
+                      <div key={c.id} className="p-2.5 rounded-[8px] bg-surface border border-hairline text-[12px]">
+                        <div className="font-medium text-primary">{c.authorName}</div>
+                        <div className="text-secondary mt-0.5">{c.text}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
+
+            <form onSubmit={handleCommentSubmit} className="p-3 border-t border-hairline flex items-center gap-1.5 shrink-0 bg-elevated">
+              <input
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                aria-label="Reply to card"
+                placeholder={`Reply as ${currentUser.name}`}
+                className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong min-w-0"
+              />
+              <button
+                type="submit"
+                className="h-8 px-2.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer shrink-0"
+              >
+                Post
+              </button>
+            </form>
           </div>
         )}
 
@@ -1099,19 +1178,23 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
           <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-2">
             <div className="flex items-center gap-1.5">
-              <input
+              <MentionInput
                 value={roomInput}
-                onChange={(e) => {
-                  setRoomInput(e.target.value);
-                  if (!solo && e.target.value) onTyping();
+                onChange={(val) => {
+                  setRoomInput(val);
+                  if (!solo && val) onTyping();
                 }}
-                placeholder={solo || askAi ? `Ask ${runners[genModel]?.name ?? 'the AI'} or think out loud` : 'Message your team'}
-                className="flex-1 h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                members={members}
+                currentUserId={currentUser.id}
+                includeAi
+                ariaLabel="Canvas room chat message"
+                placeholder={solo || askAi ? `Ask ${runners[genModel]?.name ?? 'the AI'} or type @ to tag` : 'Message your team (@ to tag)'}
+                className="w-full h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
                 type="submit"
                 disabled={!roomInput.trim()}
-                className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-35"
+                className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-35 shrink-0"
               >
                 Send
               </button>
@@ -1265,6 +1348,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   runners={runners}
                 />
                 <button
+                  type="button"
+                  aria-label="Close finalize wizard"
                   onClick={() => !finalizeBusy && setFinalizeOpen(false)}
                   className="text-muted hover:text-primary cursor-pointer"
                 >
@@ -1287,7 +1372,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             {finalizeStep === 'clarify' && (
               <div className="space-y-4">
                 <p className="text-[13px] text-secondary leading-relaxed">
-                  {runners[frontierModel]?.name} reviews your canvas cards, generated files and room chat. Confirm these details before drafting the brief.
+                  {frontierLabel} reviews your canvas cards, generated files and room chat. Confirm these details before drafting the brief.
                 </p>
 
                 {!isFeatureExpansion && (
@@ -1352,7 +1437,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <div className="space-y-4">
                 <div className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
                   <div className="flex items-center justify-between text-[12px] text-muted">
-                    <span>Brief drafted by {runners[frontierModel]?.name}</span>
+                    <span>Brief drafted by {frontierLabel}</span>
                     <span className="tabular-nums">{nodes.length} cards included</span>
                   </div>
                   <div className="text-[16px] font-medium text-primary">{brief.title}</div>
@@ -1386,17 +1471,30 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </button>
                   <button
                     disabled={!!finalizeBusy}
-                    onClick={() =>
-                      void runFinalize(`${runners[frontierModel]?.name ?? 'The model'} is planning milestones and tasks`, async () => {
+                    onClick={async () => {
+                      const sig = JSON.stringify(brief);
+                      if (plan && planBriefSig === sig) {
+                        setFinalizeStep('milestones');
+                        return;
+                      }
+                      if (plan && planBriefSig && planBriefSig !== sig) {
+                        const ok = await confirmDialog('The brief changed. Regenerate the milestone plan? Any manual edits in step 3 will be replaced.', 'Regenerate');
+                        if (!ok) {
+                          setFinalizeStep('milestones');
+                          return;
+                        }
+                      }
+                      await runFinalize(`${frontierLabel} is planning milestones and tasks`, async () => {
                         const res = await finalize.plan(frontierModel, brief);
                         setPlan(res.plan);
+                        setPlanBriefSig(sig);
                         setPlanBoards(res.boardIds);
                         setFinalizeStep('milestones');
-                      })
-                    }
+                      });
+                    }}
                     className="h-9 px-4 rounded-[8px] btn-primary text-[13px] font-medium cursor-pointer disabled:opacity-40"
                   >
-                    Confirm and plan the tasks
+                    {plan && planBriefSig === JSON.stringify(brief) ? 'Return to edited plan' : 'Confirm and plan the tasks'}
                   </button>
                 </div>
               </div>
@@ -1411,7 +1509,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 boardId={activeBoard.id}
                 boardIds={planBoards}
                 busy={!!finalizeBusy}
-                modelName={runners[frontierModel]?.name ?? 'The model'}
+                modelName={frontierLabel}
                 onBack={() => setFinalizeStep('brief')}
                 onRevise={async (instruction) => {
                   let reply = '';
@@ -1437,6 +1535,60 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 }
               />
             )}
+          </div>
+        </div>
+      )}
+      {/* Full-size Card & Media Lightbox Modal */}
+      {expandedNode && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={expandedNode.title}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setExpandedId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[960px] max-h-[90vh] rounded-[14px] bg-elevated border border-strong flex flex-col overflow-hidden"
+          >
+            <div className="h-12 px-5 border-b border-hairline flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0 flex items-center gap-2">
+                <h2 className="text-[15px] font-medium text-primary truncate">{expandedNode.title}</h2>
+                <span className="text-[11px] uppercase font-mono px-1.5 py-0.5 rounded bg-subtle text-muted shrink-0">{expandedNode.kind}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close expanded view"
+                onClick={() => setExpandedId(null)}
+                className="text-muted hover:text-primary cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {expandedNode.kind === 'wireframe' && expandedNode.assetUrl && (
+                <iframe
+                  title={`${expandedNode.title} full wireframe`}
+                  src={expandedNode.assetUrl}
+                  className="w-full h-[62vh] rounded-[10px] border border-hairline bg-canvas"
+                />
+              )}
+              {expandedNode.kind === 'visual' && expandedNode.assetUrl && (
+                <img
+                  src={expandedNode.assetUrl}
+                  alt={expandedNode.title}
+                  className="w-full max-h-[65vh] object-contain rounded-[10px] border border-hairline bg-canvas"
+                />
+              )}
+              {expandedNode.kind === 'file' && expandedNode.assetUrl && (
+                <iframe
+                  title={expandedNode.fileMeta?.filename ?? expandedNode.title}
+                  src={expandedNode.assetUrl}
+                  className="w-full h-[60vh] rounded-[10px] border border-hairline bg-canvas"
+                />
+              )}
+              <div className="text-[13.5px] text-secondary leading-relaxed whitespace-pre-wrap">{expandedNode.note}</div>
+            </div>
           </div>
         </div>
       )}

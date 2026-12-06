@@ -97,9 +97,10 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
             return (
               <div key={msg.id} className="space-y-2">
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-primary">
-                    {msg.senderName}
-                    {msg.senderHandle && <span className="text-muted font-normal ml-1.5">{msg.senderHandle}</span>}
+                  <span className="font-medium text-primary flex items-center gap-1.5">
+                    <span>{msg.senderName}</span>
+                    {msg.senderHandle && <span className="text-muted font-normal">{msg.senderHandle}</span>}
+                    {msg.simulated && <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-subtle text-muted font-normal">Simulated (local)</span>}
                   </span>
                   <span className="text-muted">{msg.timestamp}</span>
                 </div>
@@ -226,6 +227,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
               <span className="hidden sm:inline text-[11px] text-muted">Sending as {currentUser.name}</span>
               <button
                 type="submit"
+                aria-label="Send message to agent"
                 disabled={!input.trim()}
                 className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
               >

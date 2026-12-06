@@ -1,4 +1,4 @@
-import type { AgentModelId, AgentRunnerStatus } from '../../src/types/strata';
+import type { AgentModelId, AgentRunnerStatus, ReasoningEffort } from '../../src/types/strata';
 import { RUNNERS } from '../../src/data/mockData';
 import { MODEL_CATALOG, modelLabel } from '../../src/lib/models';
 import type { AuthService } from '../auth/oauth';
@@ -22,6 +22,8 @@ export interface RunRequest {
   fallback?: () => string;
   /** Whose AI accounts to try first. Defaults to the person making the request. */
   memberId?: string;
+  /** Optional reasoning effort override; falls back to the provider's saved preference. */
+  reasoning?: ReasoningEffort;
 }
 
 /** One way to reach a provider: a stored account or the machine's default sign-in. */
@@ -36,6 +38,8 @@ export interface RunResult {
   text: string;
   backend: Backend;
   error?: string;
+  /** True when answered by the built-in local placeholder runner (no live model or edits). */
+  simulated?: boolean;
   /** The stored account that answered, when one did. */
   accountId?: string;
 }
@@ -116,8 +120,16 @@ export class Orchestrator {
     private fetchFn: FetchFn = fetch,
     /** Models picked per provider in the model picker, keyed by runner id. */
     private prefs: () => Promise<Partial<Record<AgentModelId, string>>> = async () => ({}),
-    private accounts?: AccountPool
+    private accounts?: AccountPool,
+    /** Reasoning effort picked per provider in the model picker, keyed by runner id. */
+    private reasoningPrefs: () => Promise<Partial<Record<AgentModelId, ReasoningEffort>>> = async () => ({})
   ) {}
+
+  private async reasoning(id: AgentModelId, override?: ReasoningEffort): Promise<ReasoningEffort> {
+    if (override) return override;
+    const saved = (await this.reasoningPrefs())[id === 'fable' ? 'claude-opus' : id];
+    return saved ?? 'medium';
+  }
 
   /** Turn a stored account into an attempt, when this machine can use it. */
   private async attemptFor(a: AiAccount): Promise<Attempt | undefined> {
@@ -199,8 +211,9 @@ export class Orchestrator {
         const known = new Set(p.models.map((m) => m.id));
         const extra = live.filter((id) => !known.has(id)).map((id) => ({ id, label: modelLabel(id) }));
         const selected = (await this.model(p.runnerId, 'api')) || p.defaultModel;
+        const reasoning = await this.reasoning(p.runnerId);
         const custom = known.has(selected) || live.includes(selected) ? [] : [{ id: selected, label: modelLabel(selected), note: 'Custom' }];
-        return { ...p, models: [...p.models, ...extra, ...custom], live: live.length > 0, selected };
+        return { ...p, models: [...p.models, ...extra, ...custom], live: live.length > 0, selected, reasoning };
       })
     );
   }
@@ -236,7 +249,8 @@ export class Orchestrator {
         const attempts = await this.attempts(r.id);
         const backend = attempts[0].backend;
         const model = (await this.model(r.id, 'api')) || undefined;
-        return { ...r, name: model ? modelLabel(model) : r.name, model, backend, available: backend !== 'local', ...(await this.limits(r.id)) };
+        const reasoning = await this.reasoning(r.id);
+        return { ...r, name: model ? modelLabel(model) : r.name, model, reasoning, backend, available: backend !== 'local', ...(await this.limits(r.id)) };
       })
     );
   }
@@ -277,7 +291,7 @@ export class Orchestrator {
         else {
           if (res.final && !text) push(res.final);
           else if (res.final && res.final.length > text.length) text = res.final;
-          return { text: tidyCopy(text.trim()), backend: at.backend, ...(at.accountId ? { accountId: at.accountId } : {}) };
+          return { text: tidyCopy(text.trim()), backend: at.backend, ...(at.backend === 'local' ? { simulated: true } : {}), ...(at.accountId ? { accountId: at.accountId } : {}) };
         }
       } catch (e) {
         error = (e as Error).message;
@@ -291,7 +305,7 @@ export class Orchestrator {
     const fallback = this.local(req);
     const note = `${RUNNERS[req.runnerId]?.name ?? 'Agent'} could not be reached (${lastError.slice(0, 160)}). Local fallback answer:\n\n`;
     if (!text) push(note + fallback);
-    return { text: tidyCopy(text.trim()), backend: 'local', error: lastError };
+    return { text: tidyCopy(text.trim()), backend: 'local', simulated: true, error: lastError };
   }
 
   private async dispatch(at: Attempt, req: RunRequest, fullPrompt: string, push: (d: string) => void): Promise<{ final?: string; error?: string }> {
@@ -320,7 +334,8 @@ export class Orchestrator {
   }
 
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli')];
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli'), '--effort', effort];
     args.push('--permission-mode', req.mode === 'task' ? 'acceptEdits' : 'plan');
     let final: string | undefined;
     let error: string | undefined;
@@ -341,7 +356,9 @@ export class Orchestrator {
   }
 
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
-    const args = ['exec', '--json', '--skip-git-repo-check', '-s', req.mode === 'task' ? 'workspace-write' : 'read-only'];
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const codexEffort = effort === 'max' ? 'xhigh' : effort;
+    const args = ['exec', '--json', '--skip-git-repo-check', '-s', req.mode === 'task' ? 'workspace-write' : 'read-only', '-c', `model_reasoning_effort=${codexEffort}`];
     const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
@@ -372,13 +389,16 @@ export class Orchestrator {
 
   private async anthropicApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
     const key = keyOverride ?? (await this.auth.apiKey('claude'));
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const budget = effort === 'max' ? 16000 : effort === 'high' ? 8000 : effort === 'medium' ? 2048 : 0;
     const res = await this.fetchFn('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       signal: req.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key ?? '', 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: await this.model(req.runnerId, 'api'),
-        max_tokens: 4096,
+        max_tokens: budget ? budget + 4096 : 4096,
+        ...(budget ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
         stream: true,
         system: req.system,
         messages: [{ role: 'user', content: req.prompt }],
@@ -398,11 +418,18 @@ export class Orchestrator {
 
   private async openaiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
     const key = keyOverride ?? (await this.auth.apiKey('codex'));
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
     const res = await this.fetchFn('https://api.openai.com/v1/responses', {
       method: 'POST',
       signal: req.signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: await this.model(req.runnerId, 'api'), instructions: req.system, input: req.prompt, stream: true }),
+      body: JSON.stringify({
+        model: await this.model(req.runnerId, 'api'),
+        reasoning: { effort: effort === 'max' ? 'high' : effort },
+        instructions: req.system,
+        input: req.prompt,
+        stream: true,
+      }),
     });
     if (!res.ok) return { error: `OpenAI API ${res.status}: ${(await res.text()).slice(0, 200)}` };
     for await (const data of sse(res)) {
@@ -419,6 +446,8 @@ export class Orchestrator {
   private async geminiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
     const key = keyOverride ?? (await this.auth.apiKey('gemini'));
     const model = await this.model(req.runnerId, 'api');
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const thinkingBudget = effort === 'max' ? 16384 : effort === 'high' ? 8192 : effort === 'medium' ? 2048 : 0;
     const res = await this.fetchFn(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {
@@ -428,6 +457,7 @@ export class Orchestrator {
         body: JSON.stringify({
           systemInstruction: req.system ? { parts: [{ text: req.system }] } : undefined,
           contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+          generationConfig: { thinkingConfig: { thinkingBudget } },
         }),
       }
     );

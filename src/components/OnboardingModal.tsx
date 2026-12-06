@@ -86,6 +86,8 @@ export const ProviderRow: React.FC<{
           </button>
         ) : (
           <button
+            type="button"
+            aria-label={`${label} for ${name}`}
             onClick={() => (needsSecret ? setKeyOpen((v) => !v) : void act(() => onConnect(providerKey)))}
             disabled={busy || (needsSecret && secretOnly)}
             className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer btn-primary disabled:opacity-40"

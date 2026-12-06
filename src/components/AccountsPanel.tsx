@@ -202,14 +202,14 @@ export function AccountsPanel({ isTeam, isOwner, memberNames }: { isTeam: boolea
 
       <Section title="Add an account">
         <div className="grid grid-cols-2 gap-2">
-          <select value={provider} onChange={(e) => pickProvider(e.target.value as Provider)} className="h-8 px-2 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none cursor-pointer">
+          <select aria-label="AI provider" value={provider} onChange={(e) => pickProvider(e.target.value as Provider)} className="h-8 px-2 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none cursor-pointer">
             {PROVIDERS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
-          <select value={kind} onChange={(e) => setKind(e.target.value as Kind)} className="h-8 px-2 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none cursor-pointer">
+          <select aria-label="Account authentication type" value={kind} onChange={(e) => setKind(e.target.value as Kind)} className="h-8 px-2 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-primary outline-none cursor-pointer">
             {KINDS[provider].map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
