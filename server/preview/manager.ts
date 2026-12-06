@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { run } from '../util';
 
@@ -27,6 +28,7 @@ interface ActivePreview extends PreviewSnapshot {
   proc?: ChildProcess;
   proxy?: http.Server;
   targetPort?: number;
+  targetHost?: string;
 }
 
 const MAX_PREVIEWS = 3;
@@ -34,8 +36,51 @@ const IDLE_MS = 30 * 60_000;
 const MAX_LOGS = 200;
 const PROXY_MIN = 5300;
 const PROXY_MAX = 5399;
+const COMMON_DEV_PORTS = [3000, 3001, 4173, 5173, 5174, 8000, 8080];
 
 const URL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::\]|\[::1\]):(\d+)(?:\/[^\s"'<>)]*)?/i;
+const NETWORK_URL_RE = /https?:\/\/(\d{1,3}(?:\.\d{1,3}){3}):(\d+)(?:\/[^\s"'<>)]*)?/i;
+
+function isLoopbackPortOccupied(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    const done = (occupied: boolean) => {
+      sock.destroy();
+      resolve(occupied);
+    };
+    sock.setTimeout(60);
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+    sock.once('timeout', () => done(false));
+  });
+}
+
+function firstNonLoopbackIpv4(): string | undefined {
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const info of list ?? []) {
+      if (info.family === 'IPv4' && !info.internal && info.address) return info.address;
+    }
+  }
+  return undefined;
+}
+
+function withFreeVitePort(cwd: string, command: string, freePort: number): string {
+  // If command runs a direct `vite` dev script (not wrapped in concurrently), pass --port so Vite never collides with 5173.
+  if (/\s--port\b/.test(command)) return command;
+  const pkgPath = path.join(cwd, 'package.json');
+  if (!fs.existsSync(pkgPath)) return command;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
+    const devScript = pkg.scripts?.dev?.trim() ?? '';
+    if (!/^vite(\s|$)/i.test(devScript) || /\s--port\b/.test(devScript)) return command;
+    if (/^(npm|pnpm)\s+run\s+dev$/i.test(command)) return `${command} -- --port ${freePort}`;
+    if (/^(yarn|bun)\s+(run\s+)?dev$/i.test(command)) return `${command} --port ${freePort}`;
+  } catch {
+    /* ignore */
+  }
+  return command;
+}
 
 function pickFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -211,24 +256,32 @@ export class PreviewManager {
     }
 
     const freePort = await pickFreePort();
+    // Snapshot which common dev ports were ALREADY bound on 127.0.0.1 before spawning (avoids Windows 0.0.0.0 vs 127.0.0.1 dual-bind collisions).
+    const preOccupied = new Set<number>();
+    await Promise.all(
+      COMMON_DEV_PORTS.map(async (p) => {
+        if (await isLoopbackPortOccupied(p)) preOccupied.add(p);
+      })
+    );
+    const launchCommand = withFreeVitePort(args.cwd, args.command, freePort);
     const now = Date.now();
     const entry: ActivePreview = {
       targetId: args.targetId,
       projectId: args.projectId,
       taskId: args.taskId,
       state: 'starting',
-      command: args.command,
+      command: launchCommand,
       logs: [],
       startedAt: now,
       lastActivityAt: now,
     };
     this.items.set(args.targetId, entry);
 
-    const proc = spawn(args.command, {
+    const proc = spawn(launchCommand, {
       cwd: args.cwd,
       shell: true,
       detached: process.platform !== 'win32',
-      env: { ...process.env, PORT: String(freePort), FORCE_COLOR: '0' },
+      env: { ...process.env, PORT: String(freePort), VITE_PORT: String(freePort), FORCE_COLOR: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     entry.proc = proc;
@@ -248,7 +301,15 @@ export class PreviewManager {
           if (m) {
             urlDetected = true;
             const detectedPort = Number(m[1]) || freePort;
-            void this.attachUrl(entry, detectedPort);
+            const upstreamHost = preOccupied.has(detectedPort) ? firstNonLoopbackIpv4() ?? '127.0.0.1' : '127.0.0.1';
+            void this.attachUrl(entry, detectedPort, upstreamHost);
+          }
+        } else if (entry.targetPort && preOccupied.has(entry.targetPort)) {
+          // If the child later prints a Network IPv4 URL for its wildcard-bound port, prefer that exact IPv4 over 127.0.0.1.
+          const netMatch = line.match(NETWORK_URL_RE);
+          if (netMatch && Number(netMatch[2]) === entry.targetPort && netMatch[1] !== '127.0.0.1' && netMatch[1] !== '0.0.0.0') {
+            entry.targetHost = netMatch[1];
+            entry.localUrl = `http://${netMatch[1]}:${entry.targetPort}`;
           }
         }
       }
@@ -280,10 +341,11 @@ export class PreviewManager {
     return this.snapshot(entry);
   }
 
-  private async attachUrl(entry: ActivePreview, port: number): Promise<void> {
+  private async attachUrl(entry: ActivePreview, port: number, initialHost = '127.0.0.1'): Promise<void> {
     if (entry.state === 'stopped' || entry.state === 'failed') return;
     entry.targetPort = port;
-    entry.localUrl = `http://localhost:${port}`;
+    entry.targetHost = initialHost;
+    entry.localUrl = `http://${initialHost === '127.0.0.1' ? 'localhost' : initialHost}:${port}`;
     const team = await this.opts.isTeam().catch(() => false);
     if (!team) {
       entry.url = entry.localUrl;
@@ -298,13 +360,18 @@ export class PreviewManager {
       }
       const proxy = http.createServer((req, res) => {
         entry.lastActivityAt = Date.now();
+        const upstreamHost = entry.targetHost || '127.0.0.1';
+        const fwdHeaders: http.IncomingHttpHeaders = { ...req.headers, host: `${upstreamHost}:${port}` };
+        if (fwdHeaders.origin) {
+          fwdHeaders.origin = `http://${upstreamHost}:${port}`;
+        }
         const proxyReq = http.request(
           {
-            hostname: '127.0.0.1',
+            hostname: upstreamHost,
             port,
             path: req.url || '/',
             method: req.method,
-            headers: { ...req.headers, host: `127.0.0.1:${port}` },
+            headers: fwdHeaders,
           },
           (proxyRes) => {
             res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
@@ -321,11 +388,13 @@ export class PreviewManager {
       // Forward WebSockets (for Vite HMR / game room sockets)
       proxy.on('upgrade', (req, clientSocket, head) => {
         entry.lastActivityAt = Date.now();
-        const upstream = net.connect(port, '127.0.0.1', () => {
+        const upstreamHost = entry.targetHost || '127.0.0.1';
+        const upstream = net.connect(port, upstreamHost, () => {
           const reqLines = [`${req.method || 'GET'} ${req.url || '/'} HTTP/${req.httpVersion}`];
           for (let i = 0; i < req.rawHeaders.length; i += 2) {
             const k = req.rawHeaders[i];
-            const v = k.toLowerCase() === 'host' ? `127.0.0.1:${port}` : req.rawHeaders[i + 1];
+            const low = k.toLowerCase();
+            const v = low === 'host' ? `${upstreamHost}:${port}` : low === 'origin' ? `http://${upstreamHost}:${port}` : req.rawHeaders[i + 1];
             reqLines.push(`${k}: ${v}`);
           }
           upstream.write(`${reqLines.join('\r\n')}\r\n\r\n`);

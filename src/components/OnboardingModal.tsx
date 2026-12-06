@@ -261,19 +261,19 @@ export const ProviderRow: React.FC<{
                         Open{' '}
                         <a href={claudeLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 font-medium">
                           Claude sign-in page
-                        </a>{' '}
-                        to finish signing in.
+                        </a>
+                        , approve access, and paste the authorization code below.
                       </div>
                     </div>
                   )}
                   {claudeLogin?.state === 'failed' && <div className="text-[12px] text-secondary">{claudeLogin.error}</div>}
                   <div className="flex gap-2">
                     <input
-                      type="password"
+                      type={claudeLogin?.state === 'waiting' ? 'text' : 'password'}
                       autoComplete="off"
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
-                      placeholder="Or paste token from claude setup-token"
+                      placeholder={claudeLogin?.state === 'waiting' ? 'Paste authorization code here' : 'Or paste token from claude setup-token'}
                       className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
                     />
                     <button
@@ -284,14 +284,17 @@ export const ProviderRow: React.FC<{
                         setBusy(true);
                         setError(null);
                         try {
-                          if (claudeLogin?.accountId) {
-                            await post(`/api/ai-accounts/${claudeLogin.accountId}/token`, { secret: secret.trim() });
+                          const val = secret.trim();
+                          if (claudeLogin?.accountId && claudeLogin.state === 'waiting' && !/^sk-ant-oat/i.test(val)) {
+                            await post(`/api/ai-accounts/${claudeLogin.accountId}/claude-code`, { code: val });
+                          } else if (claudeLogin?.accountId) {
+                            await post(`/api/ai-accounts/${claudeLogin.accountId}/token`, { secret: val });
                           } else {
                             await post('/api/ai-accounts', {
                               provider: 'claude',
                               kind: 'claude-token',
                               label: accountLabel.trim() || undefined,
-                              secret: secret.trim(),
+                              secret: val,
                               personal: false,
                             });
                           }
@@ -307,7 +310,7 @@ export const ProviderRow: React.FC<{
                       }}
                       className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
                     >
-                      Save token
+                      {claudeLogin?.state === 'waiting' ? 'Submit code' : 'Save token'}
                     </button>
                   </div>
                 </>
