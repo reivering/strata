@@ -36,6 +36,7 @@ Strata puts all of it in one workspace that shares a single source of truth:
 - **Sketch together.** Teammates and models drop notes, wireframes and files on a live Canvas with presence cursors.
 - **Finalize once.** One click turns the Canvas into product docs, an architecture map and a milestone task board.
 - **Build with agents.** Dispatch any task to Claude, Codex or Gemini. Each runs in its own git worktree, asks you questions inline and opens a pull request you can merge from the board.
+  Note: task agents run install and test commands directly on the Strata host, which is the same trust level as Preview and running these CLIs on your own computer.
 - **Keep files where they live.** Two-way mirror with a Google Drive, OneDrive or SharePoint folder, through the desktop apps you already have.
 - **Work as a team.** Invite people with one-time links. Share from your laptop over Wi-Fi, Tailscale or a public link, or deploy to your own server with HTTPS.
 

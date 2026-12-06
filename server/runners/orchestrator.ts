@@ -354,7 +354,8 @@ export class Orchestrator {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli'), '--effort', effort];
     if (req.mode === 'task') {
-      args.push('--permission-mode', 'acceptEdits');
+      // Task runs execute inside the task's isolated worktree so agents can install dependencies and run tests.
+      args.push('--permission-mode', 'bypassPermissions');
     } else {
       // Never use `--permission-mode plan` for chat/canvas/humans/comments — it makes Claude refuse actions and write plan files!
       // Instead disable local filesystem tools so chat runs stay read-only while freely emitting ```strata-action blocks.
@@ -381,7 +382,16 @@ export class Orchestrator {
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const codexEffort = effort === 'max' ? 'xhigh' : effort;
-    const args = ['exec', '--json', '--skip-git-repo-check', '-s', req.mode === 'task' ? 'workspace-write' : 'read-only', '-c', `model_reasoning_effort=${codexEffort}`];
+    const sandboxMode =
+      req.mode === 'task'
+        ? process.platform === 'win32'
+          ? 'danger-full-access'
+          : 'workspace-write'
+        : 'read-only';
+    const args = ['exec', '--json', '--skip-git-repo-check', '-s', sandboxMode, '-c', `model_reasoning_effort=${codexEffort}`];
+    if (req.mode === 'task' && sandboxMode === 'workspace-write') {
+      args.push('-c', 'sandbox_workspace_write.network_access=true');
+    }
     const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
