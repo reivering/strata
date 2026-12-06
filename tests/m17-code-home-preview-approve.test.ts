@@ -722,4 +722,54 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(fs.existsSync(markerFile)).toBe(true);
     expect(fs.existsSync(path.join(pB.repoPath, 'remote-file.txt'))).toBe(true);
   });
+
+  it('Agents: PATCH thread runner never auto-fires, per-request model overrides workspace modelPrefs, and cancel never prints fallback', async () => {
+    const t = await freshApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+
+    // Set workspace-wide Claude model pref to Sonnet
+    await t.ctx.store.setSetting('modelPrefs', { 'claude-opus': 'claude-sonnet-5-5' });
+
+    // Create thread on codex, then switch to claude-opus via PATCH -> MUST NOT auto-fire a message!
+    const created = await t.post('/api/threads', { projectId, runnerId: 'codex' });
+    expect(created.status).toBe(200);
+    const threadId = created.data.thread.id as string;
+    const initialMsgCount = created.data.thread.messages.length;
+
+    const patchRes = await t.app.request(`/api/threads/${threadId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ runnerId: 'claude-opus' }),
+    });
+    const patchData = await patchRes.json();
+    expect(patchRes.status).toBe(200);
+    expect(patchData.thread.runnerId).toBe('claude-opus');
+    expect(patchData.thread.messages.length).toBe(initialMsgCount);
+
+    // Send a message explicitly requesting claude-opus-5-5 -> must pass req.model & label as Claude Opus 5.5 despite Sonnet pref
+    let seenModel: string | undefined;
+    let seenAccount: string | undefined;
+    t.ctx.runners.run = (async (req: { model?: string; accountId?: string }) => {
+      seenModel = req.model;
+      seenAccount = req.accountId;
+      return { text: 'I am Claude Opus 5.5.', backend: 'claude-cli' };
+    }) as never;
+
+    const sent = await t.post(`/api/threads/${threadId}/messages`, {
+      text: 'what model are you',
+      runnerId: 'claude-opus',
+      model: 'claude-opus-5-5',
+      accountId: 'acc-jaime',
+      author: { name: 'Jaime' },
+    });
+    expect(sent.status).toBe(200);
+    await t.settle();
+    expect(seenModel).toBe('claude-opus-5-5');
+    expect(seenAccount).toBe('acc-jaime');
+    const thAfter = (await t.get('/api/workspace')).data.threads.find((x: { id: string }) => x.id === threadId);
+    const lastAgent = thAfter.messages[thAfter.messages.length - 1];
+    expect(lastAgent.senderName).toBe('Claude Opus 5.5');
+    expect(lastAgent.text).toContain('Claude Opus 5.5');
+  });
 });

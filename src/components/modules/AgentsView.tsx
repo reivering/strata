@@ -1,4 +1,5 @@
-import { ModelMenu } from '../ModelMenu';
+import { ModelMenu, selectedModelFor } from '../ModelMenu';
+import { modelLabel } from '../../lib/models';
 import { MessageAttachments } from '../ChatAttachments';
 import { DiffDrawer } from '../DiffDrawer';
 import { PreviewPanel } from '../PreviewPanel';
@@ -34,6 +35,8 @@ interface AgentChatPaneProps {
   compact?: boolean;
   onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
+  onHandoffThread?: (threadId: string, runnerId: AgentModelId) => void;
+  onCancelMessage?: (threadId: string, messageId: string) => Promise<void>;
   onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
@@ -46,6 +49,8 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   compact = false,
   onSendMessage,
   onChangeThreadRunner,
+  onHandoffThread,
+  onCancelMessage,
   onAnswerQuestion,
   onNavigate,
 }) => {
@@ -53,9 +58,30 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
   const [dispatchMode, setDispatchMode] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const handleStopMessage = async (messageId: string) => {
+    if (stoppingIds[messageId]) return;
+    setStoppingIds((prev) => ({ ...prev, [messageId]: true }));
+    try {
+      if (onCancelMessage) {
+        await onCancelMessage(thread.id, messageId);
+      } else {
+        await post(`/api/threads/${encodeURIComponent(thread.id)}/cancel`, { messageId });
+      }
+    } finally {
+      setStoppingIds((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+    }
+  };
+
   const currentRunner = runners[thread.runnerId] || runners['claude-opus'];
+  const currentModelId = selectedModelFor(thread.runnerId);
+  const currentModelName = currentModelId ? modelLabel(currentModelId) : currentRunner.name;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -155,13 +181,12 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                     <div className="mt-2">
                       <button
                         type="button"
-                        onClick={() =>
-                          void post(`/api/threads/${encodeURIComponent(thread.id)}/cancel`, { messageId: msg.id }).catch(() => undefined)
-                        }
-                        className="h-6 px-2.5 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        disabled={!!stoppingIds[msg.id]}
+                        onClick={() => void handleStopMessage(msg.id)}
+                        className="h-6 px-2.5 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Square className="w-2.5 h-2.5 fill-current" />
-                        <span>Stop</span>
+                        <span>{stoppingIds[msg.id] ? 'Stopping...' : 'Stop'}</span>
                       </button>
                     </div>
                   )}
@@ -214,7 +239,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                       </span>
                     ) : (
                       <button
-                        onClick={() => onChangeThreadRunner(thread.id, 'codex')}
+                        onClick={() => (onHandoffThread ?? onChangeThreadRunner)(thread.id, 'codex')}
                         className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -247,7 +272,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
               }
             }}
             rows={2}
-            placeholder={`Message ${currentRunner.name} with full project context...`}
+            placeholder={`Message ${currentModelName} with full project context...`}
             className="w-full bg-transparent text-[13.5px] text-primary placeholder:text-muted outline-none resize-none leading-relaxed"
           />
 
@@ -302,6 +327,8 @@ interface AgentsViewProps {
   members?: Record<string, Member>;
   onSendMessage: (threadId: string, text: string, runnerId: AgentModelId, dispatchTask: boolean) => void;
   onChangeThreadRunner: (threadId: string, runnerId: AgentModelId) => void;
+  onHandoffThread?: (threadId: string, runnerId: AgentModelId) => void;
+  onCancelMessage?: (threadId: string, messageId: string) => Promise<void>;
   onAnswerQuestion: (threadId: string, messageId: string, answer: { optionId?: string; text?: string }) => void;
   onNavigate: (mod: ModuleId, itemId?: string) => void;
 }
@@ -316,6 +343,8 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
   members,
   onSendMessage,
   onChangeThreadRunner,
+  onHandoffThread,
+  onCancelMessage,
   onAnswerQuestion,
   onNavigate,
 }) => {
@@ -373,6 +402,8 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
           members={members}
           onSendMessage={onSendMessage}
           onChangeThreadRunner={onChangeThreadRunner}
+          onHandoffThread={onHandoffThread}
+          onCancelMessage={onCancelMessage}
           onAnswerQuestion={onAnswerQuestion}
           onNavigate={onNavigate}
         />

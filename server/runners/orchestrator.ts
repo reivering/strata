@@ -26,6 +26,8 @@ export interface RunRequest {
   accountId?: string;
   /** Optional reasoning effort override; falls back to the provider's saved preference. */
   reasoning?: ReasoningEffort;
+  /** Optional explicit model ID picked by this user in the UI; overrides workspace-wide modelPrefs. */
+  model?: string;
 }
 
 /** One way to reach a provider: a stored account or the machine's default sign-in. */
@@ -175,8 +177,9 @@ export class Orchestrator {
     return out.length ? out : [{ backend: 'local' }];
   }
 
-  /** The picked model wins, then the env override, then the built-in default. Empty means the CLI default. */
-  private async model(id: AgentModelId, kind: 'cli' | 'api') {
+  /** An explicit per-request model wins, then the workspace pref, then env override, then built-in default. */
+  private async model(id: AgentModelId, kind: 'cli' | 'api', override?: string) {
+    if (override?.trim()) return override.trim();
     if (id !== 'fable') {
       const picked = (await this.prefs())[id];
       if (picked) return picked;
@@ -298,16 +301,18 @@ export class Orchestrator {
     const attempts = await this.attempts(req.runnerId, req.memberId, req.accountId);
     let text = '';
     const push = (d: string) => {
+      if (req.signal?.aborted) return;
       text += d;
       req.onDelta?.(d);
     };
     let lastError = '';
     for (let i = 0; i < attempts.length; i++) {
-      if (req.signal?.aborted) return { text, backend: attempts[i].backend, error: 'Cancelled' };
+      if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: attempts[i].backend, error: 'Cancelled' };
       const at = attempts[i];
       let error: string | undefined;
       try {
         const res = await this.dispatch(at, req, fullPrompt, push);
+        if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: at.backend, error: 'Cancelled' };
         if (res.error && !text && !res.final) error = res.error;
         else {
           if (res.final && !text) push(res.final);
@@ -321,6 +326,7 @@ export class Orchestrator {
           };
         }
       } catch (e) {
+        if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: at.backend, error: 'Cancelled' };
         error = (e as Error).message;
       }
       lastError = error ?? 'failed';
@@ -328,9 +334,10 @@ export class Orchestrator {
       if (QUOTA_RE.test(lastError) && at.backend !== 'local') await this.accounts?.markLimited(at.accountId, provider, limitEnds(lastError));
       if (text || !QUOTA_RE.test(lastError)) break;
     }
+    if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: 'local', error: 'Cancelled' };
     // Never leave the user without an answer: fall back to the local runner.
     const fallback = this.local(req);
-    const note = `${RUNNERS[req.runnerId]?.name ?? 'Agent'} could not be reached (${lastError.slice(0, 160)}). Local fallback answer:\n\n`;
+    const note = `${req.model ? modelLabel(req.model) : (RUNNERS[req.runnerId]?.name ?? 'Agent')} could not be reached (${lastError.slice(0, 160)}). Local fallback answer:\n\n`;
     if (!text) push(note + fallback);
     return { text: tidyCopy(text.trim()), backend: 'local', simulated: true, error: lastError };
   }
@@ -367,7 +374,7 @@ export class Orchestrator {
 
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
-    const model = await this.model(req.runnerId, 'cli');
+    const model = await this.model(req.runnerId, 'cli', req.model);
     const runOnce = async (taskModeFlag: 'auto' | 'bypassPermissions') => {
       const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--effort', effort];
       if (req.mode === 'task') {
@@ -435,7 +442,7 @@ export class Orchestrator {
     } else {
       args.push('-s', 'read-only');
     }
-    const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
+    const model = req.model?.trim() || (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
     args.push('-');
@@ -458,7 +465,7 @@ export class Orchestrator {
   }
 
   private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void) {
-    const geminiModel = (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
+    const geminiModel = req.model?.trim() || (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
     const args = [...(geminiModel ? ['-m', geminiModel] : [])];
     let permissionNotice: string | undefined;
     if (req.mode === 'task') {
@@ -479,7 +486,7 @@ export class Orchestrator {
       signal: req.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key ?? '', 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: await this.model(req.runnerId, 'api'),
+        model: await this.model(req.runnerId, 'api', req.model),
         max_tokens: budget ? budget + 4096 : 4096,
         ...(budget ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
         stream: true,
@@ -507,7 +514,7 @@ export class Orchestrator {
       signal: req.signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: await this.model(req.runnerId, 'api'),
+        model: await this.model(req.runnerId, 'api', req.model),
         reasoning: { effort: effort === 'max' ? 'high' : effort },
         instructions: req.system,
         input: req.prompt,
@@ -528,7 +535,7 @@ export class Orchestrator {
 
   private async geminiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
     const key = keyOverride ?? (await this.auth.apiKey('gemini'));
-    const model = await this.model(req.runnerId, 'api');
+    const model = await this.model(req.runnerId, 'api', req.model);
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const thinkingBudget = effort === 'max' ? 16384 : effort === 'high' ? 8192 : effort === 'medium' ? 2048 : 0;
     const res = await this.fetchFn(

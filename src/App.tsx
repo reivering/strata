@@ -47,7 +47,7 @@ import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, NEW_CANVAS_EVENT, type FinalizeApi } from './components/modules/CanvasView';
 import { uploadChatFiles } from './components/ChatAttachments';
-import { selectedAccountFor } from './components/ModelMenu';
+import { selectedAccountFor, selectedModelFor } from './components/ModelMenu';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { HumansView } from './components/modules/HumansView';
 import { ContextView } from './components/modules/ContextView';
@@ -827,6 +827,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       post<{ taskId?: string } & WithChanges>(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
         text,
         runnerId,
+        model: selectedModelFor(runnerId),
+        accountId: selectedAccountFor(runnerId),
         dispatch: dispatchTask,
         author,
       })
@@ -834,9 +836,20 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (res?.taskId) showNotice(`Dispatched ${runners[runnerId]?.name ?? 'agent'} on ${res.taskId}`);
   };
 
+  /** Switch the model/provider for the next message without triggering an automatic run. */
   const handleChangeThreadRunner = async (threadId: string, runnerId: AgentModelId) => {
+    await call(() => api<WithChanges>(`/api/threads/${encodeURIComponent(threadId)}`, { method: 'PATCH', json: { runnerId } }));
+  };
+
+  /** Explicit quota handoff: switches runner and asks the new runner to continue where the limited one stopped. */
+  const handleHandoffThread = async (threadId: string, runnerId: AgentModelId) => {
     const res = await call(() => post<WithChanges>(`/api/threads/${encodeURIComponent(threadId)}/handoff`, { runnerId }));
     if (res) showNotice(`Handed the thread to ${runners[runnerId]?.name ?? runnerId}`);
+  };
+
+  const handleCancelThreadMessage = async (threadId: string, messageId: string) => {
+    const res = await call(() => post<WithChanges>(`/api/threads/${encodeURIComponent(threadId)}/cancel`, { messageId }));
+    if (res) showNotice('Stopped agent run');
   };
 
   const handleAnswerQuestion = async (threadId: string, messageId: string, answer: string | { optionId?: string; text?: string }) => {
@@ -845,7 +858,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   };
 
   const handleCreateThread = async () => {
-    const res = await call(() => post<{ thread: { id: string } } & WithChanges>('/api/threads', { projectId, runnerId: 'codex' }));
+    const defaultRunner = activeDrawerThread?.runnerId ?? 'codex';
+    const res = await call(() => post<{ thread: { id: string } } & WithChanges>('/api/threads', { projectId, runnerId: defaultRunner }));
     if (res) setActiveThreadId(res.thread.id);
   };
 
@@ -1010,7 +1024,12 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       return;
     }
     const res = await call(() =>
-      post<{ threadId: string } & WithChanges>(`/api/tasks/${encodeURIComponent(task.id)}/dispatch`, { runnerId, author })
+      post<{ threadId: string } & WithChanges>(`/api/tasks/${encodeURIComponent(task.id)}/dispatch`, {
+        runnerId,
+        model: selectedModelFor(runnerId),
+        accountId: selectedAccountFor(runnerId),
+        author,
+      })
     );
     if (res) {
       setActiveThreadId(res.threadId);
@@ -1290,6 +1309,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 members={members}
                 onSendMessage={handleSendMessage}
                 onChangeThreadRunner={handleChangeThreadRunner}
+                onHandoffThread={handleHandoffThread}
+                onCancelMessage={handleCancelThreadMessage}
                 onAnswerQuestion={handleAnswerQuestion}
                 onNavigate={navigate}
               />
@@ -1413,6 +1434,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                   compact
                   onSendMessage={handleSendMessage}
                   onChangeThreadRunner={handleChangeThreadRunner}
+                  onHandoffThread={handleHandoffThread}
+                  onCancelMessage={handleCancelThreadMessage}
                   onAnswerQuestion={handleAnswerQuestion}
                   onNavigate={navigate}
                 />

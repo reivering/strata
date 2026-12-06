@@ -44,6 +44,20 @@ export function setSelectedAccountFor(runnerId: AgentModelId, accountId: string 
   window.dispatchEvent(new Event(ACCOUNTS_EVENT));
 }
 
+/** Read this user's own picked model ID for a provider (prevents teammates' picks from clobbering yours). */
+export function selectedModelFor(runnerId: AgentModelId): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const v = localStorage.getItem(`strata.aiModel.${providerKeyOf(runnerId)}`);
+  return v || undefined;
+}
+
+export function setSelectedModelFor(runnerId: AgentModelId, model: string | undefined) {
+  if (typeof window === 'undefined') return;
+  const key = `strata.aiModel.${providerKeyOf(runnerId)}`;
+  if (model) localStorage.setItem(key, model);
+  else localStorage.removeItem(key);
+}
+
 async function loadAccounts(): Promise<{ accounts: AiAccountSummary[]; me: string }> {
   try {
     const res = await api<{ accounts: AiAccountSummary[]; me: string }>('/api/ai-accounts');
@@ -96,6 +110,11 @@ export function ModelMenu({
     codex: selectedAccountFor('codex'),
     gemini: selectedAccountFor('gemini'),
   }));
+  const [pickedModels, setPickedModels] = useState<Record<string, string | undefined>>(() => ({
+    claude: selectedModelFor('claude-opus'),
+    codex: selectedModelFor('codex'),
+    gemini: selectedModelFor('gemini'),
+  }));
   const [focus, setFocus] = useState<AgentModelId>(providerRunner(value));
   const [custom, setCustom] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +132,11 @@ export function ModelMenu({
         claude: selectedAccountFor('claude-opus'),
         codex: selectedAccountFor('codex'),
         gemini: selectedAccountFor('gemini'),
+      });
+      setPickedModels({
+        claude: selectedModelFor('claude-opus'),
+        codex: selectedModelFor('codex'),
+        gemini: selectedModelFor('gemini'),
       });
       void loadAccounts().then((r) => {
         setAccounts(r.accounts);
@@ -185,27 +209,26 @@ export function ModelMenu({
 
   const pick = async (runnerId: AgentModelId, model: string) => {
     setError(null);
-    const current = providers.find((p) => p.runnerId === runnerId);
-    if (current && current.selected !== model) {
-      try {
-        const res = await fetch('/api/models', {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ runnerId, model }),
-        });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save the model');
-        const { runners: list } = (await res.json()) as { runners: AgentRunnerStatus[] };
-        window.dispatchEvent(new CustomEvent(RUNNERS_EVENT, { detail: list }));
-      } catch (e) {
-        // Offline preview: keep the choice for this session only.
-        if (!(e instanceof TypeError)) {
-          setError((e as Error).message);
-          return;
-        }
+    setSelectedModelFor(runnerId, model);
+    setPickedModels((prev) => ({ ...prev, [providerKeyOf(runnerId)]: model }));
+    try {
+      const res = await fetch('/api/models', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ runnerId, model }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save the model');
+      const { runners: list } = (await res.json()) as { runners: AgentRunnerStatus[] };
+      window.dispatchEvent(new CustomEvent(RUNNERS_EVENT, { detail: list }));
+    } catch (e) {
+      // Offline preview: keep the choice for this session only.
+      if (!(e instanceof TypeError)) {
+        setError((e as Error).message);
+        return;
       }
-      cached = providers.map((p) => (p.runnerId === runnerId ? { ...p, selected: model } : p));
-      setProviders(cached);
     }
+    cached = providers.map((p) => (p.runnerId === runnerId ? { ...p, selected: model } : p));
+    setProviders(cached);
     onChange(runnerId);
     setOpen(false);
     setCustom('');
@@ -232,9 +255,10 @@ export function ModelMenu({
     setProviders(cached);
   };
 
-  const label = runner?.name ?? modelLabel(catalogFor(value).defaultModel);
-  const currentReasoning = runner?.reasoning ?? providers.find((p) => p.runnerId === providerRunner(value))?.reasoning ?? 'medium';
   const activeProvKey = providerKeyOf(value);
+  const pickedModelId = pickedModels[activeProvKey];
+  const label = pickedModelId ? modelLabel(pickedModelId) : (runner?.name ?? modelLabel(catalogFor(value).defaultModel));
+  const currentReasoning = runner?.reasoning ?? providers.find((p) => p.runnerId === providerRunner(value))?.reasoning ?? 'medium';
   const activeAccountId = pickedAccounts[activeProvKey];
   const activeAccountLabel =
     activeAccountId === 'machine'
@@ -301,7 +325,8 @@ export function ModelMenu({
               </div>
               <div className="max-h-[240px] overflow-y-auto space-y-0.5">
                 {provider.models.map((m: ModelOption) => {
-                  const active = providerRunner(value) === provider.runnerId && provider.selected === m.id;
+                  const chosenForFocus = pickedModels[providerKeyOf(provider.runnerId)] ?? provider.selected;
+                  const active = providerRunner(value) === provider.runnerId && chosenForFocus === m.id;
                   return (
                     <button
                       key={m.id}

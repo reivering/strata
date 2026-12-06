@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { RUNNERS } from '../../src/data/mockData';
+import { modelLabel } from '../../src/lib/models';
 import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, InboxItem, InboxPrefs, Project, ReasoningEffort, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
@@ -105,6 +106,8 @@ type ReplyOpts = {
   threadId: string;
   messageId: string;
   runner: AgentModelId;
+  model?: string;
+  accountId?: string;
   reasoning?: ReasoningEffort;
   prompt: string;
   mode: 'chat' | 'task';
@@ -130,6 +133,8 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     try {
     const res = await ctx.runners.run({
       runnerId: opts.runner,
+      model: opts.model,
+      accountId: opts.accountId,
       reasoning: opts.reasoning ?? thread.reasoning,
       signal: controller.signal,
       system,
@@ -138,11 +143,15 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       cwd: opts.mode === 'task' ? thread.worktreePath : undefined,
       memberId: opts.memberId,
       onDelta: (d) => {
+        if (controller.signal.aborted) return;
         text += d;
         if (Date.now() - last > 250) {
           last = Date.now();
           const snapshot = stripPendingActions(text);
-          pending = pending.then(() => patchMessage(ctx, opts.threadId, opts.messageId, { text: snapshot, streaming: true }));
+          pending = pending.then(() => {
+            if (controller.signal.aborted) return;
+            return patchMessage(ctx, opts.threadId, opts.messageId, { text: snapshot, streaming: true });
+          });
         }
       },
       fallback: () => localReply(thread, opts),
@@ -548,10 +557,35 @@ export function threadRoutes(ctx: AppContext) {
     return c.json({ thread, changes });
   });
 
+  /** Switch the selected runner/reasoning on a thread silently (without firing an agent run). */
+  app.patch('/threads/:threadId', async (c) => {
+    const body = z
+      .object({ runnerId: runnerId.optional(), reasoning: reasoningOpt })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid thread update' }, 400);
+    const thread = (await ctx.store.get('threads', c.req.param('threadId'))) as ThreadRow | undefined;
+    if (!thread) return c.json({ error: 'Thread not found' }, 404);
+    const next: ThreadRow = {
+      ...thread,
+      ...(body.data.runnerId ? { runnerId: body.data.runnerId } : {}),
+      ...(body.data.reasoning ? { reasoning: body.data.reasoning } : {}),
+    };
+    const changes = await commit(ctx, [upsert('threads', next)], c.req.header('x-strata-client'));
+    return c.json({ thread: next, changes });
+  });
+
   /** Send a message; optionally dispatch it as a new task in an isolated worktree. */
   app.post('/threads/:threadId/messages', async (c) => {
     const body = z
-      .object({ text: z.string().min(1).max(20_000), runnerId: runnerId.optional(), reasoning: reasoningOpt, dispatch: z.boolean().default(false), author })
+      .object({
+        text: z.string().min(1).max(20_000),
+        runnerId: runnerId.optional(),
+        model: z.string().trim().max(120).optional(),
+        accountId: z.string().trim().max(80).optional(),
+        reasoning: reasoningOpt,
+        dispatch: z.boolean().default(false),
+        author,
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid message' }, 400);
     let thread = (await ctx.store.get('threads', c.req.param('threadId'))) as ThreadRow | undefined;
@@ -605,7 +639,7 @@ export function threadRoutes(ctx: AppContext) {
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: (await ctx.runners.runner(runner)).name,
+      senderName: body.data.model ? modelLabel(body.data.model) : (await ctx.runners.runner(runner)).name,
       runnerId: runner,
       timestamp: 'Just now',
       text: '',
@@ -618,6 +652,8 @@ export function threadRoutes(ctx: AppContext) {
       threadId: thread.id,
       messageId: agent.id,
       runner,
+      model: body.data.model,
+      accountId: body.data.accountId,
       reasoning,
       memberId: me,
       mode: effectiveTaskId && thread.worktreePath ? 'task' : 'chat',
@@ -695,7 +731,15 @@ export function threadRoutes(ctx: AppContext) {
 
   /** Dispatch a board task to an agent: isolated worktree, linked thread, streaming run. */
   app.post('/tasks/:taskId/dispatch', async (c) => {
-    const body = z.object({ runnerId: runnerId.default('codex'), reasoning: reasoningOpt, author }).safeParse(await c.req.json().catch(() => ({})));
+    const body = z
+      .object({
+        runnerId: runnerId.default('codex'),
+        model: z.string().trim().max(120).optional(),
+        accountId: z.string().trim().max(80).optional(),
+        reasoning: reasoningOpt,
+        author,
+      })
+      .safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: 'Invalid request' }, 400);
     const task = (await ctx.store.get('tasks', c.req.param('taskId'))) as TaskItem | undefined;
     if (!task) return c.json({ error: 'Task not found' }, 404);
@@ -722,7 +766,7 @@ export function threadRoutes(ctx: AppContext) {
     const agent: ChatMessage = {
       id: uid('m'),
       role: 'agent',
-      senderName: (await ctx.runners.runner(runner)).name,
+      senderName: body.data.model ? modelLabel(body.data.model) : (await ctx.runners.runner(runner)).name,
       runnerId: runner,
       timestamp: 'Just now',
       text: `Started working on ${task.id}: "${task.title}". Reading linked Context and Blueprints now.`,
@@ -736,7 +780,10 @@ export function threadRoutes(ctx: AppContext) {
       threadId: thread.id,
       messageId: agent.id,
       runner,
+      model: body.data.model,
+      accountId: body.data.accountId,
       reasoning,
+      memberId: me,
       mode: 'task',
       taskId: task.id,
       prompt: `Task ${task.id}: ${task.title}\n\n${task.description}\n\nChecklist:\n${checklist || '- none'}\n\nLinked Context: ${task.linkedContextId ?? 'none'}. Linked Blueprint: ${task.linkedBlueprintId ?? 'none'}.`,
