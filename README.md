@@ -92,6 +92,7 @@ Each teammate can add personal accounts, owners can add shared team accounts, an
 - Drag and drop or paste images and files (PNG, SVG, PDF, TXT, MD, CSV, HTML) onto the board or into **Room chat**.
 - Link cards to show relationships, and click any connecting line to delete a link.
 - Open **Room chat** to talk with your team. Reply directly to specific messages, or tag `@ai`, `@claude`, `@codex` or `@gemini` to pull an AI into the conversation. AI-generated visuals render inline as drafts until you click **Save to Files**.
+- Figma shortcuts work: V move, H or hold Space to pan, scroll to pan, Ctrl/Cmd+scroll to zoom, +/- zoom, Shift+0/1/2 (100%, fit, selection), arrows nudge (Shift for 10), Ctrl/Cmd+C/X/V/D, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (undo and redo your own canvas edits), Delete, Esc, N and Shift+N (next, previous card), T (new note), C (comment), Ctrl/Cmd+/ (search).
 - Everyone connected to the same Strata workspace sees each other's cursors and edits live.
 
 When the canvas has your core ideas, click **Finalize design**. A 3-step wizard walks you through:
