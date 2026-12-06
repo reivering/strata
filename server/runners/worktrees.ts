@@ -248,6 +248,19 @@ function copyWorkingFiles(src: string, dest: string) {
   }
 }
 
+const repoLocks = new Map<string, Promise<unknown>>();
+
+function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = repoLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const done = () => {
+    if (repoLocks.get(key) === cleanup) repoLocks.delete(key);
+  };
+  const cleanup = next.then(done, done);
+  repoLocks.set(key, cleanup);
+  return next;
+}
+
 /**
  * Create (or reuse) an isolated git worktree for a dispatched task branched from the project's
  * real repository and current base branch. Never creates a throwaway scratch repo.
@@ -263,59 +276,62 @@ export async function ensureWorktree(opts: {
   githubDefaultBranch?: string;
   token?: string;
 }): Promise<Worktree> {
-  const { repoPath, created } = await ensureProjectRepo({
-    dataDir: opts.dataDir,
-    projectId: opts.projectId,
-    name: opts.projectName,
-    repoPath: opts.repoPath,
-    author: opts.author,
-  });
+  const lockKey = path.resolve(opts.repoPath || projectRepoDir(opts.dataDir, opts.projectId));
+  return withRepoLock(lockKey, async () => {
+    const { repoPath, created } = await ensureProjectRepo({
+      dataDir: opts.dataDir,
+      projectId: opts.projectId,
+      name: opts.projectName,
+      repoPath: opts.repoPath,
+      author: opts.author,
+    });
 
-  const remote = await hasRemote(repoPath);
-  if (remote) {
-    await fetchOrigin(repoPath, opts.token).catch(() => undefined);
-  }
-
-  const base = await baseBranch(repoPath, opts.githubDefaultBranch);
-  const branch = opts.branch || branchFor(opts.taskId);
-  const dir = path.join(opts.dataDir, 'worktrees', opts.projectId, opts.taskId.toLowerCase());
-
-  let migratedFrom: string | null = null;
-  if (fs.existsSync(path.join(dir, '.git'))) {
-    if (!isStandaloneGitRepo(dir)) {
-      await applyEnvFiles(opts.dataDir, opts.projectId, dir);
-      return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+    const remote = await hasRemote(repoPath);
+    if (remote) {
+      await fetchOrigin(repoPath, opts.token).catch(() => undefined);
     }
-    // Upgrade legacy pre-migration standalone scratch repo into a real linked worktree on the project repo without losing files.
-    migratedFrom = `${dir}.migrate-${Date.now()}`;
-    copyWorkingFiles(dir, migratedFrom);
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const branchExists = (await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoPath)).code === 0;
-  let startPoint = base;
-  if (remote) {
-    const hasOriginBase = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`], repoPath)).code === 0;
-    if (hasOriginBase) startPoint = `origin/${base}`;
-  }
+    const base = await baseBranch(repoPath, opts.githubDefaultBranch);
+    const branch = opts.branch || branchFor(opts.taskId);
+    const dir = path.join(opts.dataDir, 'worktrees', opts.projectId, opts.taskId.toLowerCase());
 
-  const args = branchExists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, startPoint];
-  const res = await git(args, repoPath);
-  if (res.code !== 0) {
+    let migratedFrom: string | null = null;
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      if (!isStandaloneGitRepo(dir)) {
+        await applyEnvFiles(opts.dataDir, opts.projectId, dir);
+        return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+      }
+      // Upgrade legacy pre-migration standalone scratch repo into a real linked worktree on the project repo without losing files.
+      migratedFrom = `${dir}.migrate-${Date.now()}`;
+      copyWorkingFiles(dir, migratedFrom);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const branchExists = (await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoPath)).code === 0;
+    let startPoint = base;
+    if (remote) {
+      const hasOriginBase = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`], repoPath)).code === 0;
+      if (hasOriginBase) startPoint = `origin/${base}`;
+    }
+
+    const args = branchExists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, startPoint];
+    const res = await git(args, repoPath);
+    if (res.code !== 0) {
+      if (migratedFrom && fs.existsSync(migratedFrom)) {
+        copyWorkingFiles(migratedFrom, dir);
+        fs.rmSync(migratedFrom, { recursive: true, force: true });
+      }
+      throw new Error(`git worktree add failed: ${res.stderr.trim().slice(0, 300)}`);
+    }
     if (migratedFrom && fs.existsSync(migratedFrom)) {
       copyWorkingFiles(migratedFrom, dir);
       fs.rmSync(migratedFrom, { recursive: true, force: true });
+      await commitWorktree({ dir, message: `Migrate task workspace (${opts.taskId})`, author: opts.author }).catch(() => undefined);
     }
-    throw new Error(`git worktree add failed: ${res.stderr.trim().slice(0, 300)}`);
-  }
-  if (migratedFrom && fs.existsSync(migratedFrom)) {
-    copyWorkingFiles(migratedFrom, dir);
-    fs.rmSync(migratedFrom, { recursive: true, force: true });
-    await commitWorktree({ dir, message: `Migrate task workspace (${opts.taskId})`, author: opts.author }).catch(() => undefined);
-  }
-  await applyEnvFiles(opts.dataDir, opts.projectId, dir);
-  return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+    await applyEnvFiles(opts.dataDir, opts.projectId, dir);
+    return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+  });
 }
 
 /** Files the agent changed in the worktree (staged, unstaged and untracked) or committed on its branch. */

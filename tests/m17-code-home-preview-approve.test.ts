@@ -928,4 +928,82 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(formatRelativeTime('2026-12-06T09:00:00.000Z', baseNow)).toBe('3h ago');
     expect(formatRelativeTime('2026-12-05T12:00:00.000Z', baseNow)).toBe('Yesterday');
   });
+
+  it('concurrent dispatches allocate distinct task IDs without overwriting, and Approve aborts & preserves worktree when final commit fails', async () => {
+    const t = await freshApp();
+    const proj = (await t.post('/api/projects', { name: 'RaceAndLockProj' })).data.project;
+
+    // 1. Concurrent dispatches from two separate threads on the same project
+    const th1 = (await t.post('/api/threads', { projectId: proj.id, runnerId: 'codex' })).data.thread;
+    const th2 = (await t.post('/api/threads', { projectId: proj.id, runnerId: 'codex' })).data.thread;
+    t.ctx.runners.run = (async (req: { cwd?: string; prompt: string }) => {
+      if (req.cwd) {
+        const fname = req.prompt.includes('First') ? 'first.txt' : 'second.txt';
+        fs.writeFileSync(path.join(req.cwd, fname), fname + '\n');
+      }
+      return { text: 'Done.', backend: 'codex-cli' };
+    }) as never;
+
+    const p1 = t.post(`/api/threads/${th1.id}/messages`, {
+      text: 'First concurrent task',
+      runnerId: 'codex',
+      dispatch: true,
+      author: { name: 'Nana' },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const p2 = t.post(`/api/threads/${th2.id}/messages`, {
+      text: 'Second concurrent task',
+      runnerId: 'codex',
+      dispatch: true,
+      author: { name: 'Nana' },
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r1.data.taskId).toBeTruthy();
+    expect(r2.data.taskId).toBeTruthy();
+    expect(r1.data.taskId).not.toBe(r2.data.taskId);
+    await t.settle();
+
+    const tasksNow = (await t.ctx.store.all('tasks')).filter((tk) => tk.projectId === proj.id);
+    expect(tasksNow.some((tk) => tk.id === r1.data.taskId && tk.title.includes('First'))).toBe(true);
+    expect(tasksNow.some((tk) => tk.id === r2.data.taskId && tk.title.includes('Second'))).toBe(true);
+
+    // 2. Approval with an uncommitted file + Git index.lock MUST fail (409), NOT mark Done, and preserve the worktree & uncommitted file!
+    const targetId = r1.data.taskId as string;
+    const targetThread = (await t.ctx.store.allInternal('threads')).find((x) => x.linkedTaskId === targetId)!;
+    const wtDir = targetThread.worktreePath as string;
+    expect(fs.existsSync(wtDir)).toBe(true);
+
+    // Add an extra uncommitted file AND place a real Git index.lock inside the worktree's gitdir
+    const extraFile = path.join(wtDir, 'extra-uncommitted.txt');
+    fs.writeFileSync(extraFile, 'do not lose me\n');
+    const gitdirLine = fs.readFileSync(path.join(wtDir, '.git'), 'utf8').trim();
+    const gitdir = gitdirLine.replace(/^gitdir:\s*/i, '').trim();
+    const lockFile = path.join(gitdir, 'index.lock');
+    fs.writeFileSync(lockFile, 'locked');
+
+    const blockedAp = await t.post(`/api/tasks/${targetId}/review`, {
+      action: 'approve',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(blockedAp.status).toBe(409);
+    expect(blockedAp.data.error).toMatch(/worktree preserved|commit/i);
+
+    // Task must NOT be Done, worktree + uncommitted file MUST still exist, and main must NOT have merged without it
+    const taskAfterBlocked = await t.ctx.store.get('tasks', targetId);
+    expect(taskAfterBlocked?.status).not.toBe('Done');
+    expect(fs.existsSync(extraFile)).toBe(true);
+    expect(fs.existsSync(path.join(proj.repoPath, 'first.txt'))).toBe(false);
+
+    // Removing the lock lets approval succeed cleanly and merge BOTH committed + trailing files into main!
+    fs.unlinkSync(lockFile);
+    const okAp = await t.post(`/api/tasks/${targetId}/review`, {
+      action: 'approve',
+      author: { name: 'Anan', memberId: 'anan' },
+    });
+    expect(okAp.status).toBe(200);
+    expect(fs.existsSync(path.join(proj.repoPath, 'first.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(proj.repoPath, 'extra-uncommitted.txt'))).toBe(true);
+  });
 });

@@ -517,12 +517,23 @@ async function defaultContextId(ctx: AppContext, thread: AgentThread): Promise<s
   return (await ctx.store.all('contextDocs')).find((d) => d.projectId === thread.projectId)?.id;
 }
 
+const reservedTaskSeq = new WeakMap<object, number>();
+let taskIdQueue: Promise<unknown> = Promise.resolve();
+
+/** Allocate a strictly unique sequential task ID even when concurrent dispatches race before saving. */
 async function nextTaskId(ctx: AppContext): Promise<string> {
-  const n = (await ctx.store.all('tasks')).reduce((max, t) => {
-    const m = t.id.match(/^T-(\d+)$/);
-    return m ? Math.max(max, Number(m[1])) : max;
-  }, 100);
-  return `T-${n + 1}`;
+  const run = taskIdQueue.then(async () => {
+    const dbMax = (await ctx.store.all('tasks')).reduce((max, t) => {
+      const m = t.id.match(/^T-(\d+)$/);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 100);
+    const prev = reservedTaskSeq.get(ctx.store) ?? 100;
+    const next = Math.max(dbMax, prev) + 1;
+    reservedTaskSeq.set(ctx.store, next);
+    return `T-${next}`;
+  });
+  taskIdQueue = run.catch(() => undefined);
+  return run;
 }
 
 /** Create the isolated worktree for a task from the project's real repository and record it on the thread. */

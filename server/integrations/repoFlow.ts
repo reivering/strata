@@ -396,9 +396,19 @@ export async function approveTaskMerge(
     if (wt) thread = { ...thread, worktreePath: wt.path, branch: wt.branch };
   }
 
-  // Ensure any trailing edits in the worktree are committed before merging
-  if (thread?.worktreePath) {
-    await commitWorktree({ dir: thread.worktreePath, message: `${task.title} (${task.id})`, author }).catch(() => undefined);
+  // Ensure any trailing edits in the worktree are committed before merging; abort and preserve the worktree if commit fails.
+  let committedTrailing = false;
+  if (thread?.worktreePath && fs.existsSync(thread.worktreePath)) {
+    try {
+      const cRes = await commitWorktree({ dir: thread.worktreePath, message: `${task.title} (${task.id})`, author });
+      committedTrailing = cRes.committed;
+    } catch (e) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Could not commit pending worktree changes before approval (worktree preserved): ${(e as Error).message}`,
+      };
+    }
   }
 
   const { repo, client, token } = project ? await githubForProject(ctx, project) : { repo: null, client: undefined, token: undefined };
@@ -407,6 +417,16 @@ export async function approveTaskMerge(
   if (repo && client && task.pr) {
     if (task.pr.merged) {
       return { ok: false, status: 409, error: 'Already merged' };
+    }
+    if (committedTrailing && thread?.worktreePath && task.branch) {
+      const pushed = await pushBranch({ dir: thread.worktreePath, branch: task.branch, token });
+      if (!pushed.ok) {
+        return {
+          ok: false,
+          status: 409,
+          error: `Committed trailing edits locally, but could not push ${task.branch} before merge (worktree preserved): ${pushed.error}`,
+        };
+      }
     }
     const res = await client.merge(repo.owner, repo.repo, task.pr.number);
     if (!res.merged) {
