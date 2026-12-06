@@ -517,7 +517,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent, node: CanvasNode) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, [data-selectable-text]')) return;
     e.stopPropagation();
 
     if (linkingFromId) {
@@ -770,7 +770,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               className="h-9 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[12px] text-primary transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4 text-secondary" strokeWidth={1.5} />
-              <span>Add note</span>
+              <span>Add card</span>
             </button>
 
             {nodes.length > 0 ? (
@@ -917,7 +917,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <div className="flex items-center justify-between text-[11px] text-muted">
                 <span>{authorLabel}</span>
                 <span className="flex items-center gap-1.5">
-                  <span className="capitalize">{node.kind === 'file' && node.fileMeta ? node.fileMeta.format.toUpperCase() : node.kind}</span>
+                  <span className="capitalize">
+                    {node.kind === 'file' && node.fileMeta ? node.fileMeta.format.toUpperCase() : node.kind === 'note' ? 'Card' : node.kind}
+                  </span>
                   <button
                     data-guide="card-delete"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -935,7 +937,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 </span>
               </div>
 
-              <div className="text-[13.5px] font-medium text-primary leading-snug">{node.title}</div>
+              <div
+                data-selectable-text
+                onClick={(e) => {
+                  if (!window.getSelection()?.toString()) {
+                    e.stopPropagation();
+                    setSelectedId(node.id);
+                  }
+                }}
+                className="text-[13.5px] font-medium text-primary leading-snug select-text cursor-text"
+              >
+                {node.title}
+              </div>
 
               {node.status === 'generating' && node.kind !== 'note' && (
                 <GeneratingPreview label={`Drafting ${node.kind === 'file' ? 'file' : node.kind}`} />
@@ -979,8 +992,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <FileCardPreview meta={node.fileMeta} assetUrl={node.assetUrl} onSave={() => onSaveCardToFiles(node)} />
               )}
 
-              <p className="text-[12px] text-secondary leading-relaxed line-clamp-3">
-                {node.status === 'generating' && node.kind === 'note' ? 'Drafting note' : node.note}
+              <p
+                data-selectable-text
+                onClick={(e) => {
+                  if (!window.getSelection()?.toString()) {
+                    e.stopPropagation();
+                    setSelectedId(node.id);
+                  }
+                }}
+                className="text-[12px] text-secondary leading-relaxed line-clamp-3 select-text cursor-text"
+              >
+                {node.status === 'generating' && node.kind === 'note' ? 'Drafting card' : node.note}
               </p>
 
               <div className="flex items-center justify-between pt-2 border-t border-hairline text-[12px] text-muted">
@@ -1544,7 +1566,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-[400px] rounded-[12px] bg-elevated border border-strong p-5 space-y-4"
           >
-            <div className="text-[15px] font-medium text-primary">Add note to canvas</div>
+            <div className="text-[15px] font-medium text-primary">Add card to canvas</div>
             <input
               autoFocus
               value={newCardTitle}
@@ -1571,7 +1593,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 type="submit"
                 className="h-8 px-3.5 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer"
               >
-                Add note
+                Add card
               </button>
             </div>
           </form>

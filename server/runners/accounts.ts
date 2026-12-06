@@ -123,6 +123,12 @@ export class AccountPool {
     return next.length !== list.length;
   }
 
+  async setSecret(id: string, secret: string): Promise<void> {
+    const clean = secret.trim();
+    if (!clean) return;
+    await this.write((await this.all()).map((a) => (a.id === id ? { ...a, secret: clean, limitedUntil: undefined } : a)));
+  }
+
   async markLimited(accountId: string | undefined, provider: Provider, until: number) {
     if (!accountId) {
       this.defaultLimit.set(provider, until);

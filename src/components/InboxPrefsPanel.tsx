@@ -58,11 +58,20 @@ export function InboxPrefsPanel({ isTeam }: { isTeam: boolean }) {
   const save = async (patch: Partial<InboxPrefs>) => {
     setError(null);
     setSaved(false);
+    const prev = prefs;
+    if (prev) {
+      setPrefs({
+        ...prev,
+        ...(patch.askBeforeResume ? { askBeforeResume: patch.askBeforeResume } : {}),
+        ...(patch.autoAnswer ? { autoAnswer: { ...prev.autoAnswer, ...patch.autoAnswer } } : {}),
+      });
+    }
     try {
       const r = await inboxApi.setPrefs(patch);
       setPrefs(r.prefs);
       setSaved(true);
     } catch (e) {
+      if (prev) setPrefs(prev);
       setError(errText(e));
     }
   };
@@ -100,7 +109,11 @@ export function InboxPrefsPanel({ isTeam }: { isTeam: boolean }) {
 
   return (
     <div className="space-y-7">
-      {error && <p className="text-[12.5px] text-primary border-l-2 border-strong pl-2.5">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[12.5px] font-medium text-red-400 bg-red-500/10 border border-red-500/40 rounded-[8px] px-3 py-2">
+          {error}
+        </p>
+      )}
 
       <Section
         title="When someone answers your agent"

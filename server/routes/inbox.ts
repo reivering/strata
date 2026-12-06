@@ -388,16 +388,18 @@ export function inboxRoutes(ctx: AppContext) {
         askBeforeResume: z.enum(['team', 'always', 'never']).optional(),
         autoAnswer: z
           .object({
-            enabled: z.boolean(),
-            rules: z.string().max(4000),
+            enabled: z.boolean().optional(),
+            rules: z.string().max(4000).optional(),
             delegateRunnerId: z.enum(['claude-opus', 'codex', 'gemini', 'fable']).optional(),
             delegateReasoning: z.enum(['low', 'medium', 'high', 'max']).optional(),
             autoApprove: z.array(z.enum(['naming', 'tests', 'ui-polish', 'docs', 'tooling'])).optional(),
             escalate: z.array(z.enum(['schema', 'auth-security', 'api-breaking', 'billing', 'scope'])).optional(),
             handleTeammateQuestions: z.boolean().optional(),
           })
+          .passthrough()
           .optional(),
       })
+      .passthrough()
       .safeParse(await json(c));
     if (!body.success) return c.json({ error: 'Invalid preferences' }, 400);
     const me = await actorId(ctx, c);

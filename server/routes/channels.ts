@@ -6,10 +6,12 @@ import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { actorId, allMembers, extractMentions, inboxItem, memberName, notify } from '../inbox';
 import { projectContext } from '../projectContext';
-import { executeStrataActions, extractStrataActions } from '../actions';
+import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
 import { branchFor, ensureWorktree } from '../runners/worktrees';
 import { isoDate, tidyCopy, uid } from '../util';
 import { streamReply, tryDelegateReply } from './threads';
+
+const activeChannelRuns = new Map<string, AbortController>();
 
 const runnerId = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
 const reasoningOpt = z.enum(['low', 'medium', 'high', 'max']).optional();
@@ -199,49 +201,79 @@ export function channelRoutes(ctx: AppContext) {
     if (summon && aiMsg) {
       const msgId = aiMsg.id;
       const reasoning = body.data.reasoning as ReasoningEffort | undefined;
+      const controller = new AbortController();
+      activeChannelRuns.set(msgId, controller);
       background(ctx, 'Humans AI opinion', async () => {
         const transcript = channelTranscript(updatedChannel);
         let text = '';
         let last = 0;
         let pending: Promise<unknown> = Promise.resolve();
-        const res = await ctx.runners.run({
-          runnerId: summon,
-          reasoning,
-          memberId: me,
-          system: await projectContext(ctx.store, ch.projectId),
-          prompt: `You were summoned into the team discussion channel #${ch.name}${ch.topic ? ` (${ch.topic})` : ''}.\nRecent team chat:\n${transcript}\n\nGive a concise, practical engineering opinion or answer based on the full project Context, Blueprints, and Tasks. If you recommend an action, keep it concrete so the team can dispatch it in one click.`,
-          onDelta: (d) => {
-            text += d;
-            if (Date.now() - last > 250) {
-              last = Date.now();
-              const snap = text;
-              pending = pending.then(() => patchChannelMessage(ctx, ch.id, msgId, { text: snap, streaming: true }));
-            }
-          },
-          fallback: () =>
-            `Reviewed #${ch.name} against your current Context, Blueprints, and Tasks. (Local mode: connect an AI account in Setup guide for live engineering opinions.)`,
-        });
-        await pending;
-        const { cleanText, actions } = extractStrataActions(res.text || text);
-        let actionNotes: string[] = [];
-        if (actions.length) {
-          const runnerInfo = await ctx.runners.runner(summon);
-          const execRes = await executeStrataActions(ctx, actions, {
-            projectId: ch.projectId,
-            modelId: summon,
-            actorName: runnerInfo.name,
-            actorId: me,
+        try {
+          const res = await ctx.runners.run({
+            runnerId: summon,
+            reasoning,
+            signal: controller.signal,
+            memberId: me,
+            system: await projectContext(ctx.store, ch.projectId, { maxChars: 32_000 }),
+            prompt: `You were summoned into the team discussion channel #${ch.name}${ch.topic ? ` (${ch.topic})` : ''}.\nRecent team chat:\n${transcript}\n\nGive a concise, practical answer based on the full project context.\nIMPORTANT: If the user asks you to make/show an image, visual, wireframe, or PDF HERE in this chat, use the \`generate_media\` strata-action so it attaches right inside this message (do NOT use \`create_card\` unless they explicitly asked to put a card on Canvas!).`,
+            onDelta: (d) => {
+              text += d;
+              if (Date.now() - last > 250) {
+                last = Date.now();
+                const snap = stripPendingActions(text);
+                pending = pending.then(() => patchChannelMessage(ctx, ch.id, msgId, { text: snap, streaming: true }));
+              }
+            },
+            fallback: () =>
+              `Reviewed #${ch.name} against your current Context, Blueprints, and Tasks. (Local mode: connect an AI account in Setup guide for live engineering opinions.)`,
           });
-          actionNotes = execRes.summaries;
+          await pending;
+          if (controller.signal.aborted) return;
+          const { cleanText, actions } = extractStrataActions(res.text || text);
+          let actionNotes: string[] = [];
+          let actionAttachments: HumanMessage['attachments'] = undefined;
+          if (actions.length) {
+            const runnerInfo = await ctx.runners.runner(summon);
+            const execRes = await executeStrataActions(ctx, actions, {
+              projectId: ch.projectId,
+              modelId: summon,
+              actorName: runnerInfo.name,
+              actorId: me,
+            });
+            actionNotes = execRes.summaries;
+            if (execRes.attachments.length) actionAttachments = execRes.attachments;
+          }
+          const clean = tidyCopy(cleanText);
+          const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
+          const finalText = clean && summaryLines ? `${clean}\n\n${summaryLines}` : summaryLines || clean || 'Done.';
+          await patchChannelMessage(ctx, ch.id, msgId, {
+            text: finalText,
+            ...(actionAttachments ? { attachments: actionAttachments } : {}),
+            streaming: false,
+          });
+        } finally {
+          activeChannelRuns.delete(msgId);
         }
-        const clean = tidyCopy(cleanText);
-        const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
-        const finalText = clean && summaryLines ? `${clean}\n\n${summaryLines}` : summaryLines || clean || 'Done.';
-        await patchChannelMessage(ctx, ch.id, msgId, { text: finalText, streaming: false });
       });
     }
 
     return c.json({ changes });
+  });
+
+  /** Cancel a running AI response inside a Humans channel. */
+  app.post('/channels/cancel', async (c) => {
+    const body = z.object({ channelId: z.string(), messageId: z.string() }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid cancel request' }, 400);
+    activeChannelRuns.get(body.data.messageId)?.abort();
+    activeChannelRuns.delete(body.data.messageId);
+    const ch = (await ctx.store.get('channels', body.data.channelId)) as HumanChannel | undefined;
+    if (!ch) return c.json({ ok: true, changes: [] });
+    const next: HumanChannel = {
+      ...ch,
+      messages: ch.messages.map((m) => (m.id === body.data.messageId ? { ...m, text: m.text ? `${m.text}\n\n[Stopped]` : 'Stopped.', streaming: false } : m)),
+    };
+    const changes = await commit(ctx, [upsert('channels', next)], c.req.header('x-strata-client'));
+    return c.json({ ok: true, changes });
   });
 
   /** One-click "Send AI to act": turn a Humans channel decision into a dispatched Task (worktree) or tracked Context suggestion. */

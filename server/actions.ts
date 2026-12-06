@@ -14,6 +14,7 @@ import type {
   CanvasNode,
   CanvasNodeKind,
   Change,
+  ChatAttachment,
   ContextDoc,
   DriveFileItem,
   GeneratedFileFormat,
@@ -33,13 +34,27 @@ import { isoDate, sizeLabel, slugify, tidyCopy, uid } from './util';
 
 export const STRATA_ACTIONS_GUIDE = `
 ## Strata workspace actions
-Your text reply is posted directly in Strata (never try to open Chrome or a browser to post or edit in Strata).
-Whenever the user asks you to actually create, edit, regenerate, link, delete, or save anything in Strata (cards, images/visuals, wireframes, files, tasks, context docs, or team channels), ALWAYS include one or more fenced \`\`\`strata-action JSON blocks in your reply — do NOT just describe what you would do! Strata strips the blocks and executes them immediately.
+Your text reply is posted directly in Strata (never try to open Chrome or a browser to post or edit in Strata, and never mention plan mode).
+Whenever the user asks you to actually create, edit, regenerate, move, arrange, link, delete, or save anything in Strata (cards, images/visuals, wireframes, PDFs/files, tasks, context docs, or team channels), ALWAYS include one or more fenced \`\`\`strata-action JSON blocks in your reply — do NOT just describe what you would do! Strata strips the blocks and executes them immediately.
 
 Supported actions:
+- Generate an image/visual, wireframe, or PDF/file INLINE inside the current chat (use this when the user asks to "make an image here", "show us a visual here", or "generate a PDF here" in Humans/Room/Agents chat — do NOT put it on Canvas unless they asked for a Canvas card!):
+  \`\`\`strata-action
+  {"action":"generate_media","kind":"visual|wireframe|file","title":"Short title","prompt":"Detailed artwork or document prompt","fileFormat":"pdf|md|txt|csv|html","filename":"Optional filename"}
+  \`\`\`
 - Create a Canvas card (and optionally link it to an existing card):
   \`\`\`strata-action
   {"action":"create_card","kind":"note|wireframe|visual|file","title":"Short title","prompt":"Detailed prompt for the card or artwork","fileFormat":"pdf|md|txt|csv|html","linkToTitle":"Optional existing card title"}
+  \`\`\`
+- Move a Canvas card to specific coordinates, connect two cards, or tidy/rearrange the entire Canvas into an orderly hierarchy tree or grid:
+  \`\`\`strata-action
+  {"action":"move_card","nodeId":"nd-or-gen-id","x":120,"y":280}
+  \`\`\`
+  \`\`\`strata-action
+  {"action":"link_cards","from":"Parent card id or title","to":"Child card id or title"}
+  \`\`\`
+  \`\`\`strata-action
+  {"action":"arrange_canvas","layout":"hierarchy|grid"}
   \`\`\`
 - Update or regenerate an existing Canvas card (use regeneratePrompt to actually redraw a visual/wireframe/file in place!):
   \`\`\`strata-action
@@ -76,27 +91,62 @@ export interface RawStrataAction {
   [key: string]: unknown;
 }
 
-const ACTION_FENCE = /```strata-action\s*([\s\S]*?)```/gi;
+const KNOWN_ACTIONS = new Set([
+  'generate_media',
+  'create_card',
+  'update_card',
+  'move_card',
+  'link_cards',
+  'arrange_canvas',
+  'save_card_to_files',
+  'delete_card',
+  'create_task',
+  'update_task',
+  'propose_context',
+  'post_channel',
+]);
 
-/** Extract all ```strata-action JSON blocks from an AI reply and return the clean visible text + parsed actions. */
+const ACTION_FENCE = /```(?:strata-action|json)?\s*([\s\S]*?)```/gi;
+
+/** Hide in-progress or completed strata-action JSON blocks while streaming text to users. */
+export function stripPendingActions(raw: string): string {
+  // Strip completed action fences
+  let out = raw.replace(ACTION_FENCE, (full, body: string) => {
+    if (/"action"\s*:/.test(body)) return '';
+    return full;
+  });
+  // Strip an unclosed trailing ```strata-action or ```json block that looks like an action
+  const openIdx = out.lastIndexOf('```');
+  if (openIdx >= 0) {
+    const tail = out.slice(openIdx);
+    if (/^```(?:strata-action|json)?\s*(?:\{|\[|"action"|$)/i.test(tail)) {
+      out = out.slice(0, openIdx);
+    }
+  }
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Extract all ```strata-action (or action JSON) blocks from an AI reply and return clean visible text + parsed actions. */
 export function extractStrataActions(raw: string): { cleanText: string; actions: RawStrataAction[] } {
   const actions: RawStrataAction[] = [];
   const cleanText = raw
-    .replace(ACTION_FENCE, (_match, body: string) => {
+    .replace(ACTION_FENCE, (full, body: string) => {
       const trimmed = body.trim();
+      if (!/"action"\s*:/.test(trimmed)) return full;
       try {
         const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            if (item && typeof item === 'object' && typeof item.action === 'string') actions.push(item as RawStrataAction);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        let matched = false;
+        for (const item of list) {
+          if (item && typeof item === 'object' && typeof item.action === 'string' && KNOWN_ACTIONS.has(item.action)) {
+            actions.push(item as RawStrataAction);
+            matched = true;
           }
-        } else if (parsed && typeof parsed === 'object' && typeof parsed.action === 'string') {
-          actions.push(parsed as RawStrataAction);
         }
+        return matched ? '' : full;
       } catch {
-        // Ignore malformed action blocks
+        return full;
       }
-      return '';
     })
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -142,6 +192,7 @@ export interface ExecuteContext {
 export interface ExecutedSummary {
   summaries: string[];
   changes: Change[];
+  attachments: ChatAttachment[];
 }
 
 /** Execute parsed ```strata-action blocks against the project's live store and broadcast changes. */
@@ -150,9 +201,9 @@ export async function executeStrataActions(
   actions: RawStrataAction[],
   exec: ExecuteContext
 ): Promise<ExecutedSummary> {
-  if (!actions.length) return { summaries: [], changes: [] };
+  if (!actions.length) return { summaries: [], changes: [], attachments: [] };
   const project = (await ctx.store.get('projects', exec.projectId)) as Project | undefined;
-  if (!project) return { summaries: [], changes: [] };
+  if (!project) return { summaries: [], changes: [], attachments: [] };
 
   const allBoards = (await ctx.store.all('boards')).filter((b) => b.projectId === exec.projectId);
   const board = (exec.boardId ? allBoards.find((b) => b.id === exec.boardId) : undefined) ?? allBoards[0];
@@ -169,10 +220,128 @@ export async function executeStrataActions(
 
   const summaries: string[] = [];
   const allChanges: Change[] = [];
+  const attachments: ChatAttachment[] = [];
 
-  for (const act of actions.slice(0, 6)) {
+  for (const act of actions.slice(0, 8)) {
     try {
-      if (act.action === 'create_card' && board) {
+      if (act.action === 'generate_media') {
+        const kinds: CanvasNodeKind[] = ['visual', 'wireframe', 'file'];
+        const kind: CanvasNodeKind = kinds.includes(act.kind as CanvasNodeKind) ? (act.kind as CanvasNodeKind) : 'visual';
+        const prompt = String(act.prompt || act.title || '').trim();
+        if (!prompt) continue;
+        const title = tidyCopy(String(act.title || prompt.slice(0, 48))).slice(0, 80);
+        const formats: GeneratedFileFormat[] = ['pdf', 'txt', 'md', 'csv', 'html'];
+        const format = kind === 'file' && formats.includes(act.fileFormat as GeneratedFileFormat) ? (act.fileFormat as GeneratedFileFormat) : kind === 'file' ? 'pdf' : undefined;
+        const art = await generateArtifact(
+          ctx,
+          { projectId: exec.projectId, nodeId: uid('med'), prompt, kind, format, modelId: exec.modelId, accountId: exec.accountId },
+          project.name
+        );
+        const src = art.assetUrl ? path.join(assetDir(ctx.config.dataDir, exec.projectId), decodeURIComponent(art.assetUrl.split('/').pop() ?? '')) : '';
+        const ext = kind === 'visual' ? 'svg' : kind === 'wireframe' ? 'html' : format ?? 'pdf';
+        const filename = (typeof act.filename === 'string' && act.filename.trim()) || art.fileMeta?.filename || `${slugify(title, 40)}.${ext}`;
+        const data = src && fs.existsSync(src) ? fs.readFileSync(src) : Buffer.from(art.fileMeta?.excerpt || art.note || title, 'utf8');
+        const id = uid('fl');
+        const storagePath = writeStoredFile(ctx.config.dataDir, exec.projectId, id, filename, data);
+        const mirrored = project.cloudMirror.provider !== 'none';
+        const mimeType = mimeFor(filename);
+        const file: DriveFileItem = {
+          id,
+          projectId: exec.projectId,
+          parentId: null,
+          name: filename,
+          kind: kindFor(filename),
+          sizeLabel: sizeLabel(data.length),
+          updatedAt: 'Just now',
+          updatedBy: exec.actorName,
+          syncState: mirrored ? 'syncing' : 'local',
+          previewText: previewFor(filename, data) ?? title,
+          size: data.length,
+          mimeType,
+          storagePath,
+          localModified: new Date().toISOString(),
+        };
+        allChanges.push(...(await commit(ctx, [upsert('files', file)], exec.origin)));
+        if (mirrored) mirrorAfterLocalChange(ctx, exec.projectId);
+        attachments.push({
+          id: file.id,
+          name: file.name,
+          mimeType,
+          sizeLabel: file.sizeLabel,
+          url: `/api/files/${encodeURIComponent(file.id)}/content`,
+        });
+        summaries.push(`Generated ${filename}`);
+      } else if (act.action === 'move_card') {
+        const allNodes = (await ctx.store.all('nodes')).filter((n) => n.projectId === exec.projectId);
+        const target = findNodeMatch(allNodes, act.nodeId ?? exec.defaultNodeId ?? act.title);
+        if (!target) continue;
+        const x = Number.isFinite(Number(act.x)) ? Math.round(Number(act.x)) : target.x;
+        const y = Number.isFinite(Number(act.y)) ? Math.round(Number(act.y)) : target.y;
+        allChanges.push(...(await commit(ctx, [upsert('nodes', { ...target, x, y })], exec.origin)));
+        summaries.push(`Moved "${target.title}" to (${x}, ${y})`);
+      } else if (act.action === 'link_cards' && board) {
+        const boardNodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === board.id);
+        const from = findNodeMatch(boardNodes, act.from ?? act.fromId ?? act.fromTitle);
+        const to = findNodeMatch(boardNodes, act.to ?? act.toId ?? act.toTitle);
+        if (!from || !to || from.id === to.id) continue;
+        const existingEdges = (await ctx.store.all('edges')).filter((e) => e.boardId === board.id);
+        if (!existingEdges.some((e) => e.from === from.id && e.to === to.id)) {
+          const edge: CanvasEdge = { id: uid('ed'), projectId: exec.projectId, boardId: board.id, from: from.id, to: to.id };
+          allChanges.push(...(await commit(ctx, [upsert('edges', edge)], exec.origin)));
+        }
+        summaries.push(`Linked "${from.title}" → "${to.title}"`);
+      } else if (act.action === 'arrange_canvas' && board) {
+        const boardNodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === board.id);
+        const boardEdges = (await ctx.store.all('edges')).filter((e) => e.boardId === board.id);
+        if (!boardNodes.length) continue;
+        const layout = act.layout === 'grid' ? 'grid' : 'hierarchy';
+        const out: Change[] = [];
+        if (layout === 'grid') {
+          const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(boardNodes.length))));
+          boardNodes.forEach((n, idx) => {
+            const x = 60 + (idx % cols) * 330;
+            const y = 72 + Math.floor(idx / cols) * 280;
+            out.push(upsert('nodes', { ...n, x, y }));
+          });
+        } else {
+          // Top-down BFS hierarchy layout from root nodes (nodes with no incoming edge)
+          const incoming = new Set(boardEdges.map((e) => e.to));
+          const children = new Map<string, string[]>();
+          for (const e of boardEdges) {
+            children.set(e.from, [...(children.get(e.from) ?? []), e.to]);
+          }
+          const roots = boardNodes.filter((n) => !incoming.has(n.id));
+          const queue: { id: string; depth: number }[] = (roots.length ? roots : [boardNodes[0]]).map((n) => ({ id: n.id, depth: 0 }));
+          const depthOf = new Map<string, number>();
+          while (queue.length) {
+            const cur = queue.shift()!;
+            if (depthOf.has(cur.id)) continue;
+            depthOf.set(cur.id, cur.depth);
+            for (const childId of children.get(cur.id) ?? []) {
+              if (!depthOf.has(childId)) queue.push({ id: childId, depth: cur.depth + 1 });
+            }
+          }
+          // Any disconnected nodes go cleanly on the last row
+          const maxDepth = Math.max(0, ...depthOf.values());
+          for (const n of boardNodes) {
+            if (!depthOf.has(n.id)) depthOf.set(n.id, maxDepth + 1);
+          }
+          const rows = new Map<number, CanvasNode[]>();
+          for (const n of boardNodes) {
+            const d = depthOf.get(n.id) ?? 0;
+            rows.set(d, [...(rows.get(d) ?? []), n]);
+          }
+          for (const [d, rowNodes] of rows.entries()) {
+            const totalW = rowNodes.length * 330;
+            const startX = Math.max(60, Math.round(520 - totalW / 2));
+            rowNodes.forEach((n, i) => {
+              out.push(upsert('nodes', { ...n, x: startX + i * 330, y: 72 + d * 300 }));
+            });
+          }
+        }
+        allChanges.push(...(await commit(ctx, out, exec.origin)));
+        summaries.push(`Arranged ${boardNodes.length} cards into an orderly ${layout}`);
+      } else if (act.action === 'create_card' && board) {
         const kinds: CanvasNodeKind[] = ['note', 'wireframe', 'visual', 'file'];
         const kind: CanvasNodeKind = kinds.includes(act.kind as CanvasNodeKind) ? (act.kind as CanvasNodeKind) : 'note';
         const prompt = String(act.prompt || act.note || act.title || '').trim();
@@ -410,5 +579,5 @@ export async function executeStrataActions(
     }
   }
 
-  return { summaries, changes: allChanges };
+  return { summaries, changes: allChanges, attachments };
 }

@@ -36,8 +36,9 @@ export const ProviderRow: React.FC<{
   const [accountLabel, setAccountLabel] = useState('');
   const [secret, setSecret] = useState('');
   const [codexLogin, setCodexLogin] = useState<{ accountId: string; state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string } | null>(null);
+  const [claudeLogin, setClaudeLogin] = useState<{ accountId: string; state: 'waiting' | 'done' | 'failed'; url?: string; error?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const connected = !!status?.connected || codexLogin?.state === 'done';
+  const connected = !!status?.connected || codexLogin?.state === 'done' || claudeLogin?.state === 'done';
   const canCli = !!status?.cliDetected;
   const canOauth = !!status?.oauthConfigured;
   const supportsSub = providerKey === 'claude' || providerKey === 'codex';
@@ -57,6 +58,26 @@ export const ProviderRow: React.FC<{
     }, 2000);
     return () => clearInterval(t);
   }, [codexLogin]);
+
+  useEffect(() => {
+    if (!claudeLogin || claudeLogin.state !== 'waiting') return;
+    const t = setInterval(async () => {
+      const l = await api<{ state: 'idle' | 'waiting' | 'done' | 'failed'; url?: string; error?: string }>(`/api/ai-accounts/${claudeLogin.accountId}/claude-login`).catch(() => null);
+      if (l) {
+        if (l.url && l.url !== claudeLogin.url) {
+          setClaudeLogin((cur) => (cur ? { ...cur, url: l.url } : null));
+        }
+        if (l.state !== 'waiting' && l.state !== 'idle') {
+          setClaudeLogin((cur) => (cur ? { ...cur, ...l, state: l.state as 'done' | 'failed' } : null));
+          if (l.state === 'done') {
+            window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+            setKeyOpen(false);
+          }
+        }
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [claudeLogin]);
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -88,18 +109,29 @@ export const ProviderRow: React.FC<{
         setCodexLogin({ accountId: created.account.id, ...l });
         window.dispatchEvent(new Event(ACCOUNTS_EVENT));
       } else if (providerKey === 'claude') {
-        if (!secret.trim()) return;
-        await post('/api/ai-accounts', {
-          provider: 'claude',
-          kind: 'claude-token',
-          label: accountLabel.trim() || undefined,
-          secret: secret.trim(),
-          personal: false,
-        });
-        window.dispatchEvent(new Event(ACCOUNTS_EVENT));
-        setKeyOpen(false);
-        setSecret('');
-        setAccountLabel('');
+        if (secret.trim()) {
+          await post('/api/ai-accounts', {
+            provider: 'claude',
+            kind: 'claude-token',
+            label: accountLabel.trim() || undefined,
+            secret: secret.trim(),
+            personal: false,
+          });
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+          setKeyOpen(false);
+          setSecret('');
+          setAccountLabel('');
+        } else {
+          const created = await post<{ account: { id: string } }>('/api/ai-accounts', {
+            provider: 'claude',
+            kind: 'claude-token',
+            label: accountLabel.trim() || undefined,
+            personal: false,
+          });
+          const l = await post<{ state: 'waiting' | 'done' | 'failed'; url?: string; error?: string }>(`/api/ai-accounts/${created.account.id}/claude-login`);
+          setClaudeLogin({ accountId: created.account.id, ...l });
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+        }
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : (e as Error).message);
@@ -215,26 +247,53 @@ export const ProviderRow: React.FC<{
                 </>
               ) : (
                 <>
-                  <p className="text-[11.5px] text-muted">
-                    Run <code className="font-mono text-secondary">claude setup-token</code> in your terminal and paste the OAuth token below.
-                  </p>
-                  <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void startSubscriptionConnect()}
+                    className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    {busy ? 'Starting Claude sign-in...' : 'Sign in with Claude in browser'}
+                  </button>
+                  {claudeLogin?.state === 'waiting' && (
+                    <div className="space-y-1.5 text-[12px] text-secondary">
+                      {claudeLogin.url ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={claudeLogin.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] btn-primary text-[12px] font-medium"
+                          >
+                            Open Claude in browser
+                          </a>
+                          <span className="text-[11.5px] text-muted">Approve access — Strata captures your token automatically.</span>
+                        </div>
+                      ) : (
+                        <div>Starting Claude sign-in...</div>
+                      )}
+                    </div>
+                  )}
+                  {claudeLogin?.state === 'failed' && <div className="text-[12px] text-red-400">{claudeLogin.error}</div>}
+                  <div className="pt-1 flex gap-2">
                     <input
                       type="password"
                       autoComplete="off"
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
-                      placeholder="Claude subscription OAuth token"
+                      placeholder="Or paste Claude OAuth token manually (optional)"
                       className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
                     />
-                    <button
-                      type="button"
-                      disabled={busy || !secret.trim()}
-                      onClick={() => void startSubscriptionConnect()}
-                      className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
-                    >
-                      Save
-                    </button>
+                    {secret.trim() && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void startSubscriptionConnect()}
+                        className="h-8 px-3 rounded-[8px] bg-subtle border border-hairline hover:border-strong text-[12px] font-medium text-primary cursor-pointer disabled:opacity-40"
+                      >
+                        Save token
+                      </button>
+                    )}
                   </div>
                 </>
               )}

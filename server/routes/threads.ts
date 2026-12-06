@@ -5,7 +5,9 @@ import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, InboxItem, Inb
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { extractJson, projectContext } from '../projectContext';
-import { executeStrataActions, extractStrataActions } from '../actions';
+import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
+
+const activeThreadRuns = new Map<string, AbortController>();
 import { changedFiles, ensureWorktree, branchFor } from '../runners/worktrees';
 import { isoDate, tidyCopy, uid } from '../util';
 import type { Change } from '../../src/types/strata';
@@ -117,9 +119,13 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     let text = '';
     let last = 0;
     let pending: Promise<unknown> = Promise.resolve();
+    const controller = new AbortController();
+    activeThreadRuns.set(opts.messageId, controller);
+    try {
     const res = await ctx.runners.run({
       runnerId: opts.runner,
       reasoning: opts.reasoning ?? thread.reasoning,
+      signal: controller.signal,
       system,
       prompt: opts.prompt,
       mode: opts.mode,
@@ -129,15 +135,17 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
         text += d;
         if (Date.now() - last > 250) {
           last = Date.now();
-          const snapshot = text;
+          const snapshot = stripPendingActions(text);
           pending = pending.then(() => patchMessage(ctx, opts.threadId, opts.messageId, { text: snapshot, streaming: true }));
         }
       },
       fallback: () => localReply(thread, opts),
     });
     await pending;
+    if (controller.signal.aborted) return false;
     const { cleanText: afterActions, actions } = extractStrataActions(res.text || text);
     let actionNotes: string[] = [];
+    let actionAttachments: ChatMessage['attachments'] = undefined;
     if (actions.length) {
       const runnerInfo = await ctx.runners.runner(opts.runner);
       const execRes = await executeStrataActions(ctx, actions, {
@@ -147,6 +155,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
         actorId: opts.memberId,
       });
       actionNotes = execRes.summaries;
+      if (execRes.attachments.length) actionAttachments = execRes.attachments;
     }
     const { text: bodyRaw, question: raw } = extractQuestion(afterActions);
     const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
@@ -162,6 +171,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     const patch: Partial<ChatMessage> = {
       text: body || 'Done.',
       streaming: false,
+      ...(actionAttachments ? { attachments: actionAttachments } : {}),
       ...(simulated ? { simulated: true } : {}),
       ...(files.length ? { filesTouched: files.slice(0, 20) } : {}),
       ...(question ? { question } : {}),
@@ -194,6 +204,9 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       }
     }
     return !!question;
+    } finally {
+      activeThreadRuns.delete(opts.messageId);
+    }
   }
 }
 
@@ -729,6 +742,29 @@ export function threadRoutes(ctx: AppContext) {
       prompt: `A teammate is looking at the Floorplan architecture map in Blueprints.${body.data.focus ? ` They selected: ${body.data.focus}.` : ''}\nQuestion: ${body.data.question}`,
     });
     return c.json({ threadId: thread.id, changes });
+  });
+
+  /** Stop an in-flight AI reply in an Agent thread. */
+  app.post('/threads/:threadId/cancel', async (c) => {
+    const thread = (await ctx.store.get('threads', c.req.param('threadId'))) as ThreadRow | undefined;
+    if (!thread) return c.json({ error: 'Thread not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { messageId?: string };
+    const targetIds = body.messageId
+      ? [body.messageId]
+      : thread.messages.filter((m) => m.streaming).map((m) => m.id);
+    for (const id of targetIds) {
+      activeThreadRuns.get(id)?.abort();
+      activeThreadRuns.delete(id);
+    }
+    if (!targetIds.length) return c.json({ ok: true, changes: [] });
+    const next: ThreadRow = {
+      ...thread,
+      messages: thread.messages.map((m) =>
+        targetIds.includes(m.id) ? { ...m, text: m.text ? `${m.text}\n\n[Stopped]` : 'Stopped.', streaming: false } : m
+      ),
+    };
+    const changes = await commit(ctx, [upsert('threads', next)], c.req.header('x-strata-client'));
+    return c.json({ ok: true, changes });
   });
 
   return app;

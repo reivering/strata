@@ -40,7 +40,7 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
     const { provider, kind, secret, personal, label } = body.data;
     if (kind === 'claude-token' && provider !== 'claude') return c.json({ error: 'Subscription tokens are for Claude' }, 400);
     if (kind === 'codex-home' && provider !== 'codex') return c.json({ error: 'Device sign-in is for ChatGPT' }, 400);
-    if (kind !== 'codex-home' && !secret?.trim()) return c.json({ error: kind === 'api-key' ? 'Paste the API key' : 'Paste the token from claude setup-token' }, 400);
+    if (kind === 'api-key' && !secret?.trim()) return c.json({ error: 'Paste the API key' }, 400);
     const me = await actorId(ctx, c);
     const team = (await ctx.access.mode()) !== 'local';
     if (!personal && team && !(await isOwner(me))) return c.json({ error: 'Only the owner can add shared accounts. Add it as your own instead.' }, 403);
@@ -97,6 +97,68 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
     const s = logins.get(c.req.param('id'));
     if (!s) return c.json({ state: 'idle' });
     return c.json(s);
+  });
+
+  /** Start `claude setup-token` so the user can click the browser OAuth URL directly and Strata saves the token automatically. */
+  app.post('/ai-accounts/:id/claude-login', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (!a || a.kind !== 'claude-token') return c.json({ error: 'Account not found' }, 404);
+    const me = await actorId(ctx, c);
+    if (a.memberId && a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can sign this account in' }, 403);
+    const state: { state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string } = { state: 'waiting' };
+    logins.set(a.id, state);
+    let out = '';
+    const child = spawn('claude', ['setup-token'], { env: { ...process.env }, windowsHide: true, shell: process.platform === 'win32' });
+    const onData = (d: Buffer | string) => {
+      out += d.toString();
+      const clean = out.replace(/\x1b\[[0-9;]*m/g, '');
+      const urlMatch = clean.match(/https:\/\/(?:claude\.ai|console\.anthropic\.com)\/\S+/);
+      if (urlMatch && !state.url) state.url = urlMatch[0].replace(/[).,]+$/, '');
+      const tokMatch = clean.match(/\b(sk-ant-oat[A-Za-z0-9_-]{20,})\b/);
+      if (tokMatch && state.state === 'waiting') {
+        void ctx.accounts.setSecret(a.id, tokMatch[1]).then(() => {
+          Object.assign(state, { state: 'done' });
+        });
+      }
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    child.on('error', (e) => Object.assign(state, { state: 'failed', error: `Claude CLI not found: ${e.message}` }));
+    child.on('close', (code) => {
+      if (state.state !== 'waiting') return;
+      const clean = out.replace(/\x1b\[[0-9;]*m/g, '');
+      const tokMatch = clean.match(/\b(sk-ant-oat[A-Za-z0-9_-]{20,})\b/);
+      if (tokMatch) {
+        void ctx.accounts.setSecret(a.id, tokMatch[1]).then(() => Object.assign(state, { state: 'done' }));
+        return;
+      }
+      Object.assign(state, {
+        state: 'failed',
+        error: clean.trim().split('\n').pop()?.slice(0, 220) || `claude setup-token exited with ${code}`,
+      });
+    });
+    for (let i = 0; i < 40 && state.state === 'waiting' && !state.url; i++) await new Promise((r) => setTimeout(r, 100));
+    return c.json(state);
+  });
+
+  app.get('/ai-accounts/:id/claude-login', async (c) => {
+    const s = logins.get(c.req.param('id'));
+    if (!s) return c.json({ state: 'idle' });
+    return c.json(s);
+  });
+
+  /** Save a pasted token onto an existing claude-token account (fallback if browser OAuth printed it manually). */
+  app.post('/ai-accounts/:id/token', async (c) => {
+    const a = await ctx.accounts.get(c.req.param('id'));
+    if (!a || a.kind !== 'claude-token') return c.json({ error: 'Account not found' }, 404);
+    const me = await actorId(ctx, c);
+    if (a.memberId && a.memberId !== me && !(await isOwner(me))) return c.json({ error: 'Only its owner can update this account' }, 403);
+    const body = z.object({ secret: z.string().trim().min(10).max(4000) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Paste the token from claude setup-token' }, 400);
+    await ctx.accounts.setSecret(a.id, body.data.secret);
+    logins.set(a.id, { state: 'done' });
+    const updated = (await ctx.accounts.get(a.id))!;
+    return c.json({ account: ctx.accounts.view(updated) });
   });
 
   return app;

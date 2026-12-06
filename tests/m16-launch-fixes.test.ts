@@ -590,4 +590,118 @@ describe('Launch fixes: reasoning, task approve, rename, real member filtering, 
     const wsAfterAgent = (await t.get('/api/workspace')).data;
     expect(wsAfterAgent.nodes.some((n: { projectId: string; title: string }) => n.projectId === projectId && n.title === 'LAN Sync Architecture')).toBe(true);
   });
+
+  it('supports generate_media inline in Humans chat, arrange_canvas/move_card/link_cards, stripPendingActions, and cancel in Humans & Agents', async () => {
+    const { stripPendingActions } = await import('../server/actions.js');
+    expect(stripPendingActions('Making your art!\n```strata-action\n{"action":"generate_media"')).toBe('Making your art!');
+    expect(stripPendingActions('Done!\n```strata-action\n{"action":"arrange_canvas"}\n```\nLooks neat.')).toBe('Done!\n\nLooks neat.');
+
+    const t = await makeApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
+    const chCreate = await t.post(`/api/projects/${projectId}/channels`, { name: 'general', topic: 'Team chat' });
+    expect(chCreate.status).toBe(200);
+    const channelId = chCreate.data.channel.id as string;
+    const threadId = ws0.threads.find((th: { projectId: string }) => th.projectId === projectId).id as string;
+    const initialNodeCount = ws0.nodes.filter((n: { projectId: string }) => n.projectId === projectId).length;
+
+    // 1. Humans chat generate_media attaches generated visual inline WITHOUT creating an unwanted Canvas card
+    let step = 0;
+    t.ctx.runners.run = (async () => {
+      step++;
+      if (step === 1) {
+        return {
+          text:
+            'Here is a kart concept image!\n```strata-action\n' +
+            JSON.stringify({ action: 'generate_media', kind: 'visual', title: 'Kart Concept', filename: 'kart-concept.svg', prompt: 'Sabah kart racer concept' }) +
+            '\n```',
+          backend: 'local',
+        };
+      }
+      return { text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#22c55e"/></svg>', backend: 'local' };
+    }) as never;
+
+    const humRes = await t.post(`/api/channels/${channelId}/messages`, {
+      text: '@ai make a kart concept image here',
+      author: { name: 'Nana', memberId: 'anan' },
+      modelId: 'codex',
+    });
+    expect(humRes.status).toBe(200);
+    await t.settle();
+
+    const wsAfterHum = (await t.get('/api/workspace')).data;
+    const chAfterHum = wsAfterHum.channels.find((c: { id: string }) => c.id === channelId);
+    const humMsgs = chAfterHum.messages.filter((m: { role: string }) => m.role === 'agent');
+    const latestHum = humMsgs[humMsgs.length - 1];
+    expect(latestHum.attachments?.length).toBeGreaterThan(0);
+    expect(latestHum.attachments[0].name).toBe('kart-concept.svg');
+    expect(latestHum.text).not.toContain('strata-action');
+    // Still same number of Canvas nodes (did NOT dump onto Canvas!)
+    expect(wsAfterHum.nodes.filter((n: { projectId: string }) => n.projectId === projectId).length).toBe(initialNodeCount);
+
+    // 2. Canvas arrange_canvas + move_card + link_cards
+    const nodesInBoard = wsAfterHum.nodes.filter((n: { boardId: string }) => n.boardId === boardId);
+    const firstNode = nodesInBoard[0];
+    const secondNode = nodesInBoard[1];
+    t.ctx.runners.run = (async () => ({
+      text:
+        'Tidied up your board!\n```strata-action\n' +
+        JSON.stringify([
+          { action: 'move_card', nodeId: firstNode.id, x: 420, y: 180 },
+          ...(secondNode ? [{ action: 'link_cards', fromNodeId: firstNode.id, toNodeId: secondNode.id }] : []),
+          { action: 'arrange_canvas', layout: 'hierarchy' },
+        ]) +
+        '\n```',
+      backend: 'local',
+    })) as never;
+
+    await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: '@ai tidy up the hierarchy of cards',
+      senderName: 'Nana',
+      askAi: true,
+      modelId: 'codex',
+    });
+    await t.settle();
+    const wsAfterArrange = (await t.get('/api/workspace')).data;
+    const roomMsgs = wsAfterArrange.roomMessages.filter((m: { boardId: string }) => m.boardId === boardId);
+    expect(roomMsgs[roomMsgs.length - 1].text).toContain('Arranged');
+
+    // 3. Cancel active run in Humans chat AND Agents thread
+    let humAborted = false;
+    t.ctx.runners.run = ((req: { signal?: AbortSignal }) => new Promise((resolve) => {
+      req.signal?.addEventListener('abort', () => { humAborted = true; resolve({ text: '', backend: 'local' }); });
+    })) as never;
+
+    await t.post(`/api/channels/${channelId}/messages`, {
+      text: '@ai think forever',
+      author: { name: 'Nana', memberId: 'anan' },
+      modelId: 'codex',
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    const wsHumRunning = (await t.get('/api/workspace')).data;
+    const chRunning = wsHumRunning.channels.find((c: { id: string }) => c.id === channelId);
+    const runningHum = chRunning.messages.find((m: { streaming?: boolean }) => m.streaming === true);
+    expect(runningHum).toBeTruthy();
+    const cancelHum = await t.post('/api/channels/cancel', { channelId, messageId: runningHum.id });
+    expect(cancelHum.status).toBe(200);
+    await t.settle();
+    expect(humAborted).toBe(true);
+
+    let agAborted = false;
+    t.ctx.runners.run = ((req: { signal?: AbortSignal }) => new Promise((resolve) => {
+      req.signal?.addEventListener('abort', () => { agAborted = true; resolve({ text: '', backend: 'local' }); });
+    })) as never;
+
+    await t.post(`/api/threads/${threadId}/messages`, {
+      text: 'Think forever in agents',
+      author: { name: 'Nana', memberId: 'anan' },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    const cancelAg = await t.post(`/api/threads/${threadId}/cancel`, {});
+    expect(cancelAg.status).toBe(200);
+    await t.settle();
+    expect(agAborted).toBe(true);
+  });
 });

@@ -1,4 +1,6 @@
 import { ModelMenu } from '../ModelMenu';
+import { MessageAttachments } from '../ChatAttachments';
+import { post } from '../../lib/api';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -9,6 +11,7 @@ import {
   Kanban,
   Check,
   RefreshCw,
+  Square,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -112,8 +115,23 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
                       : 'text-secondary'
                   }`}
                 >
-                  {msg.text ? isHuman ? msg.text : <RichText text={msg.text} /> : msg.streaming ? <span className="text-muted animate-pulse">Working</span> : null}
+                  {msg.text ? isHuman ? msg.text : <RichText text={msg.text} /> : msg.streaming ? <span className="text-muted animate-pulse">Working...</span> : null}
                   {msg.streaming && msg.text && <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-[var(--text-muted)] animate-pulse" />}
+                  <MessageAttachments items={msg.attachments} />
+                  {msg.streaming && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void post(`/api/threads/${encodeURIComponent(thread.id)}/cancel`, { messageId: msg.id }).catch(() => undefined)
+                        }
+                        className="h-6 px-2.5 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Files touched */}

@@ -177,6 +177,7 @@ export interface ChatMessage {
   runnerId?: AgentModelId;
   timestamp: string;
   text: string;
+  attachments?: ChatAttachment[];
   linkedTaskId?: string;
   filesTouched?: string[];
   question?: {

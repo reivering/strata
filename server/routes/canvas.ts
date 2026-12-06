@@ -180,7 +180,7 @@ export async function replyInRoom(
         runnerId: modelId,
         accountId,
         signal: controller.signal,
-        system: await projectContext(ctx.store, projectId, { maxChars: 12_000 }),
+        system: await projectContext(ctx.store, projectId, { maxChars: 32_000 }),
         prompt: `You are in the team's Room chat beside a design canvas (boardId: ${boardId}). Answer the latest message briefly and plainly, like a helpful teammate.
 If the user explicitly asks you to perform a workspace action (create/regenerate/delete a card, save an asset to Files, create/update a Task, propose a Context update, or post to a Humans channel), include \`\`\`strata-action JSON blocks so Strata executes them immediately!
 Otherwise, if you are just answering a question and a card might help, you can return JSON: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}.
@@ -196,6 +196,7 @@ ${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Att
       if (controller.signal.aborted) return;
       const { cleanText, actions } = extractStrataActions(res.text);
       let actionNotes: string[] = [];
+      let actionAttachments: CanvasRoomMessage['attachments'] = undefined;
       if (actions.length) {
         const execRes = await executeStrataActions(ctx, actions, {
           projectId,
@@ -205,6 +206,7 @@ ${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Att
           actorName: runner.name,
         });
         actionNotes = execRes.summaries;
+        if (execRes.attachments.length) actionAttachments = execRes.attachments;
       }
       const parsed = !actions.length ? extractJson<{ reply?: string; card?: { kind?: string; title?: string; note?: string } | null }>(cleanText) : undefined;
       let text = tidyCopy(String(parsed?.reply ?? cleanText ?? '')).slice(0, 4000);
@@ -219,6 +221,7 @@ ${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Att
         ...pending,
         status: undefined,
         text,
+        ...(actionAttachments ? { attachments: actionAttachments } : {}),
         ...(card
           ? {
               suggestedCard: {
@@ -490,7 +493,7 @@ export function canvasRoutes(ctx: AppContext) {
           const res = await ctx.runners.run({
             runnerId: targetModel,
             accountId: body.data.accountId,
-            system: await projectContext(ctx.store, node.projectId, { maxChars: 12_000 }),
+            system: await projectContext(ctx.store, node.projectId, { maxChars: 32_000 }),
             prompt: `You are replying directly inside the comments of Canvas card ${node.id}.
 Your reply text is posted directly as a comment in Strata (never try to use Chrome or external browser tools).
 Card ID: ${node.id}

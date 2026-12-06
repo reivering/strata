@@ -58,24 +58,33 @@ export async function projectContext(store: Store, projectId: string, opts: { ma
   const pNodes = nodes.filter((n) => n.projectId === projectId);
   if (pNodes.length) {
     lines.push('\n## Canvas cards');
-    for (const n of pNodes.slice(0, 30)) {
-      lines.push(`- ${n.id} [${n.kind}] "${n.title}": ${n.note.slice(0, 220)}`);
+    for (const n of pNodes.slice(0, 40)) {
+      lines.push(`- ${n.id} [${n.kind}] "${n.title}" (pos ${n.x},${n.y}): ${n.note.slice(0, 1200)}`);
     }
   }
   const pRoom = roomMessages.filter((m) => m.projectId === projectId && m.status !== 'thinking');
   if (pRoom.length) {
-    lines.push('\n## Recent Canvas Room chat');
-    for (const m of pRoom.slice(-16)) {
-      lines.push(`- ${m.senderName}${m.senderType === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 260)}`);
+    lines.push('\n## Canvas Room chat (earliest premise + recent messages)');
+    // Always preserve the earliest 8 messages (where core premise/audience is established) + latest 40 messages.
+    const selected =
+      pRoom.length <= 48
+        ? pRoom
+        : [...pRoom.slice(0, 8), null, ...pRoom.slice(-40)];
+    for (const m of selected) {
+      if (!m) {
+        lines.push('  ... (earlier middle messages omitted) ...');
+        continue;
+      }
+      lines.push(`- ${m.senderName}${m.senderType === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 800)}`);
     }
   }
   const pChannels = channels.filter((ch) => ch.projectId === projectId && ch.messages.length > 0);
   if (pChannels.length) {
     lines.push('\n## Team discussions (Humans)');
-    for (const ch of pChannels.slice(0, 8)) {
+    for (const ch of pChannels.slice(0, 10)) {
       lines.push(`### #${ch.name}${ch.topic ? ` (${ch.topic})` : ''}`);
-      for (const m of ch.messages.slice(-10)) {
-        lines.push(`- ${m.senderName}${m.role === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 260)}`);
+      for (const m of ch.messages.slice(-30)) {
+        lines.push(`- ${m.senderName}${m.role === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 600)}`);
       }
     }
   }
@@ -88,7 +97,7 @@ export async function projectContext(store: Store, projectId: string, opts: { ma
     lines.push('\n' + STRATA_ACTIONS_GUIDE);
   }
   const text = lines.join('\n');
-  const max = opts.maxChars ?? 24_000;
+  const max = opts.maxChars ?? 48_000;
   return text.length > max ? `${text.slice(0, max)}\n[context truncated]` : text;
 }
 

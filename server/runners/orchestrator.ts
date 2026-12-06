@@ -353,7 +353,13 @@ export class Orchestrator {
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli'), '--effort', effort];
-    args.push('--permission-mode', req.mode === 'task' ? 'acceptEdits' : 'plan');
+    if (req.mode === 'task') {
+      args.push('--permission-mode', 'acceptEdits');
+    } else {
+      // Never use `--permission-mode plan` for chat/canvas/humans/comments — it makes Claude refuse actions and write plan files!
+      // Instead disable local filesystem tools so chat runs stay read-only while freely emitting ```strata-action blocks.
+      args.push('--tools', '');
+    }
     let final: string | undefined;
     let error: string | undefined;
     const out = await streamLines('claude', args, {

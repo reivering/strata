@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, FileText, Hash, Kanban, Paperclip, Plus, Sparkles, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileText, Hash, Kanban, Paperclip, Plus, Sparkles, Square, Users, X } from 'lucide-react';
 import type { AgentModelId, AgentRunner, AgentRunnerStatus, ChatAttachment, HumanChannel, Member, ModuleId, Project } from '../../types/strata';
 import { channelsApi, type Author } from '../../lib/inbox';
-import { ApiError } from '../../lib/api';
+import { ApiError, post } from '../../lib/api';
 import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
 import { MessageAttachments, PendingAttachments, uploadChatFiles } from '../ChatAttachments';
@@ -343,8 +343,27 @@ export const HumansView: React.FC<HumansViewProps> = ({
                               : 'bg-surface border border-hairline text-primary whitespace-pre-wrap'
                           }`}
                         >
-                          {msg.text ? (isAgent ? <RichText text={msg.text} /> : msg.text) : msg.streaming ? <span className="text-muted animate-pulse">Thinking</span> : null}
+                          {msg.text ? (isAgent ? <RichText text={msg.text} /> : msg.text) : msg.streaming ? <span className="text-muted animate-pulse">Thinking...</span> : null}
                           <MessageAttachments items={msg.attachments} />
+                          {msg.streaming && (
+                            <div className="mt-2 flex items-center justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void post<{ changes?: import('../../types/strata').Change[] }>('/api/channels/cancel', {
+                                    channelId: active.id,
+                                    messageId: msg.id,
+                                  })
+                                    .then((r) => onApplyChanges(r.changes))
+                                    .catch(() => undefined)
+                                }
+                                className="h-6 px-2.5 rounded-[6px] border border-red-500/50 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                              >
+                                <Square className="w-2.5 h-2.5 fill-current" />
+                                <span>Stop</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         {(msg.linkedTaskId || msg.linkedContextId) && (
