@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Member } from '../types/strata';
 
 interface MentionOption {
@@ -22,27 +22,42 @@ export interface MentionInputProps {
   members: Record<string, Member>;
   currentUserId?: string;
   includeAi?: boolean;
+  multiline?: boolean;
+  onSubmit?: () => void;
+  onPasteFiles?: (files: File[]) => void;
   placeholder?: string;
   className?: string;
   disabled?: boolean;
   ariaLabel?: string;
 }
 
-/** Input with `@teammate` (and optional `@ai`/`@claude`/`@codex`/`@gemini`) autocomplete popup. */
+/** Input / auto-growing textarea with `@teammate` (and optional `@ai`/`@claude`/`@codex`/`@gemini`) autocomplete popup. */
 export const MentionInput: React.FC<MentionInputProps> = ({
   value,
   onChange,
   members,
   currentUserId,
   includeAi = false,
+  multiline = false,
+  onSubmit,
+  onPasteFiles,
   placeholder,
   className,
   disabled,
   ariaLabel,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [closedAt, setClosedAt] = useState<string | null>(null);
+
+  // Dynamically grow textarea height up to 180px so multi-line paragraphs stay readable while typing.
+  useEffect(() => {
+    if (!multiline || !textareaRef.current) return;
+    const el = textareaRef.current;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [value, multiline]);
 
   const trigger = useMemo(() => {
     const m = value.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
@@ -73,53 +88,101 @@ export const MentionInput: React.FC<MentionInputProps> = ({
 
   const open = !!trigger && options.length > 0 && closedAt !== value;
 
+  const focusField = () => {
+    requestAnimationFrame(() => {
+      if (multiline) textareaRef.current?.focus();
+      else inputRef.current?.focus();
+    });
+  };
+
   const insert = (opt: MentionOption) => {
     if (!trigger) return;
     const next = `${value.slice(0, trigger.start)}${opt.handle} `;
     onChange(next);
     setActiveIdx(0);
     setClosedAt(null);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    focusField();
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!open) return;
-    if (e.key === 'ArrowDown') {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (open) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIdx((i) => (i + 1) % options.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIdx((i) => (i - 1 + options.length) % options.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        insert(options[activeIdx % options.length]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setClosedAt(value);
+        return;
+      }
+    }
+    if (multiline && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      setActiveIdx((i) => (i + 1) % options.length);
-    } else if (e.key === 'ArrowUp') {
+      onSubmit?.();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    if (!onPasteFiles) return;
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length) {
       e.preventDefault();
-      setActiveIdx((i) => (i - 1 + options.length) % options.length);
-    } else if (e.key === 'Tab' || e.key === 'Enter') {
-      e.preventDefault();
-      insert(options[activeIdx % options.length]);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      setClosedAt(value);
+      onPasteFiles(files);
     }
   };
 
   return (
     <div className="relative flex-1 min-w-0">
-      <input
-        ref={inputRef}
-        value={value}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        onChange={(e) => {
-          setClosedAt(null);
-          setActiveIdx(0);
-          onChange(e.target.value);
-        }}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder}
-        className={className}
-      />
+      {multiline ? (
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={value}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          onChange={(e) => {
+            setClosedAt(null);
+            setActiveIdx(0);
+            onChange(e.target.value);
+          }}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          placeholder={placeholder}
+          className={`${className ?? ''} resize-none overflow-y-auto leading-relaxed`}
+        />
+      ) : (
+        <input
+          ref={inputRef}
+          value={value}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          onChange={(e) => {
+            setClosedAt(null);
+            setActiveIdx(0);
+            onChange(e.target.value);
+          }}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          placeholder={placeholder}
+          className={className}
+        />
+      )}
       {open && (
         <div
           role="listbox"
           aria-label="Mention suggestions"
-          className="absolute bottom-full left-0 mb-1.5 w-[240px] max-w-[calc(100vw-32px)] rounded-[10px] bg-elevated border border-strong p-1 z-50 shadow-lg"
+          className="absolute left-0 right-0 bottom-full mb-1.5 z-40 rounded-[10px] bg-elevated border border-strong p-1 shadow-xl space-y-0.5 max-h-[220px] overflow-y-auto"
         >
           {options.map((opt, idx) => (
             <button
@@ -131,12 +194,13 @@ export const MentionInput: React.FC<MentionInputProps> = ({
                 e.preventDefault();
                 insert(opt);
               }}
-              className={`w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between gap-2 text-left text-[12px] cursor-pointer ${
+              className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[12px] cursor-pointer ${
                 idx === activeIdx % options.length ? 'bg-selected text-primary' : 'text-secondary hover-surface hover:text-primary'
               }`}
             >
-              <span className="truncate font-medium">
-                {opt.label} <span className="font-mono text-[11px] text-muted">{opt.handle}</span>
+              <span className="truncate">
+                <span className="font-medium text-primary">{opt.label}</span>{' '}
+                <span className="font-mono text-[11px] text-muted">{opt.handle}</span>
               </span>
               <span className="text-[11px] text-muted shrink-0">{opt.isAi ? 'AI' : opt.sub}</span>
             </button>

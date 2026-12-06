@@ -89,6 +89,14 @@ export interface CanvasEdge {
   to: string;
 }
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeLabel: string;
+  url: string;
+}
+
 export interface CanvasRoomMessage {
   id: string;
   projectId: ProjectId;
@@ -98,6 +106,7 @@ export interface CanvasRoomMessage {
   modelId?: AgentModelId;
   timestamp: string;
   text: string;
+  attachments?: ChatAttachment[];
   createdNodeId?: string;
   /** An AI reply still being written, or one that failed. */
   status?: 'thinking' | 'error';
@@ -220,6 +229,7 @@ export interface HumanMessage {
   runnerId?: AgentModelId;
   timestamp: string;
   text: string;
+  attachments?: ChatAttachment[];
   mentions?: string[];
   /** Member name when an AI replied as someone's delegate. */
   byDelegateFor?: string;

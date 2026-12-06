@@ -86,6 +86,7 @@ export const canvasRoomMessages = sqliteTable('canvas_room_messages', {
   modelId: text('model_id'),
   timestamp: text('timestamp').notNull(),
   text: text('text').notNull(),
+  attachments: json<Record<string, unknown>[]>('attachments'),
   createdNodeId: text('created_node_id'),
   status: text('status'),
   suggestedCard: json<Record<string, unknown>>('suggested_card'),

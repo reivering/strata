@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FileText, Hash, Kanban, Plus, Sparkles, Users, X } from 'lucide-react';
-import type { AgentModelId, AgentRunner, AgentRunnerStatus, HumanChannel, Member, ModuleId, Project } from '../../types/strata';
+import { ArrowUp, FileText, Hash, Kanban, Paperclip, Plus, Sparkles, Users, X } from 'lucide-react';
+import type { AgentModelId, AgentRunner, AgentRunnerStatus, ChatAttachment, HumanChannel, Member, ModuleId, Project } from '../../types/strata';
 import { channelsApi, type Author } from '../../lib/inbox';
 import { ApiError } from '../../lib/api';
 import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
+import { MessageAttachments, PendingAttachments, uploadChatFiles } from '../ChatAttachments';
 import { RichText } from '../RichText';
 
 interface HumansViewProps {
@@ -37,6 +38,10 @@ export const HumansView: React.FC<HumansViewProps> = ({
 }) => {
   const [activeId, setActiveId] = useState(selectedId || channels[0]?.id || '');
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [model, setModel] = useState<AgentModelId>('claude-opus');
   const [sending, setSending] = useState(false);
 
@@ -90,25 +95,47 @@ export const HumansView: React.FC<HumansViewProps> = ({
     }
   };
 
-  const handleSend = async (e: React.FormEvent, summonRunner?: AgentModelId) => {
-    e.preventDefault();
-    if (!active || !input.trim() || sending) return;
+  const handleFiles = async (files: File[]) => {
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const { attachments: uploaded, changes } = await uploadChatFiles(project.id, files, currentUser.name);
+      onApplyChanges(changes);
+      if (uploaded.length) setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (err) {
+      onNotice(err instanceof ApiError ? err.message : 'Could not upload attachment');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const sendChannelMessage = async (summonRunner?: AgentModelId) => {
+    if (!active || (!input.trim() && !attachments.length) || sending || uploading) return;
     const text = input.trim();
+    const sentAttachments = attachments;
     setInput('');
+    setAttachments([]);
     setSending(true);
     try {
       const res = await channelsApi.send(active.id, text, author, {
         summonRunner,
         defaultRunner: model,
         reasoning: runners[model]?.reasoning,
+        ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
       });
       onApplyChanges(res.changes);
     } catch (err) {
       setInput(text);
+      setAttachments(sentAttachments);
       onNotice(err instanceof ApiError ? err.message : 'Could not send message');
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSend = async (e: React.FormEvent, summonRunner?: AgentModelId) => {
+    e.preventDefault();
+    await sendChannelMessage(summonRunner);
   };
 
   const handleAct = async (e: React.FormEvent) => {
@@ -273,6 +300,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                           }`}
                         >
                           {msg.text ? (isAgent ? <RichText text={msg.text} /> : msg.text) : msg.streaming ? <span className="text-muted animate-pulse">Thinking</span> : null}
+                          <MessageAttachments items={msg.attachments} />
                         </div>
 
                         {(msg.linkedTaskId || msg.linkedContextId) && (
@@ -307,27 +335,77 @@ export const HumansView: React.FC<HumansViewProps> = ({
               </div>
             </div>
 
-            {/* Composer */}
-            <div className="px-5 pb-4 pt-2 border-t border-hairline shrink-0">
+            {/* Composer (drag-and-drop media + Shift+Enter newlines) */}
+            <div
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types.includes('Files')) {
+                  e.preventDefault();
+                  setDragging(true);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const dropped = Array.from(e.dataTransfer?.files ?? []);
+                if (dropped.length) void handleFiles(dropped);
+              }}
+              className="px-5 pb-4 pt-2 border-t border-hairline shrink-0 relative"
+            >
+              {dragging && (
+                <div className="absolute inset-2 z-20 rounded-[12px] border-2 border-dashed border-[var(--accent)] bg-elevated/90 flex items-center justify-center pointer-events-none">
+                  <div className="text-[13px] font-medium text-primary">Drop images or files to send in #{active.name}</div>
+                </div>
+              )}
               <form
                 onSubmit={(e) => void handleSend(e)}
                 className="max-w-[720px] mx-auto rounded-[12px] bg-surface border border-hairline focus-within:border-strong p-2.5 space-y-2"
               >
-                <div className="flex items-center gap-2">
+                <PendingAttachments
+                  items={attachments}
+                  onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                />
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (picked.length) void handleFiles(picked);
+                  }}
+                />
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label="Attach media or file"
+                    title="Attach image or file (or drag & drop)"
+                    onClick={() => fileRef.current?.click()}
+                    className="w-8 h-8 rounded-[8px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                  >
+                    <Paperclip className="w-4 h-4" strokeWidth={1.5} />
+                  </button>
                   <MentionInput
+                    multiline
                     value={input}
                     onChange={setInput}
+                    onSubmit={() => void sendChannelMessage()}
+                    onPasteFiles={(files) => void handleFiles(files)}
                     members={members}
                     currentUserId={currentUser.id}
                     includeAi
                     disabled={sending}
                     ariaLabel={`Message #${active.name}`}
-                    placeholder={`Message #${active.name} — type @ to tag teammates or summon @claude / @codex / @gemini`}
-                    className="w-full bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
+                    placeholder={`Message #${active.name} — @ to tag, Shift+Enter for new line, or drop files`}
+                    className="w-full min-h-8 max-h-[180px] py-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
                   />
                   <button
                     type="button"
-                    disabled={sending || !input.trim()}
+                    disabled={sending || uploading || (!input.trim() && !attachments.length)}
                     onClick={(e) => void handleSend(e, model)}
                     title="Send and ask the selected AI to chime in"
                     className="h-8 px-2.5 rounded-[8px] bg-subtle hover-surface border border-hairline text-[12px] text-secondary hover:text-primary flex items-center gap-1 cursor-pointer disabled:opacity-35 shrink-0"
@@ -337,7 +415,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={sending || !input.trim()}
+                    disabled={sending || uploading || (!input.trim() && !attachments.length)}
                     aria-label="Send message"
                     className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center cursor-pointer disabled:opacity-35 shrink-0"
                   >
@@ -347,7 +425,9 @@ export const HumansView: React.FC<HumansViewProps> = ({
 
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-hairline flex-wrap">
                   <span className="text-[11.5px] text-muted">
-                    Messages stay human-only unless you tag @ai / @claude / @codex / @gemini or click Ask AI.
+                    {uploading
+                      ? 'Uploading attachment...'
+                      : 'Messages stay human-only unless you tag @ai / @claude / @codex / @gemini or click Ask AI.'}
                   </span>
                   <ModelMenu value={model} onChange={setModel} runners={runners} />
                 </div>

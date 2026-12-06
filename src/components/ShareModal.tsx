@@ -32,18 +32,23 @@ export function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-center gap-2">
-      <div className="flex-1 min-w-0 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary flex items-center overflow-hidden">
+      <div className={`flex-1 min-w-0 h-8 px-3 rounded-[8px] bg-canvas border font-mono text-[12px] text-primary flex items-center overflow-hidden transition-colors ${copied ? 'border-emerald-500/60' : 'border-hairline'}`}>
         <span className="truncate">{value}</span>
       </div>
       <button
+        type="button"
         onClick={() => {
           void navigator.clipboard?.writeText(value);
           setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
+          setTimeout(() => setCopied(false), 2500);
         }}
-        className="h-8 px-2.5 rounded-[8px] border border-hairline text-[12px] text-secondary hover:text-primary flex items-center gap-1.5 cursor-pointer shrink-0"
+        className={`h-8 px-2.5 rounded-[8px] border text-[12px] flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+          copied
+            ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400 font-medium'
+            : 'border-hairline text-secondary hover:text-primary'
+        }`}
       >
-        {copied ? <Check className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.2} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
     </div>
@@ -221,7 +226,11 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <button
                         type="button"
-                        className={primaryBtn}
+                        className={
+                          inviteCopied
+                            ? 'h-8 px-3 rounded-[8px] border border-emerald-500/60 bg-emerald-500/15 text-emerald-400 text-[12px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors'
+                            : primaryBtn
+                        }
                         disabled={busy === 'invite'}
                         onClick={() =>
                           void run('invite', async () => {
@@ -231,14 +240,15 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                             try {
                               await navigator.clipboard?.writeText(r.link);
                               setInviteCopied(true);
-                              setTimeout(() => setInviteCopied(false), 2000);
+                              setTimeout(() => setInviteCopied(false), 2500);
                             } catch {
                               // User can still click Copy on the field below
                             }
                           })
                         }
                       >
-                        {busy === 'invite' ? 'Creating link...' : inviteCopied ? 'Link copied!' : 'Create & copy invite link'}
+                        {inviteCopied && <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.2} />}
+                        {busy === 'invite' ? 'Creating link...' : inviteCopied ? 'Copied to clipboard' : 'Create & copy invite link'}
                       </button>
                       <button
                         type="button"

@@ -118,7 +118,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   roomMessages: {
     table: s.canvasRoomMessages as any,
     toRow: (m) =>
-      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'createdNodeId', 'status', 'suggestedCard']),
+      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'attachments', 'createdNodeId', 'status', 'suggestedCard']),
     fromRow: (r) => clean(r),
   },
   files: {

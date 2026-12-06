@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { INITIAL_CANVAS_EDGES, INITIAL_CANVAS_NODES, MEMBERS } from './data/mockData';
 import type {
   AgentModelId,
@@ -7,6 +7,7 @@ import type {
   CanvasNode,
   CanvasNodeKind,
   Change,
+  ChatAttachment,
   ClarifyQuestion,
   FeedbackItem,
   FinalizeBrief,
@@ -43,6 +44,7 @@ import { Welcome } from './components/access/Welcome';
 import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
 import { CanvasView, NEW_CANVAS_EVENT, type FinalizeApi } from './components/modules/CanvasView';
+import { uploadChatFiles } from './components/ChatAttachments';
 import { AgentChatPane, AgentsView } from './components/modules/AgentsView';
 import { HumansView } from './components/modules/HumansView';
 import { ContextView } from './components/modules/ContextView';
@@ -109,15 +111,23 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'info' | 'success' | 'error'>('info');
   const [activeBoardId, setActiveBoardId] = useState<string>('brd-onb-main');
   const [activeThreadId, setActiveThreadId] = useState<string>('th-onb');
   const [reportingKey, setReportingKey] = useState<string | undefined>(undefined);
 
   const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
-  const showNotice = useCallback((msg: string, action?: { label: string; run: () => void }) => {
+  const showNotice = useCallback((msg: string, action?: { label: string; run: () => void }, tone: 'info' | 'success' | 'error' = 'info') => {
+    const inferredTone =
+      tone !== 'info'
+        ? tone
+        : /^(failed|error|could not|cannot|unable|invalid|unauthorized|forbidden)/i.test(msg.trim())
+          ? 'error'
+          : 'info';
     setNotice(msg);
+    setNoticeTone(inferredTone);
     setNoticeAction(action ?? null);
-    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), action ? 6000 : 3200);
+    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), inferredTone === 'error' ? 7500 : action ? 6000 : 3500);
   }, []);
 
   const ws = useWorkspace(projectId, activeModule === 'canvas' ? activeBoardId : undefined, showNotice);
@@ -296,7 +306,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       ws.apply(res.changes);
       return res;
     } catch (e) {
-      showNotice((e as Error).message);
+      showNotice((e as Error).message, undefined, 'error');
       return undefined;
     }
   };
@@ -468,17 +478,33 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     }
   };
 
-  const handleSendRoomMessage = async (text: string, askAi: boolean, modelId: AgentModelId) => {
+  const handleSendRoomMessage = async (text: string, askAi: boolean, modelId: AgentModelId, attachments?: ChatAttachment[]) => {
     if (!activeBoard) return;
     await call(() =>
       post<WithChanges>(`/api/projects/${pid}/canvas/room`, {
         boardId: activeBoard.id,
         text,
+        ...(attachments?.length ? { attachments } : {}),
         senderName: currentUser.name,
         askAi,
         modelId,
       })
     );
+  };
+
+  const handleUploadChatFiles = async (files: File[]): Promise<ChatAttachment[]> => {
+    if (!live) {
+      showNotice('Start the Strata server to upload files', undefined, 'error');
+      return [];
+    }
+    try {
+      const { attachments, changes } = await uploadChatFiles(projectId, files, currentUser.name);
+      ws.apply(changes);
+      return attachments;
+    } catch (e) {
+      showNotice((e as Error).message || 'Could not upload file', undefined, 'error');
+      return [];
+    }
   };
 
   const handleAddSuggestedCard = async (messageId: string) => {
@@ -1144,6 +1170,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onGenerateCanvasCard={handleGenerateCanvasCard}
                 onSaveCardToFiles={handleSaveCardToFiles}
                 onSendRoomMessage={handleSendRoomMessage}
+                onUploadChatFiles={handleUploadChatFiles}
                 onClearCanvas={handleClearCanvas}
                 onRestoreSampleCanvas={handleRestoreSampleCanvas}
                 finalize={finalizeApi}
@@ -1479,20 +1506,43 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       )}
 
       {notice && (
-        <div className="fixed bottom-5 left-[260px] z-50 pl-3.5 pr-1.5 py-1.5 min-h-9 rounded-[8px] bg-elevated border border-strong text-[12.5px] text-primary flex items-center gap-3">
-          <span>{notice}</span>
+        <div
+          role={noticeTone === 'error' ? 'alert' : 'status'}
+          className={`fixed bottom-5 right-5 z-50 max-w-[440px] pl-3.5 pr-2 py-2.5 min-h-10 rounded-[10px] border text-[13px] flex items-center gap-2.5 shadow-2xl ${
+            noticeTone === 'error'
+              ? 'bg-red-950/95 border-red-500/80 text-red-50'
+              : noticeTone === 'success'
+                ? 'bg-emerald-950/95 border-emerald-500/70 text-emerald-50'
+                : 'bg-elevated border-strong text-primary'
+          }`}
+        >
+          {noticeTone === 'error' && <AlertCircle className="w-4 h-4 text-red-400 shrink-0" strokeWidth={2} />}
+          {noticeTone === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={2} />}
+          <span className="leading-snug flex-1">{notice}</span>
           {noticeAction && (
             <button
+              type="button"
               onClick={() => {
                 noticeAction.run();
                 setNotice(null);
                 setNoticeAction(null);
               }}
-              className="h-7 px-2.5 rounded-[6px] bg-subtle hover-surface text-[12px] font-medium cursor-pointer"
+              className="h-7 px-2.5 rounded-[6px] bg-white/10 hover:bg-white/20 text-[12px] font-medium cursor-pointer shrink-0"
             >
               {noticeAction.label}
             </button>
           )}
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              setNotice(null);
+              setNoticeAction(null);
+            }}
+            className="w-6 h-6 rounded-[6px] flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </button>
         </div>
       )}
 

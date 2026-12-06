@@ -68,16 +68,24 @@ export function channelRoutes(ctx: AppContext) {
   app.post('/channels/:channelId/messages', async (c) => {
     const ch = (await ctx.store.get('channels', c.req.param('channelId'))) as HumanChannel | undefined;
     if (!ch) return c.json({ error: 'Channel not found' }, 404);
+    const attachmentSchema = z.object({
+      id: z.string().max(80),
+      name: z.string().max(240),
+      mimeType: z.string().max(120),
+      sizeLabel: z.string().max(40),
+      url: z.string().max(500),
+    });
     const body = z
       .object({
-        text: z.string().trim().min(1).max(12_000),
+        text: z.string().trim().max(12_000).default(''),
+        attachments: z.array(attachmentSchema).max(12).optional(),
         summonRunner: runnerId.optional(),
         reasoning: reasoningOpt,
         defaultRunner: runnerId.default('claude-opus'),
         author: z.object({ name: z.string().max(60).optional(), handle: z.string().max(60).optional(), memberId: z.string().max(40).optional() }).default({}),
       })
       .safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: 'Write a message' }, 400);
+    if (!body.success || (!body.data.text && !body.data.attachments?.length)) return c.json({ error: 'Write a message' }, 400);
 
     const me = await actorId(ctx, c, body.data.author.memberId);
     const roster = await allMembers(ctx);
@@ -95,6 +103,7 @@ export function channelRoutes(ctx: AppContext) {
       senderHandle,
       timestamp: 'Just now',
       text: body.data.text,
+      ...(body.data.attachments?.length ? { attachments: body.data.attachments } : {}),
       ...(mentioned.length ? { mentions: mentioned.map((m) => m.id) } : {}),
     };
 

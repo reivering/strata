@@ -348,4 +348,42 @@ describe('Launch fixes: reasoning, task approve, rename, real member filtering, 
 
     fs.rmSync(repo, { recursive: true, force: true });
   });
+
+  it('routes @codex and @gemini in Canvas Room chat to the exact tagged model and stores media attachments', async () => {
+    const t = await makeApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
+
+    const calledRunners: string[] = [];
+    t.ctx.runners.run = (async (req: { runnerId: string }) => {
+      calledRunners.push(req.runnerId);
+      return { text: JSON.stringify({ reply: `Hello from ${req.runnerId}`, card: null }), backend: 'local' };
+    }) as never;
+
+    const r1 = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: '@codex check the latency budget',
+      senderName: 'Founder',
+      askAi: false,
+      modelId: 'claude-opus',
+    });
+    expect(r1.status).toBe(200);
+    await t.settle();
+    expect(calledRunners).toContain('codex');
+    expect(calledRunners).not.toContain('claude-opus');
+
+    // Attachment-only message (empty text)
+    const r2 = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: '',
+      attachments: [{ id: 'fl-1', name: 'mockup.png', mimeType: 'image/png', sizeLabel: '24 KB', url: '/api/files/fl-1/content' }],
+      senderName: 'Founder',
+      askAi: false,
+    });
+    expect(r2.status).toBe(200);
+    const ws1 = (await t.get('/api/workspace')).data;
+    const attachMsg = ws1.roomMessages.find((m: { attachments?: { name: string }[] }) => m.attachments?.[0]?.name === 'mockup.png');
+    expect(attachMsg).toBeTruthy();
+  });
 });

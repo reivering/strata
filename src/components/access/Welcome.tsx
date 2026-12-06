@@ -153,14 +153,19 @@ export function Welcome({
                     <span className="truncate">{link}</span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => {
                       void navigator.clipboard?.writeText(link);
                       setCopied(true);
-                      setTimeout(() => setCopied(false), 1500);
+                      setTimeout(() => setCopied(false), 2500);
                     }}
-                    className="h-9 px-3 rounded-[8px] border border-hairline text-[12px] text-secondary hover:text-primary flex items-center gap-1.5 cursor-pointer"
+                    className={`h-9 px-3 rounded-[8px] border text-[12px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      copied
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400 font-medium'
+                        : 'border-hairline text-secondary hover:text-primary'
+                    }`}
                   >
-                    {copied ? <Check className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.2} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                     {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>

@@ -2,6 +2,7 @@ import { PlanEditor } from '../canvas/PlanEditor';
 import { VoiceButton } from '../canvas/VoiceButton';
 import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
+import { MessageAttachments, PendingAttachments } from '../ChatAttachments';
 import { confirmDialog } from '../../lib/confirm';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -24,6 +25,7 @@ import {
   PanelRight,
   FolderInput,
   Maximize2,
+  Paperclip,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -34,6 +36,7 @@ import {
   CanvasNode,
   CanvasNodeKind,
   CanvasRoomMessage,
+  ChatAttachment,
   ClarifyQuestion,
   FinalizeBrief,
   FinalizePlan,
@@ -68,7 +71,8 @@ interface CanvasViewProps {
     fileFormat?: GeneratedFileFormat
   ) => Promise<'answered' | 'card' | undefined> | void;
   onSaveCardToFiles: (node: CanvasNode) => void;
-  onSendRoomMessage: (text: string, askAi: boolean, modelId: AgentModelId) => void;
+  onSendRoomMessage: (text: string, askAi: boolean, modelId: AgentModelId, attachments?: ChatAttachment[]) => void;
+  onUploadChatFiles?: (files: File[]) => Promise<ChatAttachment[]>;
   /** Solo: the AI answers every Room chat message. Team: only when asked. */
   solo: boolean;
   here: { clientId: string; name: string }[];
@@ -295,6 +299,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onGenerateCanvasCard,
   onSaveCardToFiles,
   onSendRoomMessage,
+  onUploadChatFiles,
   onClearCanvas,
   onRestoreSampleCanvas,
   finalize,
@@ -313,7 +318,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
   // On narrow screens Room chat opens over the canvas, so it starts closed there.
   const [roomOpen, setRoomOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
+  const [roomWidth, setRoomWidth] = useState<number>(() => {
+    const saved = Number(typeof window !== 'undefined' ? localStorage.getItem('strata.roomChatWidth') : 0);
+    return Number.isFinite(saved) && saved >= 240 && saved <= 760 ? saved : 320;
+  });
+  const [resizingRoom, setResizingRoom] = useState(false);
   const [roomInput, setRoomInput] = useState('');
+  const [roomAttachments, setRoomAttachments] = useState<ChatAttachment[]>([]);
+  const [roomDragging, setRoomDragging] = useState(false);
+  const [roomUploading, setRoomUploading] = useState(false);
+  const roomFileRef = useRef<HTMLInputElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [newBoardOpen, setNewBoardOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
@@ -326,6 +341,44 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Bottom generator composer state
   const [prompt, setPrompt] = useState('');
+  useEffect(() => {
+    const el = promptRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [prompt]);
+
+  const startRoomResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setResizingRoom(true);
+    const startX = e.clientX;
+    const startW = roomWidth;
+    let latestW = startW;
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.min(760, Math.max(320, Math.floor(window.innerWidth * 0.65)));
+      latestW = Math.max(240, Math.min(maxW, startW + (startX - ev.clientX)));
+      setRoomWidth(latestW);
+    };
+    const onUp = () => {
+      setResizingRoom(false);
+      localStorage.setItem('strata.roomChatWidth', String(latestW));
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleRoomFiles = async (files: File[]) => {
+    if (!files.length || !onUploadChatFiles) return;
+    setRoomUploading(true);
+    try {
+      const uploaded = await onUploadChatFiles(files);
+      if (uploaded.length) setRoomAttachments((prev) => [...prev, ...uploaded]);
+    } finally {
+      setRoomUploading(false);
+    }
+  };
   const [askAi, setAskAi] = useState(() => localStorage.getItem('strata.askAi') !== 'off');
   useEffect(() => {
     localStorage.setItem('strata.askAi', askAi ? 'on' : 'off');
@@ -485,8 +538,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setZoom((z) => Math.min(1.6, Math.max(0.45, Number((z * factor).toFixed(2)))));
   };
 
-  const handlePromptSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitPrompt = async () => {
     if (!prompt.trim()) return;
     const text = prompt.trim();
     setPrompt('');
@@ -495,13 +547,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     if (out === 'answered') setRoomOpen(true);
   };
 
+  const handlePromptSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPrompt();
+  };
+
+  const sendRoom = () => {
+    if (!roomInput.trim() && !roomAttachments.length) return;
+    const text = roomInput.trim();
+    const aiTag = text.match(/(?:^|\s)@(ai|claude|codex|gemini)\b/i)?.[1]?.toLowerCase();
+    const taggedModel: AgentModelId | undefined =
+      aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : undefined;
+    const wantsAi = solo || askAi || Boolean(aiTag);
+    onSendRoomMessage(text, wantsAi, taggedModel ?? genModel, roomAttachments.length ? roomAttachments : undefined);
+    setRoomInput('');
+    setRoomAttachments([]);
+  };
+
   const handleRoomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomInput.trim()) return;
-    const text = roomInput.trim();
-    const wantsAi = solo || askAi || /^@ai/i.test(text);
-    onSendRoomMessage(text, wantsAi, genModel);
-    setRoomInput('');
+    sendRoom();
   };
 
   // Delete or Backspace removes the selected card, unless you are typing somewhere.
@@ -1060,19 +1125,28 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             onSubmit={handlePromptSubmit}
             className="rounded-[14px] bg-elevated border border-strong p-2.5 space-y-2"
           >
-            <div className="flex items-center gap-2">
-              <VoiceButton onText={(text) => setPrompt(text)} />
-
-              <input
+            <div className="flex items-end gap-2">
+              <div className="pb-0.5">
+                <VoiceButton onText={(text) => setPrompt((p) => (p ? `${p}\n${text}` : text))} />
+              </div>
+              <textarea
+                ref={promptRef}
+                rows={1}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Describe a card, or ask a question"
-                className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void submitPrompt();
+                  }
+                }}
+                placeholder="Describe a card, or ask a question (Shift+Enter for new line)"
+                className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none resize-none overflow-y-auto leading-relaxed py-1 max-h-[200px]"
               />
-
               <button
                 type="submit"
                 disabled={!prompt.trim()}
+                aria-label="Send prompt"
                 className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 shrink-0"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
@@ -1089,9 +1163,51 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         </div>
       </div>
 
-      {/* Shared Canvas Group Chat Sidebar */}
+      {/* Shared Canvas Group Chat Sidebar (resizable left edge + drag-and-drop media) */}
       {roomOpen && (
-        <aside className="w-[312px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:bg-elevated max-lg:max-w-full">
+        <aside
+          style={{ width: typeof window !== 'undefined' && window.innerWidth >= 1024 ? roomWidth : undefined }}
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types.includes('Files')) {
+              e.preventDefault();
+              setRoomDragging(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRoomDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setRoomDragging(false);
+            const dropped = Array.from(e.dataTransfer?.files ?? []);
+            if (dropped.length) void handleRoomFiles(dropped);
+          }}
+          className="relative w-[320px] shrink-0 border-l border-hairline bg-surface/50 flex flex-col max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:bg-elevated max-lg:max-w-full"
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize room chat"
+            title="Drag to resize chat"
+            onPointerDown={startRoomResize}
+            className={`hidden lg:flex items-center justify-center absolute -left-1.5 top-0 bottom-0 w-3 cursor-col-resize z-30 group ${
+              resizingRoom ? 'bg-[var(--accent)]/20' : ''
+            }`}
+          >
+            <div
+              className={`w-[3px] h-10 rounded-full transition-colors ${
+                resizingRoom ? 'bg-[var(--accent)]' : 'bg-transparent group-hover:bg-[var(--accent)]/70'
+              }`}
+            />
+          </div>
+          {roomDragging && (
+            <div className="absolute inset-2 z-40 rounded-[12px] border-2 border-dashed border-[var(--accent)] bg-elevated/90 flex items-center justify-center pointer-events-none">
+              <div className="text-center space-y-1">
+                <Paperclip className="w-5 h-5 mx-auto text-[var(--accent)]" strokeWidth={1.5} />
+                <div className="text-[13px] font-medium text-primary">Drop media or files to send in chat</div>
+              </div>
+            </div>
+          )}
           <div className="h-11 px-4 border-b border-hairline flex items-center justify-between shrink-0">
             <span className="text-[13px] font-medium text-primary">Room chat</span>
             <span className="text-[11.5px] text-muted truncate">{solo ? `You and ${runners[genModel]?.name}` : `Team and ${runners[genModel]?.name}`}</span>
@@ -1125,15 +1241,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   </div>
                 ) : (
                   <div
-                    className={`p-2.5 rounded-[8px] text-[12.5px] leading-relaxed whitespace-pre-wrap ${
+                    className={`p-2.5 rounded-[8px] text-[12.5px] leading-relaxed whitespace-pre-wrap break-words ${
                       msg.status === 'error'
-                        ? 'bg-canvas border border-strong text-primary'
+                        ? 'bg-canvas border border-red-500/60 text-primary'
                         : msg.senderType === 'agent'
                           ? 'bg-canvas border border-hairline text-secondary'
                           : 'bg-surface border border-hairline text-primary'
                     }`}
                   >
                     {msg.text}
+                    <MessageAttachments items={msg.attachments} />
                   </div>
                 )}
                 {msg.status === 'error' && (
@@ -1171,29 +1288,69 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </div>
 
           <div className="h-5 px-4 text-[11.5px] text-muted truncate" aria-live="polite">
-            {typingNames.length === 1 && `${typingNames[0]} is typing`}
-            {typingNames.length === 2 && `${typingNames[0]} and ${typingNames[1]} are typing`}
-            {typingNames.length > 2 && 'Several people are typing'}
+            {roomUploading
+              ? 'Uploading attachment...'
+              : typingNames.length === 1
+                ? `${typingNames[0]} is typing`
+                : typingNames.length === 2
+                  ? `${typingNames[0]} and ${typingNames[1]} are typing`
+                  : typingNames.length > 2
+                    ? 'Several people are typing'
+                    : ''}
           </div>
 
           <form data-guide="room-input" onSubmit={handleRoomSubmit} className="px-3 pb-3 space-y-2">
-            <div className="flex items-center gap-1.5">
+            <PendingAttachments
+              items={roomAttachments}
+              onRemove={(id) => setRoomAttachments((prev) => prev.filter((a) => a.id !== id))}
+            />
+            <input
+              ref={roomFileRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (picked.length) void handleRoomFiles(picked);
+              }}
+            />
+            <div className="flex items-end gap-1.5">
+              {onUploadChatFiles && (
+                <button
+                  type="button"
+                  disabled={roomUploading}
+                  aria-label="Attach media or file"
+                  title="Attach image or file (or drag & drop into chat)"
+                  onClick={() => roomFileRef.current?.click()}
+                  className="h-8 w-8 rounded-[8px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                >
+                  <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              )}
               <MentionInput
+                multiline
                 value={roomInput}
                 onChange={(val) => {
                   setRoomInput(val);
                   if (!solo && val) onTyping();
                 }}
+                onSubmit={sendRoom}
+                onPasteFiles={(files) => void handleRoomFiles(files)}
                 members={members}
                 currentUserId={currentUser.id}
                 includeAi
                 ariaLabel="Canvas room chat message"
-                placeholder={solo || askAi ? `Ask ${runners[genModel]?.name ?? 'the AI'} or type @ to tag` : 'Message your team (@ to tag)'}
-                className="w-full h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+                placeholder={
+                  solo || askAi
+                    ? `Ask ${runners[genModel]?.name ?? 'the AI'}, @ tag, or drop files`
+                    : 'Message team (@ to tag, Shift+Enter newline)'
+                }
+                className="w-full min-h-8 max-h-[180px] px-2.5 py-1.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
                 type="submit"
-                disabled={!roomInput.trim()}
+                disabled={(!roomInput.trim() && !roomAttachments.length) || roomUploading}
                 className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-35 shrink-0"
               >
                 Send

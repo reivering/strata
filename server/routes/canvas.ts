@@ -152,7 +152,7 @@ export async function replyInRoom(ctx: AppContext, projectId: string, boardId: s
       const res = await ctx.runners.run({
         runnerId: modelId,
         system: await projectContext(ctx.store, projectId, { maxChars: 8_000 }),
-        prompt: `You are in the team's Room chat beside a design canvas. Answer the latest message in the chat, briefly and plainly, like a helpful teammate. Do not make a card. If a card would genuinely help (for example the answer is worth keeping on the canvas), suggest one.\n\nCards on the canvas:\n${cards.map((n) => `- [${n.kind}] ${n.title}: ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}\n\nChat so far:\n${history.map((m) => `${m.senderName}: ${m.text}`).join('\n')}\n\nReply with JSON only: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}`,
+        prompt: `You are in the team's Room chat beside a design canvas. Answer the latest message in the chat, briefly and plainly, like a helpful teammate. Do not make a card. If a card would genuinely help (for example the answer is worth keeping on the canvas), suggest one.\n\nCards on the canvas:\n${cards.map((n) => `- [${n.kind}] ${n.title}: ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}\n\nChat so far:\n${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}\n\nReply with JSON only: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}`,
         fallback: () =>
           JSON.stringify({ reply: 'I can answer once an AI account is connected. Open Setup guide in the sidebar to connect Claude, ChatGPT or Gemini.', card: null }),
       });
@@ -207,12 +207,20 @@ export function canvasRoutes(ctx: AppContext) {
     }
   });
 
-  /** Room chat. The AI replies when asked (Ask AI, @ai, or always in solo mode) and never places cards on its own. */
+  /** Room chat. The AI replies when asked (Ask AI, @ai/@claude/@codex/@gemini, or always in solo mode) and never places cards on its own. */
   app.post('/projects/:projectId/canvas/room', async (c) => {
+    const attachmentSchema = z.object({
+      id: z.string().max(80),
+      name: z.string().max(240),
+      mimeType: z.string().max(120),
+      sizeLabel: z.string().max(40),
+      url: z.string().max(500),
+    });
     const body = z
       .object({
         boardId: z.string(),
-        text: z.string().min(1).max(4000),
+        text: z.string().max(12_000).default(''),
+        attachments: z.array(attachmentSchema).max(12).optional(),
         senderName: z.string().max(60).default('Teammate'),
         askAi: z.boolean().optional(),
         modelId: modelIds.optional(),
@@ -220,7 +228,7 @@ export function canvasRoutes(ctx: AppContext) {
         askModel: modelIds.optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: 'Invalid message' }, 400);
+    if (!body.success || (!body.data.text.trim() && !body.data.attachments?.length)) return c.json({ error: 'Invalid message' }, 400);
     const projectId = c.req.param('projectId');
     const board = (await ctx.store.get('boards', body.data.boardId)) as CanvasBoard | undefined;
     if (!board || board.projectId !== projectId) return c.json({ error: 'Board not found' }, 404);
@@ -232,6 +240,7 @@ export function canvasRoutes(ctx: AppContext) {
       senderType: 'human',
       timestamp: 'Just now',
       text: body.data.text,
+      ...(body.data.attachments?.length ? { attachments: body.data.attachments } : {}),
     };
     const origin = c.req.header('x-strata-client');
     const changes = await commit(ctx, [upsert('roomMessages', msg)], origin);
@@ -296,9 +305,13 @@ export function canvasRoutes(ctx: AppContext) {
         });
       }
     }
-    const wantsAi = body.data.askAi || !!body.data.askModel || /(?:^|\s)@(ai|claude|codex|gemini)\b/i.test(body.data.text);
+    const aiTag = body.data.text.match(/(?:^|\s)@(ai|claude|codex|gemini)\b/i)?.[1]?.toLowerCase();
+    const taggedModel: z.infer<typeof modelIds> | undefined =
+      aiTag === 'claude' ? 'claude-opus' : aiTag === 'codex' ? 'codex' : aiTag === 'gemini' ? 'gemini' : undefined;
+    const wantsAi = body.data.askAi || !!body.data.askModel || !!aiTag;
     if (wantsAi) {
-      const r = await replyInRoom(ctx, projectId, board.id, body.data.modelId ?? body.data.askModel ?? 'claude-opus', origin);
+      const targetModel = taggedModel ?? body.data.modelId ?? body.data.askModel ?? 'claude-opus';
+      const r = await replyInRoom(ctx, projectId, board.id, targetModel, origin);
       changes.push(...r.changes);
     }
     return c.json({ changes });

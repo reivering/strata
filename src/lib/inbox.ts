@@ -1,4 +1,4 @@
-import type { AgentModelId, Change, HumanChannel, InboxItem, InboxPrefs, ReasoningEffort } from '../types/strata';
+import type { AgentModelId, Change, ChatAttachment, HumanChannel, InboxItem, InboxPrefs, ReasoningEffort } from '../types/strata';
 import { api, post } from './api';
 
 type WithChanges = { changes?: Change[] };
@@ -39,7 +39,7 @@ export const channelsApi = {
     channelId: string,
     text: string,
     author: Author,
-    opts?: { summonRunner?: AgentModelId; defaultRunner?: AgentModelId; reasoning?: ReasoningEffort }
+    opts?: { summonRunner?: AgentModelId; defaultRunner?: AgentModelId; reasoning?: ReasoningEffort; attachments?: ChatAttachment[] }
   ) => post<WithChanges>(`/api/channels/${enc(channelId)}/messages`, { text, author, ...opts }),
   act: (
     channelId: string,
