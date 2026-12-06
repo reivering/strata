@@ -5,6 +5,7 @@ import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, InboxItem, Inb
 import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { extractJson, projectContext } from '../projectContext';
+import { executeStrataActions, extractStrataActions } from '../actions';
 import { changedFiles, ensureWorktree, branchFor } from '../runners/worktrees';
 import { isoDate, tidyCopy, uid } from '../util';
 import type { Change } from '../../src/types/strata';
@@ -135,7 +136,21 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       fallback: () => localReply(thread, opts),
     });
     await pending;
-    const { text: body, question: raw } = extractQuestion(res.text || text);
+    const { cleanText: afterActions, actions } = extractStrataActions(res.text || text);
+    let actionNotes: string[] = [];
+    if (actions.length) {
+      const runnerInfo = await ctx.runners.runner(opts.runner);
+      const execRes = await executeStrataActions(ctx, actions, {
+        projectId: thread.projectId,
+        modelId: opts.runner,
+        actorName: runnerInfo.name,
+        actorId: opts.memberId,
+      });
+      actionNotes = execRes.summaries;
+    }
+    const { text: bodyRaw, question: raw } = extractQuestion(afterActions);
+    const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
+    const body = bodyRaw && summaryLines ? `${bodyRaw}\n\n${summaryLines}` : summaryLines || bodyRaw;
     const files = opts.mode === 'task' && thread.worktreePath ? await changedFiles(thread.worktreePath) : [];
     const quotaHit = !!res.error && QUOTA_RE.test(res.error);
     const simulated = !!res.simulated && files.length === 0;

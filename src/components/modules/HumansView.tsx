@@ -458,6 +458,7 @@ export const HumansView: React.FC<HumansViewProps> = ({
                     onSubmit={() => void sendChannelMessage()}
                     onPasteFiles={(files) => void handleFiles(files)}
                     members={members}
+                    runners={runners}
                     currentUserId={currentUser.id}
                     includeAi
                     disabled={sending}

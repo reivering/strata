@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../context';
-import { actorId, ownerMemberId } from '../inbox';
+import { actorId, memberName, ownerMemberId } from '../inbox';
 
 /** Codex device sign-ins in progress, by account id. */
 const logins = new Map<string, { state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>();
@@ -44,7 +44,13 @@ export function accountRoutes(ctx: AppContext, opts: { spawnCodex?: (home: strin
     const me = await actorId(ctx, c);
     const team = (await ctx.access.mode()) !== 'local';
     if (!personal && team && !(await isOwner(me))) return c.json({ error: 'Only the owner can add shared accounts. Add it as your own instead.' }, 403);
-    const account = await ctx.accounts.add({ provider, kind, label, secret, memberId: personal ? me : undefined });
+    let finalLabel = label?.trim();
+    if (!finalLabel) {
+      const provName = provider === 'codex' ? 'ChatGPT' : provider === 'gemini' ? 'Gemini' : 'Claude';
+      const who = personal ? (await memberName(ctx, me).catch(() => '')).split(/\s+/)[0] : '';
+      finalLabel = who ? `${who}'s ${provName}` : team ? `Team ${provName}` : provName;
+    }
+    const account = await ctx.accounts.add({ provider, kind, label: finalLabel, secret, memberId: personal ? me : undefined });
     return c.json({ account: ctx.accounts.view(account) });
   });
 

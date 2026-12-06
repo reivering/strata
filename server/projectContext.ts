@@ -1,17 +1,20 @@
 import type { Member, Project } from '../src/types/strata';
 import { members as membersTable, users as usersTable } from './db/schema';
 import type { Store } from './db/store';
+import { STRATA_ACTIONS_GUIDE } from './actions';
 
 /** Plain-text project context every agent thread and generation reads before answering. */
-export async function projectContext(store: Store, projectId: string, opts: { maxChars?: number } = {}): Promise<string> {
+export async function projectContext(store: Store, projectId: string, opts: { maxChars?: number; includeActions?: boolean } = {}): Promise<string> {
   const project = (await store.get('projects', projectId)) as Project | undefined;
   if (!project) return '';
-  const [docs, bps, tasks, files, channels, rawMembers, rawUsers] = await Promise.all([
+  const [docs, bps, tasks, files, channels, nodes, roomMessages, rawMembers, rawUsers] = await Promise.all([
     store.all('contextDocs'),
     store.all('blueprints'),
     store.all('tasks'),
     store.all('files'),
     store.all('channels'),
+    store.all('nodes'),
+    store.all('roomMessages'),
     store.db.select().from(membersTable),
     store.db.select({ memberId: usersTable.memberId }).from(usersTable),
   ]);
@@ -52,6 +55,20 @@ export async function projectContext(store: Store, projectId: string, opts: { ma
       lines.push(`- ${t.id} [${t.status}] ${t.title} (${t.milestone}${owner ? `, assignee ${owner}` : ''}, checklist ${done}/${t.checklist.length}${t.branch ? `, branch ${t.branch}` : ''})`);
     }
   }
+  const pNodes = nodes.filter((n) => n.projectId === projectId);
+  if (pNodes.length) {
+    lines.push('\n## Canvas cards');
+    for (const n of pNodes.slice(0, 30)) {
+      lines.push(`- ${n.id} [${n.kind}] "${n.title}": ${n.note.slice(0, 220)}`);
+    }
+  }
+  const pRoom = roomMessages.filter((m) => m.projectId === projectId && m.status !== 'thinking');
+  if (pRoom.length) {
+    lines.push('\n## Recent Canvas Room chat');
+    for (const m of pRoom.slice(-16)) {
+      lines.push(`- ${m.senderName}${m.senderType === 'agent' ? ' (AI)' : ''}: ${m.text.slice(0, 260)}`);
+    }
+  }
   const pChannels = channels.filter((ch) => ch.projectId === projectId && ch.messages.length > 0);
   if (pChannels.length) {
     lines.push('\n## Team discussions (Humans)');
@@ -66,6 +83,9 @@ export async function projectContext(store: Store, projectId: string, opts: { ma
   if (pFiles.length) {
     lines.push('\n## Files');
     for (const f of pFiles.slice(0, 40)) lines.push(`- ${f.name}${f.previewText ? `: ${f.previewText.slice(0, 160).replace(/\s+/g, ' ')}` : ''}`);
+  }
+  if (opts.includeActions !== false) {
+    lines.push('\n' + STRATA_ACTIONS_GUIDE);
   }
   const text = lines.join('\n');
   const max = opts.maxChars ?? 24_000;

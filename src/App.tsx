@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { INITIAL_CANVAS_EDGES, INITIAL_CANVAS_NODES, MEMBERS } from './data/mockData';
 import type {
@@ -218,6 +218,27 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   useEffect(() => {
     if (ws.status !== 'loading' && projects.length && !projects.some((p) => p.id === projectId)) setProjectId(projects[0].id);
   }, [ws.status, projects, projectId]);
+
+  // Popup notification whenever a new Inbox item arrives for the signed-in user (unless silenced in Settings).
+  const seenInboxRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (ws.status !== 'live') return;
+    const mine = cols.inbox.filter((i) => i.recipientId === currentUserId && !i.doneAt);
+    if (seenInboxRef.current === null) {
+      seenInboxRef.current = new Set(mine.map((i) => i.id));
+      return;
+    }
+    const fresh = mine.filter((i) => !seenInboxRef.current!.has(i.id));
+    for (const item of mine) seenInboxRef.current.add(item.id);
+    if (!fresh.length) return;
+    if (localStorage.getItem('strata.silencePopups') === 'true') return;
+    const latest = fresh[0];
+    showNotice(
+      latest.body ? `${latest.title} — ${latest.body.slice(0, 90)}` : latest.title,
+      { label: 'Open Inbox', run: () => setInboxOpen(true) },
+      'info'
+    );
+  }, [cols.inbox, currentUserId, ws.status, showNotice]);
   const currentUser =
     members[currentUserId] ??
     MEMBERS[currentUserId] ??

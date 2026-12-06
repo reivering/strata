@@ -486,4 +486,108 @@ describe('Launch fixes: reasoning, task approve, rename, real member filtering, 
     expect(updatedNode.comments.some((c: { text: string }) => c.text.includes('15-second round timer'))).toBe(true);
     expect(wsAfterCm.inbox.some((i: { kind: string; recipientId: string; title: string }) => i.kind === 'mention' && i.recipientId === 'nuha' && i.title.includes('Trivia Bluff Mode'))).toBe(true);
   });
+
+  it('executes universal strata-action blocks from card comments, Room chat, and Agents (regenerate visual, save to Files, create card, update task)', async () => {
+    const t = await makeApp();
+    const ws0 = (await t.get('/api/workspace')).data;
+    const projectId = ws0.projects[0].id as string;
+    const boardId = ws0.boards.find((b: { projectId: string }) => b.projectId === projectId).id as string;
+    const existingTask = ws0.tasks.find((x: { projectId: string }) => x.projectId === projectId);
+    const existingThread = ws0.threads.find((th: { projectId: string }) => th.projectId === projectId);
+
+    // 1. Create a visual card on Canvas
+    const gen = await t.post(`/api/projects/${projectId}/canvas/generate`, {
+      boardId,
+      prompt: 'Cover art for Sabah kart racing',
+      kind: 'visual',
+      modelId: 'codex',
+      authorName: 'Nana',
+    });
+    expect(gen.status).toBe(200);
+    await t.settle();
+    const cardId = gen.data.node.id as string;
+    const beforeAsset = (await t.get('/api/workspace')).data.nodes.find((n: { id: string }) => n.id === cardId)?.assetUrl;
+
+    // 2. Comment on that card asking AI to redesign it -> AI emits update_card with regeneratePrompt -> actually regenerates the visual!
+    let callCount = 0;
+    t.ctx.runners.run = (async () => {
+      callCount++;
+      if (callCount === 1) {
+        return {
+          text:
+            'Redrew the poster in a vibrant Jetpack Joyride style.\n```strata-action\n' +
+            JSON.stringify({ action: 'update_card', nodeId: cardId, regeneratePrompt: 'Vibrant colourful Jetpack Joyride Sabah kart racing poster' }) +
+            '\n```',
+          backend: 'local',
+        };
+      }
+      return { text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#ff3366"/></svg>', backend: 'local' };
+    }) as never;
+
+    const cm = await t.post(`/api/canvas/nodes/${cardId}/comments`, {
+      text: '@ai make it colourful like Jetpack Joyride',
+      modelId: 'codex',
+      author: { name: 'Nana', memberId: 'anan' },
+    });
+    expect(cm.status).toBe(200);
+    await t.settle();
+
+    const wsAfterRegen = (await t.get('/api/workspace')).data;
+    const regenCard = wsAfterRegen.nodes.find((n: { id: string }) => n.id === cardId);
+    expect(regenCard.assetUrl).toBeTruthy();
+    expect(regenCard.assetUrl).not.toBe(beforeAsset);
+    expect(regenCard.comments.some((c: { text: string }) => c.text.includes('Regenerated visual'))).toBe(true);
+
+    // 3. In Canvas Room chat, tell AI to save that card to Files AND update a Task's status!
+    t.ctx.runners.run = (async () => ({
+      text:
+        'Saved the cover art and updated the task.\n```strata-action\n' +
+        JSON.stringify([
+          { action: 'save_card_to_files', nodeId: cardId, filename: 'sabah-kart-cover.svg' },
+          { action: 'update_task', taskId: existingTask.id, status: 'Done' },
+        ]) +
+        '\n```',
+      backend: 'local',
+    })) as never;
+
+    const roomAct = await t.post(`/api/projects/${projectId}/canvas/room`, {
+      boardId,
+      text: `@codex save the cover image to files and mark ${existingTask.id} done`,
+      senderName: 'Nana',
+      askAi: true,
+      modelId: 'codex',
+    });
+    expect(roomAct.status).toBe(200);
+    await t.settle();
+
+    const wsAfterRoom = (await t.get('/api/workspace')).data;
+    expect(wsAfterRoom.files.some((f: { projectId: string; name: string }) => f.projectId === projectId && f.name === 'sabah-kart-cover.svg')).toBe(true);
+    expect(wsAfterRoom.tasks.find((x: { id: string }) => x.id === existingTask.id)?.status).toBe('Done');
+
+    // 4. In Agents thread, tell AI to create a Canvas card!
+    let agentStep = 0;
+    t.ctx.runners.run = (async () => {
+      agentStep++;
+      if (agentStep === 1) {
+        return {
+          text:
+            'Added the architecture note to your Canvas.\n```strata-action\n' +
+            JSON.stringify({ action: 'create_card', kind: 'note', title: 'LAN Sync Architecture', prompt: 'WebSocket 60Hz tick loop on host laptop' }) +
+            '\n```',
+          backend: 'local',
+        };
+      }
+      return { text: 'Host laptop runs authoritative 60Hz loop over home Wi-Fi.', backend: 'local' };
+    }) as never;
+
+    const agRes = await t.post(`/api/threads/${existingThread.id}/messages`, {
+      text: 'Go make a Canvas card for our LAN Sync Architecture',
+      author: { name: 'Nana', memberId: 'anan' },
+    });
+    expect(agRes.status).toBe(200);
+    await t.settle();
+
+    const wsAfterAgent = (await t.get('/api/workspace')).data;
+    expect(wsAfterAgent.nodes.some((n: { projectId: string; title: string }) => n.projectId === projectId && n.title === 'LAN Sync Architecture')).toBe(true);
+  });
 });

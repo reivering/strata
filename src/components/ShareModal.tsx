@@ -84,6 +84,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
   const [showEmailInvite, setShowEmailInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteNote, setInviteNote] = useState<string | null>(null);
+  const [silencePopups, setSilencePopups] = useState(() => typeof window !== 'undefined' && localStorage.getItem('strata.silencePopups') === 'true');
 
   const isOwner = session.user?.role === 'owner';
   const team = session.mode !== 'local';
@@ -195,6 +196,25 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                       );
                     })}
                   </div>
+                </Section>
+
+                <Section title="Notifications" hint="Show a popup toast when a new mention, agent question, or review lands in your Inbox.">
+                  <label className="flex items-center justify-between gap-3 p-3 rounded-[10px] bg-surface border border-hairline cursor-pointer">
+                    <div>
+                      <div className="text-[13px] font-medium text-primary">Silence popup notifications</div>
+                      <div className="text-[12px] text-muted">Inbox badge still updates silently in the sidebar.</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={silencePopups}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSilencePopups(next);
+                        localStorage.setItem('strata.silencePopups', next ? 'true' : 'false');
+                      }}
+                      className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    />
+                  </label>
                 </Section>
 
                 <Section title="AI on this computer" hint="The Claude, Codex and Gemini sign-ins this computer already has. Add more accounts, or your own, under AI accounts.">

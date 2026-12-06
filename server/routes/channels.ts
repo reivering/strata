@@ -6,6 +6,7 @@ import { background, commit, type AppContext } from '../context';
 import { upsert } from '../db/store';
 import { actorId, allMembers, extractMentions, inboxItem, memberName, notify } from '../inbox';
 import { projectContext } from '../projectContext';
+import { executeStrataActions, extractStrataActions } from '../actions';
 import { branchFor, ensureWorktree } from '../runners/worktrees';
 import { isoDate, tidyCopy, uid } from '../util';
 import { streamReply, tryDelegateReply } from './threads';
@@ -221,7 +222,22 @@ export function channelRoutes(ctx: AppContext) {
             `Reviewed #${ch.name} against your current Context, Blueprints, and Tasks. (Local mode: connect an AI account in Setup guide for live engineering opinions.)`,
         });
         await pending;
-        await patchChannelMessage(ctx, ch.id, msgId, { text: tidyCopy(res.text || text) || 'Done.', streaming: false });
+        const { cleanText, actions } = extractStrataActions(res.text || text);
+        let actionNotes: string[] = [];
+        if (actions.length) {
+          const runnerInfo = await ctx.runners.runner(summon);
+          const execRes = await executeStrataActions(ctx, actions, {
+            projectId: ch.projectId,
+            modelId: summon,
+            actorName: runnerInfo.name,
+            actorId: me,
+          });
+          actionNotes = execRes.summaries;
+        }
+        const clean = tidyCopy(cleanText);
+        const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
+        const finalText = clean && summaryLines ? `${clean}\n\n${summaryLines}` : summaryLines || clean || 'Done.';
+        await patchChannelMessage(ctx, ch.id, msgId, { text: finalText, streaming: false });
       });
     }
 

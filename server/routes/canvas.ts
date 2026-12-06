@@ -14,6 +14,7 @@ import { tidyCopy, uid } from '../util';
 import { cardKind, inferIntent } from '../canvas/intent';
 import { extractJson, projectContext } from '../projectContext';
 import { actorId, allMembers, extractMentions, inboxItem, notify } from '../inbox';
+import { executeStrataActions, extractStrataActions } from '../actions';
 import { tryDelegateReply } from './threads';
 
 const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
@@ -78,7 +79,9 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
     comments: [],
   };
   const changes: Change[] = [upsert('nodes', node)];
-  const anchor = nodes[nodes.length - 1];
+  const promptLower = prompt.toLowerCase();
+  const mentionedNode = nodes.find((n) => n.title.length >= 4 && promptLower.includes(n.title.toLowerCase()));
+  const anchor = mentionedNode ?? nodes[nodes.length - 1];
   if (anchor) {
     const edge: CanvasEdge = { id: uid('ed'), projectId, boardId: board.id, from: anchor.id, to: node.id };
     changes.push(upsert('edges', edge));
@@ -177,14 +180,39 @@ export async function replyInRoom(
         runnerId: modelId,
         accountId,
         signal: controller.signal,
-        system: await projectContext(ctx.store, projectId, { maxChars: 8_000 }),
-        prompt: `You are in the team's Room chat beside a design canvas. Answer the latest message in the chat, briefly and plainly, like a helpful teammate. Do not make a card. If a card would genuinely help (for example the answer is worth keeping on the canvas), suggest one.\n\nCards on the canvas:\n${cards.map((n) => `- [${n.kind}] ${n.title}: ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}\n\nChat so far:\n${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}\n\nReply with JSON only: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}`,
+        system: await projectContext(ctx.store, projectId, { maxChars: 12_000 }),
+        prompt: `You are in the team's Room chat beside a design canvas (boardId: ${boardId}). Answer the latest message briefly and plainly, like a helpful teammate.
+If the user explicitly asks you to perform a workspace action (create/regenerate/delete a card, save an asset to Files, create/update a Task, propose a Context update, or post to a Humans channel), include \`\`\`strata-action JSON blocks so Strata executes them immediately!
+Otherwise, if you are just answering a question and a card might help, you can return JSON: {"reply":"your answer","card":{"kind":"note|wireframe|visual|file","title":"short","note":"one or two sentences"} or null}.
+
+Cards on this canvas:
+${cards.map((n) => `- ${n.id} [${n.kind}] "${n.title}": ${n.note.slice(0, 160)}`).join('\n') || '- none yet'}
+
+Chat so far:
+${history.map((m) => `${m.senderName}: ${m.text}${m.attachments?.length ? ` [Attached: ${m.attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}]` : ''}`).join('\n')}`,
         fallback: () =>
           JSON.stringify({ reply: 'I can answer once an AI account is connected. Open Setup guide in the sidebar to connect Claude, ChatGPT or Gemini.', card: null }),
       });
       if (controller.signal.aborted) return;
-      const parsed = extractJson<{ reply?: string; card?: { kind?: string; title?: string; note?: string } | null }>(res.text);
-      const text = tidyCopy(String(parsed?.reply ?? res.text ?? '')).slice(0, 4000) || 'I do not have an answer for that yet.';
+      const { cleanText, actions } = extractStrataActions(res.text);
+      let actionNotes: string[] = [];
+      if (actions.length) {
+        const execRes = await executeStrataActions(ctx, actions, {
+          projectId,
+          boardId,
+          modelId,
+          accountId,
+          actorName: runner.name,
+        });
+        actionNotes = execRes.summaries;
+      }
+      const parsed = !actions.length ? extractJson<{ reply?: string; card?: { kind?: string; title?: string; note?: string } | null }>(cleanText) : undefined;
+      let text = tidyCopy(String(parsed?.reply ?? cleanText ?? '')).slice(0, 4000);
+      if (actionNotes.length) {
+        const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
+        text = text ? `${text}\n\n${summaryLines}` : summaryLines;
+      }
+      if (!text) text = 'Done.';
       const card = parsed?.card && parsed.card.title ? parsed.card : undefined;
       const kinds = ['note', 'wireframe', 'visual', 'file'] as const;
       done = {
@@ -462,11 +490,38 @@ export function canvasRoutes(ctx: AppContext) {
           const res = await ctx.runners.run({
             runnerId: targetModel,
             accountId: body.data.accountId,
-            system: await projectContext(ctx.store, node.projectId, { maxChars: 8_000 }),
-            prompt: `You are replying in the comments of a Canvas card.\nCard title: ${node.title}\nCard type: ${node.kind}\nCard notes:\n${node.note}\n\nComments so far:\n${[...node.comments, comment].map((cm) => `${cm.authorName}: ${cm.text}`).join('\n')}\n\nReply directly, concisely, and helpfully to ${authorName}'s latest comment.`,
+            system: await projectContext(ctx.store, node.projectId, { maxChars: 12_000 }),
+            prompt: `You are replying directly inside the comments of Canvas card ${node.id}.
+Your reply text is posted directly as a comment in Strata (never try to use Chrome or external browser tools).
+Card ID: ${node.id}
+Card title: ${node.title}
+Card type: ${node.kind}
+Card notes:
+${node.note}
+
+Comments so far:
+${[...node.comments, comment].map((cm) => `${cm.authorName}: ${cm.text}`).join('\n')}
+
+IMPORTANT: If ${authorName} asks you to redesign, redraw, or update this card (for example a more colourful poster visual, updated wireframe, or new note), or save this card as an asset in Files, or link it to another card, or create/edit a task or card — DO NOT just talk about it! Emit the \`\`\`strata-action JSON block (such as update_card with regeneratePrompt, save_card_to_files, create_card, create_task, or update_task) so Strata executes it right now!`,
             fallback: () => 'Connect an AI account in Setup guide or Settings -> AI accounts for live model replies on canvas cards.',
           });
-          replyText = tidyCopy(res.text).slice(0, 3000) || 'No reply generated.';
+          const { cleanText, actions } = extractStrataActions(res.text);
+          let actionNotes: string[] = [];
+          if (actions.length) {
+            const execRes = await executeStrataActions(ctx, actions, {
+              projectId: node.projectId,
+              boardId: node.boardId,
+              defaultNodeId: node.id,
+              modelId: targetModel,
+              accountId: body.data.accountId,
+              actorName: runner.name,
+              actorId: me,
+            });
+            actionNotes = execRes.summaries;
+          }
+          const clean = tidyCopy(cleanText).slice(0, 3000);
+          const summaryLines = actionNotes.map((s) => `✓ ${s}`).join('\n');
+          replyText = clean && summaryLines ? `${clean}\n\n${summaryLines}` : summaryLines || clean || 'Done.';
         } catch (e) {
           replyText = `Could not reply: ${(e as Error).message.slice(0, 200)}`;
         }

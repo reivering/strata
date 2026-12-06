@@ -20,6 +20,8 @@ export interface MentionInputProps {
   value: string;
   onChange: (value: string) => void;
   members: Record<string, Member>;
+  /** Optional runner statuses so unconfigured AIs are hidden from `@` suggestions. */
+  runners?: Record<string, { available?: boolean }>;
   currentUserId?: string;
   includeAi?: boolean;
   multiline?: boolean;
@@ -36,6 +38,7 @@ export const MentionInput: React.FC<MentionInputProps> = ({
   value,
   onChange,
   members,
+  runners,
   currentUserId,
   includeAi = false,
   multiline = false,
@@ -75,7 +78,21 @@ export const MentionInput: React.FC<MentionInputProps> = ({
         label: m.name,
         sub: m.id === currentUserId ? `${m.role} · You` : m.role,
       }));
-    const all = includeAi ? [...people, ...AI_OPTIONS] : people;
+    const aiChoices = includeAi
+      ? AI_OPTIONS.filter((opt) => {
+          if (!runners) return true;
+          const claudeOk = runners['claude-opus']?.available;
+          const codexOk = runners['codex']?.available;
+          const geminiOk = runners['gemini']?.available;
+          const anyConfigured = Boolean(claudeOk || codexOk || geminiOk);
+          if (opt.id === 'ai') return anyConfigured || Object.keys(runners).length > 0;
+          if (opt.id === 'claude') return Boolean(claudeOk);
+          if (opt.id === 'codex') return Boolean(codexOk);
+          if (opt.id === 'gemini') return Boolean(geminiOk);
+          return true;
+        })
+      : [];
+    const all = [...people, ...aiChoices];
     if (!trigger.query) return all.slice(0, 7);
     return all
       .filter(
@@ -84,7 +101,7 @@ export const MentionInput: React.FC<MentionInputProps> = ({
           o.label.toLowerCase().includes(trigger.query)
       )
       .slice(0, 7);
-  }, [trigger, members, currentUserId, includeAi]);
+  }, [trigger, members, runners, currentUserId, includeAi]);
 
   const open = !!trigger && options.length > 0 && closedAt !== value;
 

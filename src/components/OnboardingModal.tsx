@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, ArrowRight, X, Workflow, Download, Kanban } from 'lucide-react';
 import type { ProviderKey, ProviderStatus } from '../types/strata';
+import { api, ApiError, post } from '../lib/api';
+import { CopyField } from './ShareModal';
+import { ACCOUNTS_EVENT } from './ModelMenu';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -29,12 +32,31 @@ export const ProviderRow: React.FC<{
 }> = ({ status, providerKey, name, onConnect, onDisconnect }) => {
   const [busy, setBusy] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<'subscription' | 'api-key'>(providerKey === 'claude' || providerKey === 'codex' ? 'subscription' : 'api-key');
+  const [accountLabel, setAccountLabel] = useState('');
   const [secret, setSecret] = useState('');
+  const [codexLogin, setCodexLogin] = useState<{ accountId: string; state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const connected = !!status?.connected;
+  const connected = !!status?.connected || codexLogin?.state === 'done';
   const canCli = !!status?.cliDetected;
   const canOauth = !!status?.oauthConfigured;
-  const label = connected ? 'Connected' : canCli ? 'Use CLI session' : canOauth ? 'Sign in' : providerKey === 'github' ? 'Add token' : 'Add API key';
+  const supportsSub = providerKey === 'claude' || providerKey === 'codex';
+  const label = connected ? 'Connected' : canCli ? 'Use CLI session' : canOauth ? 'Sign in' : supportsSub ? 'Sign in / API key' : providerKey === 'github' ? 'Add token' : 'Add API key';
+
+  useEffect(() => {
+    if (!codexLogin || codexLogin.state !== 'waiting') return;
+    const t = setInterval(async () => {
+      const l = await api<{ state: 'idle' | 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>(`/api/ai-accounts/${codexLogin.accountId}/codex-login`).catch(() => null);
+      if (l && l.state !== 'waiting' && l.state !== 'idle') {
+        setCodexLogin((cur) => (cur ? { ...cur, ...l, state: l.state as 'done' | 'failed' } : null));
+        if (l.state === 'done') {
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+          setKeyOpen(false);
+        }
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [codexLogin]);
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -43,8 +65,44 @@ export const ProviderRow: React.FC<{
       await fn();
       setKeyOpen(false);
       setSecret('');
+      setAccountLabel('');
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startSubscriptionConnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (providerKey === 'codex') {
+        const created = await post<{ account: { id: string } }>('/api/ai-accounts', {
+          provider: 'codex',
+          kind: 'codex-home',
+          label: accountLabel.trim() || undefined,
+          personal: false,
+        });
+        const l = await post<{ state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>(`/api/ai-accounts/${created.account.id}/codex-login`);
+        setCodexLogin({ accountId: created.account.id, ...l });
+        window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+      } else if (providerKey === 'claude') {
+        if (!secret.trim()) return;
+        await post('/api/ai-accounts', {
+          provider: 'claude',
+          kind: 'claude-token',
+          label: accountLabel.trim() || undefined,
+          secret: secret.trim(),
+          personal: false,
+        });
+        window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+        setKeyOpen(false);
+        setSecret('');
+        setAccountLabel('');
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -81,7 +139,7 @@ export const ProviderRow: React.FC<{
             title="Disconnect"
             className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer bg-subtle text-primary border border-hairline hover:border-strong disabled:opacity-40"
           >
-            <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
             <span>Connected</span>
           </button>
         ) : (
@@ -97,28 +155,115 @@ export const ProviderRow: React.FC<{
         )}
       </div>
       {keyOpen && !secretOnly && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (secret.trim()) void act(() => onConnect(providerKey, secret.trim()));
-          }}
-          className="flex gap-2"
-        >
-          <input
-            autoFocus
-            type="password"
-            autoComplete="off"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={providerKey === 'github' ? 'GitHub personal access token' : `${name} API key`}
-            className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
-          />
-          <button type="submit" disabled={busy || !secret.trim()} className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
-            Save
-          </button>
-        </form>
+        <div className="space-y-2.5 pt-1">
+          {supportsSub && (
+            <div className="inline-flex rounded-[7px] bg-canvas border border-hairline p-0.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => setAuthTab('subscription')}
+                className={`h-6 px-2.5 rounded-[5px] cursor-pointer ${authTab === 'subscription' ? 'bg-selected text-primary font-medium' : 'text-muted hover:text-primary'}`}
+              >
+                {providerKey === 'codex' ? 'ChatGPT OAuth sign-in' : 'Claude subscription'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthTab('api-key')}
+                className={`h-6 px-2.5 rounded-[5px] cursor-pointer ${authTab === 'api-key' ? 'bg-selected text-primary font-medium' : 'text-muted hover:text-primary'}`}
+              >
+                API key
+              </button>
+            </div>
+          )}
+
+          {supportsSub && authTab === 'subscription' ? (
+            <div className="space-y-2">
+              <input
+                value={accountLabel}
+                onChange={(e) => setAccountLabel(e.target.value)}
+                placeholder={`Label, e.g. My ${providerKey === 'codex' ? 'ChatGPT' : 'Claude'} or Company ${providerKey === 'codex' ? 'ChatGPT' : 'Claude'}`}
+                className="w-full h-8 px-3 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+              />
+              {providerKey === 'codex' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void startSubscriptionConnect()}
+                    className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    {busy ? 'Starting OAuth sign-in...' : 'Sign in with ChatGPT OAuth'}
+                  </button>
+                  {codexLogin?.state === 'waiting' && (
+                    <div className="space-y-1.5 text-[12px] text-secondary">
+                      {codexLogin.url ? (
+                        <>
+                          <div>
+                            Open{' '}
+                            <a href={codexLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+                              {codexLogin.url}
+                            </a>{' '}
+                            and enter this code:
+                          </div>
+                          {codexLogin.code && <CopyField value={codexLogin.code} />}
+                        </>
+                      ) : (
+                        <div>Starting ChatGPT sign-in...</div>
+                      )}
+                    </div>
+                  )}
+                  {codexLogin?.state === 'failed' && <div className="text-[12px] text-red-400">{codexLogin.error}</div>}
+                </>
+              ) : (
+                <>
+                  <p className="text-[11.5px] text-muted">
+                    Run <code className="font-mono text-secondary">claude setup-token</code> in your terminal and paste the OAuth token below.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={secret}
+                      onChange={(e) => setSecret(e.target.value)}
+                      placeholder="Claude subscription OAuth token"
+                      className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !secret.trim()}
+                      onClick={() => void startSubscriptionConnect()}
+                      className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (secret.trim()) void act(() => onConnect(providerKey, secret.trim()));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                autoFocus
+                type="password"
+                autoComplete="off"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={providerKey === 'github' ? 'GitHub personal access token' : `${name} API key`}
+                className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+              />
+              <button type="submit" disabled={busy || !secret.trim()} className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
+                Save
+              </button>
+            </form>
+          )}
+        </div>
       )}
-      {error && <div className="text-[12px] text-secondary">{error}</div>}
+      {error && <div className="text-[12px] text-red-400">{error}</div>}
     </div>
   );
 };

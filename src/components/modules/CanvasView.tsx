@@ -460,7 +460,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [zoom, setZoom] = useState(1);
   const [isPanning, setIsPanning] = useState(false);
 
-  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
   const selectedNode = nodes.find((n) => n.id === selectedId) || null;
@@ -528,13 +528,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       return;
     }
 
-    setSelectedId(node.id);
     dragRef.current = {
       id: node.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: node.x,
       origY: node.y,
+      moved: false,
     };
   };
 
@@ -544,8 +544,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       onCursorMove((e.clientX - rect.left - pan.x) / zoom, (e.clientY - rect.top - pan.y) / zoom);
     }
     if (dragRef.current) {
-      const dx = (e.clientX - dragRef.current.startX) / zoom;
-      const dy = (e.clientY - dragRef.current.startY) / zoom;
+      const rawDx = e.clientX - dragRef.current.startX;
+      const rawDy = e.clientY - dragRef.current.startY;
+      if (Math.abs(rawDx) > 4 || Math.abs(rawDy) > 4) dragRef.current.moved = true;
+      if (!dragRef.current.moved) return;
+      const dx = rawDx / zoom;
+      const dy = rawDy / zoom;
       onMoveNode(
         dragRef.current.id,
         Math.round(dragRef.current.origX + dx),
@@ -565,6 +569,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handlePointerUp = () => {
+    if (dragRef.current && !dragRef.current.moved) {
+      setSelectedId(dragRef.current.id);
+    }
     if (panRef.current && !panRef.current.moved) {
       setSelectedId(null);
       setLinkingFromId(null);
@@ -575,7 +582,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent) => {
-    if ((e.target as HTMLElement).closest('aside, form, textarea, input')) return;
+    if ((e.target as HTMLElement).closest('[data-no-canvas-zoom], aside, form, textarea, input, [role="dialog"]')) return;
     const factor = e.deltaY < 0 ? 1.07 : 0.93;
     setZoom((z) => Math.min(1.6, Math.max(0.45, Number((z * factor).toFixed(2)))));
   };
@@ -1077,6 +1084,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {/* Floating Card Feedback Inspector — bounded height & scrollable so it never clips behind prompt bar */}
         {selectedNode && (
           <div
+            data-no-canvas-zoom
+            onWheel={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             className="absolute top-16 right-4 w-[310px] max-w-[calc(100%-32px)] max-h-[calc(100%-190px)] rounded-[12px] bg-elevated border border-strong z-30 flex flex-col overflow-hidden shadow-lg"
@@ -1168,6 +1177,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 onChange={setCommentText}
                 onSubmit={postComment}
                 members={members}
+                runners={runners}
                 currentUserId={currentUser.id}
                 includeAi
                 ariaLabel="Reply to card"
@@ -1456,6 +1466,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 onSubmit={sendRoom}
                 onPasteFiles={(files) => void handleRoomFiles(files)}
                 members={members}
+                runners={runners}
                 currentUserId={currentUser.id}
                 includeAi
                 ariaLabel="Canvas room chat message"

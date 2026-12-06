@@ -33,7 +33,7 @@ const INSTRUCTIONS: Record<string, string> = {
   wireframe:
     'Return one complete, self-contained HTML document for a low-fidelity grayscale wireframe of the screen described. Use inline CSS only, no scripts, no external assets, a neutral graphite palette, labelled boxes and realistic short copy. Return only the HTML.',
   visual:
-    'Return one SVG image (viewBox="0 0 800 500") that visualizes the idea as a clean concept diagram: rounded boxes, short labels, thin connector lines, neutral graphite colors. No scripts. Return only the SVG.',
+    'Return one rich, expressive, self-contained SVG illustration (viewBox="0 0 800 500") that brings the user’s visual request to life. Use bold colors, gradients, layered shapes, dynamic composition, and clean typography whenever the request asks for artwork, posters, covers, or colorful visuals (or clean diagram styling for architecture/flowcharts). No scripts or external URLs. Return only the <svg>...</svg>.',
   md: 'Write the requested document in Markdown with short headings and bullet lists. Return only the Markdown.',
   txt: 'Write the requested document as plain text with short sections. Return only the text.',
   pdf: 'Write the requested document as plain text with short titled sections, ready to be laid out as a PDF. Return only the text.',
@@ -131,7 +131,7 @@ Open questions
 export async function generateArtifact(ctx: AppContext, input: GenerateInput, projectName: string): Promise<GeneratedArtifact> {
   const format = input.kind === 'file' ? input.format ?? 'pdf' : undefined;
   const key = input.kind === 'file' ? format! : input.kind;
-  const system = await projectContext(ctx.store, input.projectId, { maxChars: 8_000 });
+  const system = await projectContext(ctx.store, input.projectId, { maxChars: 10_000, includeActions: false });
   const fallback = () => {
     if (input.kind === 'wireframe') return fallbackWireframe(input.prompt);
     if (input.kind === 'visual') return fallbackVisual(input.prompt);
