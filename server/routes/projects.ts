@@ -11,10 +11,10 @@ import { compilePlan } from '../floorplan/compiler';
 import { ensureProjectRepoSaved, githubForProject } from '../integrations/repoFlow';
 import {
   addOriginAndPush,
-  commitCount,
   deleteProjectEnvFile,
+  linkExistingRemote,
   listProjectEnvFiles,
-  replaceRepoWithClone,
+  localRepoHasWork,
   saveProjectEnvFile,
 } from '../runners/worktrees';
 import { parseRepo } from '../integrations/github';
@@ -161,19 +161,21 @@ export function projectRoutes(ctx: AppContext) {
       return c.json({ project: updated, repo: created, changes });
     }
 
-    // Link existing repo: only allowed while the Strata-managed local repo still has just its first commit.
+    // Link existing repo: refuse whenever the local repo has commits (>1), task branches, worktrees, or local edits.
     const parsed = parseRepo(body.data.repoUrl);
     if (!parsed) return c.json({ error: 'Enter a valid GitHub repository URL or owner/repo' }, 400);
-    const count = await commitCount(project.repoPath!);
-    if (project.repoManaged && count > 1) {
-      return c.json(
-        { error: 'This local project already has commits. Create a new GitHub repo to push your existing work instead.' },
-        409
-      );
+    const work = await localRepoHasWork(project.repoPath!);
+    if (work.hasWork) {
+      return c.json({ error: work.reason }, 409);
     }
     const info = await client.getRepo(parsed.owner, parsed.repo);
-    const cloned = await replaceRepoWithClone({ repoPath: project.repoPath!, cloneUrl: info.cloneUrl, token });
-    if (!cloned.ok) return c.json({ error: cloned.error || 'Could not clone GitHub repository' }, 502);
+    const linked = await linkExistingRemote({
+      repoPath: project.repoPath!,
+      cloneUrl: info.cloneUrl,
+      defaultBranch: info.defaultBranch,
+      token,
+    });
+    if (!linked.ok) return c.json({ error: linked.error || 'Could not link GitHub repository' }, linked.conflict ? 409 : 502);
     const updated: Project = { ...project, repoUrl: info.htmlUrl };
     const changes = await commit(ctx, [upsert('projects', updated)], origin);
     return c.json({ project: updated, repo: info, changes });

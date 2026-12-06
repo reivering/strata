@@ -486,24 +486,107 @@ export async function addOriginAndPush(opts: {
   return { ok: true };
 }
 
-/** Replace a fresh 1-commit local repo with a real clone of an existing GitHub repository. */
-export async function replaceRepoWithClone(opts: {
+/** Check whether a local project repo has any work (commits > 1, extra branches, active worktrees, or uncommitted edits). */
+export async function localRepoHasWork(repoPath: string): Promise<{ hasWork: boolean; reason?: string }> {
+  const count = await commitCount(repoPath);
+  if (count > 1) {
+    return { hasWork: true, reason: 'This local project already has commits. Create a new GitHub repo to push your existing work instead.' };
+  }
+  const branchesRes = await git(['branch', '--format=%(refname:short)'], repoPath);
+  if (branchesRes.code === 0) {
+    const branches = branchesRes.stdout
+      .split(/\r?\n/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (branches.length > 1) {
+      return { hasWork: true, reason: 'This local project already has task branches. Create a new GitHub repo to push your existing work instead.' };
+    }
+  }
+  const wtRes = await git(['worktree', 'list', '--porcelain'], repoPath);
+  if (wtRes.code === 0) {
+    const wtCount = wtRes.stdout
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('worktree ')).length;
+    if (wtCount > 1) {
+      return { hasWork: true, reason: 'This local project has active task worktrees. Create a new GitHub repo to push your existing work instead.' };
+    }
+  }
+  const clean = await isWorktreeClean(repoPath);
+  if (!clean) {
+    return { hasWork: true, reason: 'This local project has uncommitted changes. Create a new GitHub repo to push your existing work instead.' };
+  }
+  return { hasWork: false };
+}
+
+/**
+ * Link an untouched local repo to an existing GitHub repository by adding `origin` and fetching.
+ * Never deletes `repoPath`, and refuses if any commits (>1), task branches, or worktrees exist.
+ */
+export async function linkExistingRemote(opts: {
   repoPath: string;
   cloneUrl: string;
+  defaultBranch?: string;
   token?: string;
-}): Promise<{ ok: boolean; error?: string }> {
-  const tmpDir = `${opts.repoPath}.clone-${Date.now().toString(36)}`;
-  const target = authUrl(opts.cloneUrl, opts.token);
-  const res = await git(['clone', '--quiet', target, tmpDir]);
-  if (res.code !== 0) {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    return { ok: false, error: scrubToken(res.stderr.trim() || res.stdout.trim() || 'Clone failed', opts.token) };
+}): Promise<{ ok: boolean; error?: string; conflict?: boolean }> {
+  const work = await localRepoHasWork(opts.repoPath);
+  if (work.hasWork) {
+    return { ok: false, conflict: true, error: work.reason };
   }
-  // Remove token from cloned origin URL so we never store credentials in .git/config
-  await git(['remote', 'set-url', 'origin', opts.cloneUrl], tmpDir).catch(() => undefined);
-  await git(['config', 'core.longpaths', 'true'], tmpDir).catch(() => undefined);
-  fs.rmSync(opts.repoPath, { recursive: true, force: true });
-  fs.renameSync(tmpDir, opts.repoPath);
+
+  const prevOrigin = (await git(['remote', 'get-url', 'origin'], opts.repoPath)).stdout.trim();
+  const hadOrigin = !!prevOrigin;
+  if (hadOrigin) {
+    await git(['remote', 'set-url', 'origin', opts.cloneUrl], opts.repoPath);
+  } else {
+    await git(['remote', 'add', 'origin', opts.cloneUrl], opts.repoPath);
+  }
+
+  const target = authUrl(opts.cloneUrl, opts.token);
+  const fetched = await git(['fetch', '--prune', target, '+refs/heads/*:refs/remotes/origin/*'], opts.repoPath);
+  if (fetched.code !== 0) {
+    // Roll back remote configuration on fetch failure so the local repo stays untouched
+    if (hadOrigin) {
+      await git(['remote', 'set-url', 'origin', prevOrigin], opts.repoPath).catch(() => undefined);
+    } else {
+      await git(['remote', 'remove', 'origin'], opts.repoPath).catch(() => undefined);
+    }
+    return { ok: false, error: scrubToken(fetched.stderr.trim() || fetched.stdout.trim() || 'Fetch failed', opts.token) };
+  }
+
+  let remoteDefault = opts.defaultBranch;
+  if (!remoteDefault) {
+    const sym = await git(['ls-remote', '--symref', target, 'HEAD'], opts.repoPath);
+    const m = sym.stdout.match(/ref:\s+refs\/heads\/([^\s]+)\s+HEAD/);
+    if (m?.[1]) remoteDefault = m[1];
+  }
+  if (!remoteDefault) {
+    for (const candidate of ['main', 'master', 'develop']) {
+      if ((await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${candidate}`], opts.repoPath)).code === 0) {
+        remoteDefault = candidate;
+        break;
+      }
+    }
+  }
+
+  if (remoteDefault) {
+    const hasRef = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${remoteDefault}`], opts.repoPath)).code === 0;
+    if (hasRef) {
+      const prevBranch = (await git(['symbolic-ref', '--short', 'HEAD'], opts.repoPath)).stdout.trim();
+      const co = await git(['checkout', '-B', remoteDefault, `refs/remotes/origin/${remoteDefault}`], opts.repoPath);
+      if (co.code !== 0) {
+        return { ok: false, error: scrubToken(co.stderr.trim() || 'Could not check out remote default branch', opts.token) };
+      }
+      await git(['branch', '--set-upstream-to', `origin/${remoteDefault}`, remoteDefault], opts.repoPath).catch(() => undefined);
+      await git(['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${remoteDefault}`], opts.repoPath).catch(() => undefined);
+      if (prevBranch && prevBranch !== remoteDefault) {
+        await git(['branch', '-D', prevBranch], opts.repoPath).catch(() => undefined);
+      }
+    }
+  }
+
+  // Ensure credentials are never stored in .git/config
+  await git(['remote', 'set-url', 'origin', opts.cloneUrl], opts.repoPath).catch(() => undefined);
+  await git(['config', 'core.longpaths', 'true'], opts.repoPath).catch(() => undefined);
   return { ok: true };
 }
 

@@ -639,4 +639,87 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(fs.existsSync(path.join(project.repoPath, 'app.txt'))).toBe(true);
     expect(fs.readFileSync(path.join(project.repoPath, 'app.txt'), 'utf8')).toContain('legacy worktree file');
   });
+
+  it('Connect GitHub link existing repo: refuses when a task branch/worktree exists without deleting anything, and links untouched repo via remote+fetch', async () => {
+    const t = await freshApp();
+    // Create a local bare repo to act as the existing GitHub remote
+    const bareRemote = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-link-bare-'));
+    const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-link-seed-'));
+    cleanup.push(() => {
+      fs.rmSync(bareRemote, { recursive: true, force: true });
+      fs.rmSync(seedDir, { recursive: true, force: true });
+    });
+    execSync('git init --bare -q -b main', { cwd: bareRemote });
+    execSync(`git clone -q "${bareRemote}" .`, { cwd: seedDir });
+    fs.writeFileSync(path.join(seedDir, 'remote-file.txt'), 'from existing remote\n');
+    execSync('git add -A && git -c user.name=U -c user.email=u@u commit -q -m "remote init" && git push -q -u origin main', { cwd: seedDir });
+
+    await t.ctx.auth.saveCredential('github', { method: 'oauth', accessToken: 'fake-gh-token', refreshToken: null, expiresAt: null, account: 'tester' });
+    t.ctx.githubClient = (() => ({
+      getRepo: async () => ({
+        owner: 'acme',
+        repo: 'existing',
+        defaultBranch: 'main',
+        htmlUrl: 'https://github.com/acme/existing',
+        cloneUrl: bareRemote,
+        private: true,
+      }),
+    })) as never;
+
+    // Case A: project has ONLY 1 commit on main, BUT has a task branch + worktree (like Gameday with agent/t-102)
+    const pA = (await t.post('/api/projects', { name: 'HasBranchProj' })).data.project;
+    const taskA = {
+      id: 'T-950',
+      projectId: pA.id,
+      title: 'Phone join flow',
+      milestone: 'M1',
+      status: 'Ready' as const,
+      assigneeId: 'anan',
+      description: 'Add phone.txt',
+      checklist: [],
+      comments: [],
+      startWeek: 1,
+      durationWeeks: 1,
+    };
+    await commit(t.ctx, [upsert('tasks', taskA)]);
+    t.ctx.runners.run = (async (req: { cwd?: string }) => {
+      if (req.cwd) fs.writeFileSync(path.join(req.cwd, 'phone.txt'), 'precious work\n');
+      return { text: 'Added phone.txt.', backend: 'codex-cli' };
+    }) as never;
+
+    await t.post(`/api/tasks/${taskA.id}/dispatch`, { runnerId: 'codex' });
+    await t.settle();
+
+    // Main still has only 1 commit, while agent/t-950 exists with a worktree
+    const mainCommits = Number(execSync('git rev-list --count main', { cwd: pA.repoPath }).toString().trim());
+    expect(mainCommits).toBe(1);
+
+    const refused = await t.post(`/api/projects/${pA.id}/github/connect`, {
+      mode: 'link',
+      repoUrl: 'acme/existing',
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.data.error).toMatch(/task branch|worktree/i);
+
+    // Nothing was deleted: repo, branch agent/t-950, and worktree file are all still intact
+    expect(fs.existsSync(pA.repoPath)).toBe(true);
+    const branches = execSync('git branch --format=%(refname:short)', { cwd: pA.repoPath }).toString();
+    expect(branches).toContain('agent/t-950');
+    const wtPath = path.join(t.ctx.config.dataDir, 'worktrees', pA.id, 't-950');
+    expect(fs.existsSync(path.join(wtPath, 'phone.txt'))).toBe(true);
+
+    // Case B: untouched fresh project links cleanly via git remote add + fetch (without rm'ing repoPath)
+    const pB = (await t.post('/api/projects', { name: 'EmptyProj' })).data.project;
+    const markerFile = path.join(pB.repoPath, '.git', 'strata-no-rm-marker');
+    fs.writeFileSync(markerFile, 'kept');
+
+    const linked = await t.post(`/api/projects/${pB.id}/github/connect`, {
+      mode: 'link',
+      repoUrl: 'acme/existing',
+    });
+    expect(linked.status).toBe(200);
+    // .git directory was NEVER deleted and recreated!
+    expect(fs.existsSync(markerFile)).toBe(true);
+    expect(fs.existsSync(path.join(pB.repoPath, 'remote-file.txt'))).toBe(true);
+  });
 });
