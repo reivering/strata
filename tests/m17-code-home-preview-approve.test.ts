@@ -577,4 +577,66 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     const wsAfterAstro = (await t.get('/api/workspace')).data;
     expect(wsAfterAstro.tasks.some((tk: { title: string }) => tk.title === 'Design zombie wave spawner')).toBe(true);
   });
+
+  it('previews from task worktreePath (not empty main repo) and auto-migrates legacy standalone scratch worktrees', async () => {
+    const t = await freshApp();
+    const created = await t.post('/api/projects', { name: 'LegacyProj' });
+    const project = created.data.project;
+
+    // Simulate a legacy pre-migration standalone scratch repo on disk for T-901
+    const legacyDir = path.join(t.ctx.config.dataDir, 'worktrees', project.id, 't-901');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    execSync('git init -q -b agent/t-901', { cwd: legacyDir });
+    fs.writeFileSync(
+      path.join(legacyDir, 'package.json'),
+      JSON.stringify({ name: 'legacy-app', scripts: { start: 'node -e "console.log(\'http://localhost:\'+process.env.PORT)"' } })
+    );
+    fs.writeFileSync(path.join(legacyDir, 'app.txt'), 'legacy worktree file\n');
+    execSync('git add -A && git -c user.name=U -c user.email=u@u commit -q -m "Start task workspace"', { cwd: legacyDir });
+
+    const task = {
+      id: 'T-901',
+      projectId: project.id,
+      title: 'Legacy task',
+      milestone: 'M1',
+      status: 'In review' as const,
+      assigneeId: 'anan',
+      description: 'Legacy task description',
+      checklist: [],
+      comments: [],
+      branch: 'agent/t-901',
+      startWeek: 1,
+      durationWeeks: 1,
+    };
+    const thread = {
+      id: 'th-legacy-901',
+      projectId: project.id,
+      title: 'Legacy task (T-901)',
+      runnerId: 'codex' as const,
+      linkedTaskId: task.id,
+      branch: 'agent/t-901',
+      worktreePath: legacyDir,
+      status: 'active' as const,
+      updatedAt: 'Just now',
+      messages: [],
+    };
+    await commit(t.ctx, [upsert('tasks', task), upsert('threads', thread)]);
+
+    // 1. Preview MUST inspect thread.worktreePath (finding package.json) rather than empty project.repoPath
+    const prev = await t.post('/api/previews/start', { projectId: project.id, taskId: task.id });
+    expect(prev.status).toBe(200);
+    expect(prev.data.needsCommand).toBeFalsy();
+    expect(prev.data.preview?.command).toBe('npm start');
+    await t.post(`/api/previews/${task.id}/stop`, {});
+
+    // 2. View changes & Approve auto-migrate the standalone scratch repo into a real linked worktree and merge into main
+    const diff = await t.get(`/api/tasks/${task.id}/diff`);
+    expect(diff.status).toBe(200);
+    expect(diff.data.files.some((f: { path: string }) => f.path === 'app.txt')).toBe(true);
+
+    const ap = await t.post(`/api/tasks/${task.id}/review`, { action: 'approve', author: { name: 'Anan', memberId: 'anan' } });
+    expect(ap.status).toBe(200);
+    expect(fs.existsSync(path.join(project.repoPath, 'app.txt'))).toBe(true);
+    expect(fs.readFileSync(path.join(project.repoPath, 'app.txt'), 'utf8')).toContain('legacy worktree file');
+  });
 });

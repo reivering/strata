@@ -9,7 +9,7 @@ import { extractJson, projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
 
 const activeThreadRuns = new Map<string, AbortController>();
-import { baseBranch, changedFiles, branchFor } from '../runners/worktrees';
+import { baseBranch, changedFiles, branchFor, isStandaloneGitRepo } from '../runners/worktrees';
 import { extractStartCommand, finalizeTaskRun, prepareTaskWorktree, TASK_WORKTREE_INSTRUCTION } from '../integrations/repoFlow';
 import { isoDate, tidyCopy, uid } from '../util';
 import type { Change } from '../../src/types/strata';
@@ -588,7 +588,7 @@ export function threadRoutes(ctx: AppContext) {
     const me = await actorId(ctx, c, body.data.author.memberId);
     const effectiveTaskId = taskId ?? thread.linkedTaskId;
     // Follow-up messages inside an existing task thread must stay in task mode inside that task's worktree!
-    if (effectiveTaskId && (!thread.worktreePath || !fs.existsSync(thread.worktreePath))) {
+    if (effectiveTaskId && (!thread.worktreePath || !fs.existsSync(thread.worktreePath) || isStandaloneGitRepo(thread.worktreePath))) {
       const existingTask = (await ctx.store.get('tasks', effectiveTaskId)) as TaskItem | undefined;
       if (existingTask) {
         thread = await prepareWorktree(ctx, thread, existingTask, me, origin);

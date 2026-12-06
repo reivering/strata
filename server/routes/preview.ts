@@ -43,7 +43,7 @@ export function previewRoutes(ctx: AppContext) {
     if (body.data.taskId) {
       const task = (await ctx.store.get('tasks', body.data.taskId)) as TaskItem | undefined;
       if (!task) return c.json({ error: 'Task not found' }, 404);
-      const thread = (await ctx.store.all('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
+      const thread = (await ctx.store.allInternal('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
       cwd = thread?.worktreePath && fs.existsSync(thread.worktreePath) ? thread.worktreePath : project.repoPath;
       targetId = task.id;
     } else {

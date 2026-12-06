@@ -371,6 +371,11 @@ export class Store {
     return rows.map((r) => (drop.length ? clean(r, drop) : r)) as CollectionMap[K][];
   }
 
+  /** Load a collection including server-only fields (never send directly to browsers). */
+  async allInternal<K extends CollectionName>(name: K): Promise<(CollectionMap[K] & Row)[]> {
+    return (await this.loadRows(name)) as (CollectionMap[K] & Row)[];
+  }
+
   /** Load one entity, including server-only fields. */
   async get<K extends CollectionName>(name: K, id: string): Promise<(CollectionMap[K] & Row) | undefined> {
     const [row] = await this.loadRows(name, [id]);

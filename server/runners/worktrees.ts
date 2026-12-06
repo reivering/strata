@@ -206,6 +206,30 @@ export async function applyEnvFiles(dataDir: string, projectId: string, worktree
   }
 }
 
+/** True when a worktree directory is a legacy pre-migration standalone git repo (`.git` is a directory, not a worktree pointer file). */
+export function isStandaloneGitRepo(dir: string): boolean {
+  const dotGit = path.join(dir, '.git');
+  try {
+    return fs.existsSync(dotGit) && fs.statSync(dotGit).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function copyWorkingFiles(src: string, dest: string) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (entry.name === '.git') continue;
+    const from = path.join(src, entry.name);
+    const to = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyWorkingFiles(from, to);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
 /**
  * Create (or reuse) an isolated git worktree for a dispatched task branched from the project's
  * real repository and current base branch. Never creates a throwaway scratch repo.
@@ -238,9 +262,16 @@ export async function ensureWorktree(opts: {
   const branch = opts.branch || branchFor(opts.taskId);
   const dir = path.join(opts.dataDir, 'worktrees', opts.projectId, opts.taskId.toLowerCase());
 
+  let migratedFrom: string | null = null;
   if (fs.existsSync(path.join(dir, '.git'))) {
-    await applyEnvFiles(opts.dataDir, opts.projectId, dir);
-    return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+    if (!isStandaloneGitRepo(dir)) {
+      await applyEnvFiles(opts.dataDir, opts.projectId, dir);
+      return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };
+    }
+    // Upgrade legacy pre-migration standalone scratch repo into a real linked worktree on the project repo without losing files.
+    migratedFrom = `${dir}.migrate-${Date.now()}`;
+    copyWorkingFiles(dir, migratedFrom);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -254,7 +285,16 @@ export async function ensureWorktree(opts: {
   const args = branchExists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, startPoint];
   const res = await git(args, repoPath);
   if (res.code !== 0) {
+    if (migratedFrom && fs.existsSync(migratedFrom)) {
+      copyWorkingFiles(migratedFrom, dir);
+      fs.rmSync(migratedFrom, { recursive: true, force: true });
+    }
     throw new Error(`git worktree add failed: ${res.stderr.trim().slice(0, 300)}`);
+  }
+  if (migratedFrom && fs.existsSync(migratedFrom)) {
+    copyWorkingFiles(migratedFrom, dir);
+    fs.rmSync(migratedFrom, { recursive: true, force: true });
+    await commitWorktree({ dir, message: `Migrate task workspace (${opts.taskId})`, author: opts.author }).catch(() => undefined);
   }
   await applyEnvFiles(opts.dataDir, opts.projectId, dir);
   return { path: dir, branch, base, repoPath, repoCreated: created, source: 'git' };

@@ -12,6 +12,7 @@ import {
   ensureWorktree,
   fetchOrigin,
   hasChangesAgainstBase,
+  isStandaloneGitRepo,
   isWorktreeClean,
   localMergeBranch,
   pushBranch,
@@ -278,9 +279,13 @@ export async function getTaskDiff(ctx: AppContext, taskId: string): Promise<Bran
   if (!task) return { error: 'Task not found', status: 404 };
   const project = (await ctx.store.get('projects', task.projectId)) as Project | undefined;
   if (!project?.repoPath) return { error: 'This project does not have a repository yet', status: 404 };
-  const thread = (await ctx.store.all('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
+  let thread = (await ctx.store.allInternal('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
   const branch = task.branch || thread?.branch;
   if (!branch) return { error: 'This task does not have a branch yet', status: 404 };
+  if (thread?.worktreePath && isStandaloneGitRepo(thread.worktreePath)) {
+    const wt = await prepareTaskWorktree(ctx, project, task, task.assigneeId).catch(() => null);
+    if (wt) thread = { ...thread, worktreePath: wt.path, branch: wt.branch };
+  }
 
   const { repo, client } = await githubForProject(ctx, project);
   let githubDefaultBranch: string | undefined;
@@ -327,12 +332,18 @@ export async function approveTaskMerge(
   }
 
   const project = (await ctx.store.get('projects', task.projectId)) as Project | undefined;
-  const thread = (await ctx.store.all('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
+  let thread = (await ctx.store.allInternal('threads')).find((t) => t.linkedTaskId === task.id) as ThreadRow | undefined;
   const name = await memberName(ctx, opts.actorId);
   const author = await memberGitAuthor(ctx, opts.actorId);
 
   // Stop any running preview for this task before removing worktree / merging
   await ctx.previews?.stopByTarget(task.id).catch(() => undefined);
+
+  // Upgrade legacy pre-migration standalone scratch repo into a real project worktree before merging.
+  if (project && thread?.worktreePath && isStandaloneGitRepo(thread.worktreePath)) {
+    const wt = await prepareTaskWorktree(ctx, project, task, opts.actorId, opts.origin).catch(() => null);
+    if (wt) thread = { ...thread, worktreePath: wt.path, branch: wt.branch };
+  }
 
   // Ensure any trailing edits in the worktree are committed before merging
   if (thread?.worktreePath) {
@@ -507,7 +518,7 @@ export async function syncProjectPullRequests(
 
   const pulls = await client.pulls(repo.owner, repo.repo, 'all');
   const tasks = (await ctx.store.all('tasks')).filter((t) => t.projectId === project.id && t.branch);
-  const threads = (await ctx.store.all('threads')).filter((th) => th.projectId === project.id) as ThreadRow[];
+  const threads = (await ctx.store.allInternal('threads')).filter((th) => th.projectId === project.id) as ThreadRow[];
   const out: Change[] = [];
   const inboxNotes: ReturnType<typeof inboxItem>[] = [];
   let matched = 0;
