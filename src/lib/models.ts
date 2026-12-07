@@ -1,4 +1,20 @@
-import type { AgentModelId } from '../types/strata';
+import type { AgentModelId, ReasoningEffort } from '../types/strata';
+
+export interface ReasoningOption {
+  id: ReasoningEffort;
+  label: string;
+  hint: string;
+}
+
+export const REASONING_LEVELS: ReasoningOption[] = [
+  { id: 'low', label: 'Low', hint: 'Fastest, minimal reasoning' },
+  { id: 'medium', label: 'Medium', hint: 'Balanced speed and depth' },
+  { id: 'high', label: 'High', hint: 'Deep reasoning for hard tasks' },
+  { id: 'max', label: 'Max', hint: 'Maximum thinking budget' },
+];
+
+export const reasoningLabel = (level?: ReasoningEffort): string =>
+  REASONING_LEVELS.find((r) => r.id === level)?.label ?? 'Medium';
 
 export interface ModelOption {
   id: string;
@@ -69,4 +85,14 @@ export function modelLabel(id: string): string {
     .split('-')
     .map((w, i) => (i === 0 && /^gpt$/i.test(w) ? 'GPT' : w.charAt(0).toUpperCase() + w.slice(1)))
     .join(' ');
+}
+
+/** What pickers show instead of a usage figure: no CLI or API reports how much is left. */
+export function runnerState(r?: { available?: boolean; backend?: string; limitedUntil?: string; accounts?: number }): string {
+  if (!r) return 'Not connected';
+  if (r.limitedUntil && new Date(r.limitedUntil).getTime() > Date.now()) {
+    return `At its limit until ${new Date(r.limitedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
+  if (r.backend === 'local' || r.available === false) return 'Not connected';
+  return (r.accounts ?? 1) > 1 ? `Ready, ${r.accounts} accounts` : 'Ready';
 }

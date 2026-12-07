@@ -1,18 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ArrowRight, X, Workflow, Download, Plus, Copy } from 'lucide-react';
-import type { AiAccountView, ProviderKey, ProviderStatus } from '../types/strata';
+import { Check, ArrowRight, X, Workflow, Download, Kanban } from 'lucide-react';
+import type { ProviderKey, ProviderStatus } from '../types/strata';
+import { api, ApiError, post } from '../lib/api';
+import { CopyField } from './ShareModal';
+import { ACCOUNTS_EVENT } from './ModelMenu';
 
 interface OnboardingModalProps {
   open: boolean;
   providers: ProviderStatus[];
   onConnect: (key: ProviderKey, secret?: string) => Promise<void>;
   onDisconnect: (key: ProviderKey) => Promise<void>;
-  onAddAccount: AddAccount;
-  onStartDevice: StartDeviceSignIn;
-  onRemoveAccount: (id: string) => Promise<void>;
-  onRefresh: () => Promise<void>;
-  isOwner: boolean;
-  onFinishPath: (path: 'canvas' | 'import', enableGuide: boolean, driveUrl: string) => void;
+  onFinishPath: (path: 'canvas' | 'import' | 'sample', enableGuide: boolean, driveUrl: string) => void;
   onClose: () => void;
 }
 
@@ -25,7 +23,7 @@ const SUBTITLES: Record<ProviderKey, string> = {
   microsoft: 'Two-way mirror between Strata Files and a SharePoint or OneDrive library',
 };
 
-const ProviderRow: React.FC<{
+export const ProviderRow: React.FC<{
   status: ProviderStatus | undefined;
   providerKey: ProviderKey;
   name: string;
@@ -34,12 +32,52 @@ const ProviderRow: React.FC<{
 }> = ({ status, providerKey, name, onConnect, onDisconnect }) => {
   const [busy, setBusy] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<'subscription' | 'api-key'>(providerKey === 'claude' || providerKey === 'codex' ? 'subscription' : 'api-key');
+  const [accountLabel, setAccountLabel] = useState('');
   const [secret, setSecret] = useState('');
+  const [codexLogin, setCodexLogin] = useState<{ accountId: string; state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string } | null>(null);
+  const [claudeLogin, setClaudeLogin] = useState<{ accountId: string; state: 'waiting' | 'done' | 'failed'; url?: string; error?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const connected = !!status?.connected;
+  const connected = !!status?.connected || codexLogin?.state === 'done' || claudeLogin?.state === 'done';
   const canCli = !!status?.cliDetected;
   const canOauth = !!status?.oauthConfigured;
-  const label = connected ? 'Connected' : canCli ? 'Use CLI session' : canOauth ? 'Sign in' : providerKey === 'github' ? 'Add token' : 'Add API key';
+  const supportsSub = providerKey === 'claude' || providerKey === 'codex';
+  const label = connected ? 'Connected' : canCli ? 'Use CLI session' : canOauth ? 'Sign in' : supportsSub ? 'Sign in / API key' : providerKey === 'github' ? 'Add token' : 'Add API key';
+
+  useEffect(() => {
+    if (!codexLogin || codexLogin.state !== 'waiting') return;
+    const t = setInterval(async () => {
+      const l = await api<{ state: 'idle' | 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>(`/api/ai-accounts/${codexLogin.accountId}/codex-login`).catch(() => null);
+      if (l && l.state !== 'waiting' && l.state !== 'idle') {
+        setCodexLogin((cur) => (cur ? { ...cur, ...l, state: l.state as 'done' | 'failed' } : null));
+        if (l.state === 'done') {
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+          setKeyOpen(false);
+        }
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [codexLogin]);
+
+  useEffect(() => {
+    if (!claudeLogin || claudeLogin.state !== 'waiting') return;
+    const t = setInterval(async () => {
+      const l = await api<{ state: 'idle' | 'waiting' | 'done' | 'failed'; url?: string; error?: string }>(`/api/ai-accounts/${claudeLogin.accountId}/claude-login`).catch(() => null);
+      if (l) {
+        if (l.url && l.url !== claudeLogin.url) {
+          setClaudeLogin((cur) => (cur ? { ...cur, url: l.url } : null));
+        }
+        if (l.state !== 'waiting' && l.state !== 'idle') {
+          setClaudeLogin((cur) => (cur ? { ...cur, ...l, state: l.state as 'done' | 'failed' } : null));
+          if (l.state === 'done') {
+            window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+            setKeyOpen(false);
+          }
+        }
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [claudeLogin]);
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -48,8 +86,55 @@ const ProviderRow: React.FC<{
       await fn();
       setKeyOpen(false);
       setSecret('');
+      setAccountLabel('');
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startSubscriptionConnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (providerKey === 'codex') {
+        const created = await post<{ account: { id: string } }>('/api/ai-accounts', {
+          provider: 'codex',
+          kind: 'codex-home',
+          label: accountLabel.trim() || undefined,
+          personal: false,
+        });
+        const l = await post<{ state: 'waiting' | 'done' | 'failed'; url?: string; code?: string; error?: string }>(`/api/ai-accounts/${created.account.id}/codex-login`);
+        setCodexLogin({ accountId: created.account.id, ...l });
+        window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+      } else if (providerKey === 'claude') {
+        if (secret.trim()) {
+          await post('/api/ai-accounts', {
+            provider: 'claude',
+            kind: 'claude-token',
+            label: accountLabel.trim() || undefined,
+            secret: secret.trim(),
+            personal: false,
+          });
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+          setKeyOpen(false);
+          setSecret('');
+          setAccountLabel('');
+        } else {
+          const created = await post<{ account: { id: string } }>('/api/ai-accounts', {
+            provider: 'claude',
+            kind: 'claude-token',
+            label: accountLabel.trim() || undefined,
+            personal: false,
+          });
+          const l = await post<{ state: 'waiting' | 'done' | 'failed'; url?: string; error?: string }>(`/api/ai-accounts/${created.account.id}/claude-login`);
+          setClaudeLogin({ accountId: created.account.id, ...l });
+          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+        }
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -86,11 +171,13 @@ const ProviderRow: React.FC<{
             title="Disconnect"
             className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer bg-subtle text-primary border border-hairline hover:border-strong disabled:opacity-40"
           >
-            <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
             <span>Connected</span>
           </button>
         ) : (
           <button
+            type="button"
+            aria-label={`${label} for ${name}`}
             onClick={() => (needsSecret ? setKeyOpen((v) => !v) : void act(() => onConnect(providerKey)))}
             disabled={busy || (needsSecret && secretOnly)}
             className="h-8 px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer btn-primary disabled:opacity-40"
@@ -100,230 +187,160 @@ const ProviderRow: React.FC<{
         )}
       </div>
       {keyOpen && !secretOnly && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (secret.trim()) void act(() => onConnect(providerKey, secret.trim()));
-          }}
-          className="flex gap-2"
-        >
-          <input
-            autoFocus
-            type="password"
-            autoComplete="off"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={providerKey === 'github' ? 'GitHub personal access token' : `${name} API key`}
-            className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
-          />
-          <button type="submit" disabled={busy || !secret.trim()} className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
-            Save
-          </button>
-        </form>
-      )}
-      {error && <div className="text-[12px] text-secondary">{error}</div>}
-    </div>
-  );
-};
-
-const accountStatus = (a: AiAccountView) =>
-  a.limitedUntil
-    ? `At its usage limit until ${new Date(a.limitedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : a.method === 'api-key' || a.method === 'token'
-      ? `${a.method === 'token' ? 'Subscription' : 'API key'}, ${a.keyHint ?? ''}`
-      : a.signedIn
-        ? 'Signed in'
-        : 'Waiting for sign-in';
-
-export type AddAccount = (key: ProviderKey, method: 'cli' | 'api-key' | 'token', secret?: string, shared?: boolean) => Promise<void>;
-export type StartDeviceSignIn = (key: ProviderKey, shared?: boolean) => Promise<void>;
-
-const smallButton = 'h-8 px-3 rounded-[8px] bg-subtle border border-hairline hover:border-strong text-[12px] text-primary cursor-pointer disabled:opacity-40';
-const secretInput = 'flex-1 min-w-0 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong';
-
-/**
- * Claude, Codex or Gemini. Everyone connects their own accounts (ChatGPT browser sign-in, a Claude
- * subscription token, or API keys); the owner can also share accounts and the server's own CLI.
- */
-const AiProviderRow: React.FC<{
-  status: ProviderStatus | undefined;
-  providerKey: ProviderKey;
-  name: string;
-  isOwner: boolean;
-  onConnect: (key: ProviderKey, secret?: string) => Promise<void>;
-  onAddAccount: AddAccount;
-  onStartDevice: StartDeviceSignIn;
-  onRemoveAccount: (id: string) => Promise<void>;
-  onRefresh: () => Promise<void>;
-}> = ({ status, providerKey, name, isOwner, onConnect, onAddAccount, onStartDevice, onRemoveAccount, onRefresh }) => {
-  const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState<null | 'key' | 'token'>(null);
-  const [secret, setSecret] = useState('');
-  const [share, setShare] = useState(isOwner);
-  const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const accounts = status?.accounts ?? [];
-  const serverCli = !!status?.cliDetected;
-  const hasServerLogin = accounts.some((a) => a.shared && a.method === 'cli' && !a.signInCommand && !a.device);
-  const pending = accounts.some((a) => a.device);
-
-  // While a ChatGPT sign-in is open in someone's browser, check back until it completes.
-  useEffect(() => {
-    if (!pending) return;
-    const timer = setInterval(() => void onRefresh(), 3000);
-    return () => clearInterval(timer);
-  }, [pending, onRefresh]);
-
-  const act = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-      setSecret('');
-      setAdding(null);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copy = (id: string, text: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopiedId(id);
-  };
-
-  return (
-    <div className="p-4 space-y-2.5">
-      <div className="min-w-0">
-        <div className="text-[13.5px] font-medium text-primary">{name}</div>
-        <div className="text-[12px] text-muted mt-0.5">{status?.detail || SUBTITLES[providerKey]}</div>
-      </div>
-
-      {accounts.length > 0 && (
-        <ul className="space-y-1.5">
-          {accounts.map((a, i) => (
-            <li key={a.id} className="px-3 py-2 rounded-[8px] bg-canvas border border-hairline space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[12px]">
-                <span className="text-primary truncate">
-                  {accounts.length > 1 && <span className="text-muted tabular-nums">{i + 1}. </span>}
-                  {a.label}
-                  <span className="text-muted"> · {a.shared ? 'Shared' : 'Just you'}</span>
-                </span>
-                <span className="flex items-center gap-3 shrink-0">
-                  <span className="text-muted">{accountStatus(a)}</span>
-                  {a.canRemove && (
-                    <button onClick={() => void act(() => onRemoveAccount(a.id))} disabled={busy} className="text-muted hover:text-primary cursor-pointer">
-                      Remove
-                    </button>
-                  )}
-                </span>
-              </div>
-              {a.device && (
-                <div className="space-y-1.5">
-                  <div className="text-[11.5px] text-secondary">
-                    Open{' '}
-                    <a href={a.device.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 text-primary">
-                      {a.device.url}
-                    </a>{' '}
-                    and enter this code. Only use it for a sign-in you started here.
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <code className="px-2.5 py-1 rounded-[6px] bg-subtle font-mono text-[14px] tracking-wider text-primary">{a.device.code}</code>
-                    <button onClick={() => copy(a.id, a.device!.code)} className="px-2 h-7 rounded-[6px] bg-subtle border border-hairline text-[11px] text-secondary hover:text-primary flex items-center gap-1 cursor-pointer">
-                      <Copy className="w-3 h-3" strokeWidth={1.5} />
-                      {copiedId === a.id ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                </div>
-              )}
-              {a.signInCommand && !a.signedIn && (
-                <div className="space-y-1">
-                  <div className="text-[11.5px] text-muted">Run this in a terminal on the server and sign in with the other account{providerKey === 'claude' ? ', then type /login' : ''}:</div>
-                  <div className="flex gap-1.5">
-                    <code className="flex-1 min-w-0 truncate px-2 py-1 rounded-[6px] bg-subtle font-mono text-[11px] text-primary">{a.signInCommand}</code>
-                    <button
-                      onClick={() => copy(a.id, a.signInCommand!)}
-                      aria-label="Copy command"
-                      className="px-2 rounded-[6px] bg-subtle border border-hairline text-[11px] text-secondary hover:text-primary flex items-center gap-1 cursor-pointer"
-                    >
-                      <Copy className="w-3 h-3" strokeWidth={1.5} />
-                      {copiedId === a.id ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {providerKey === 'codex' && (
-          <button onClick={() => void act(() => onStartDevice(providerKey, share))} disabled={busy} className={smallButton}>
-            Sign in with ChatGPT
-          </button>
-        )}
-        {providerKey === 'claude' && (
-          <button onClick={() => setAdding(adding === 'token' ? null : 'token')} className={smallButton}>
-            Use your Claude subscription
-          </button>
-        )}
-        <button onClick={() => setAdding(adding === 'key' ? null : 'key')} className={`${smallButton} flex items-center gap-1.5`}>
-          <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>API key</span>
-        </button>
-        {isOwner && serverCli && !hasServerLogin && (
-          <button onClick={() => void act(() => onConnect(providerKey))} disabled={busy} className={smallButton}>
-            Share this server's CLI sign-in
-          </button>
-        )}
-        {isOwner && serverCli && hasServerLogin && providerKey !== 'gemini' && (
-          <button onClick={() => void act(() => onAddAccount(providerKey, 'cli', undefined, true))} disabled={busy} className={smallButton}>
-            Another CLI sign-in on the server
-          </button>
-        )}
-      </div>
-
-      {adding && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (secret.trim()) void act(() => onAddAccount(providerKey, adding === 'token' ? 'token' : 'api-key', secret.trim(), share));
-          }}
-          className="space-y-1.5"
-        >
-          {adding === 'token' && (
-            <p className="text-[11.5px] text-muted leading-relaxed">
-              On your own computer, run <code className="font-mono text-primary">claude setup-token</code>. Sign in, paste the code from the browser back into the terminal, then paste the long token it prints here (it starts with <code className="font-mono text-primary">sk-ant-oat</code>). It runs on your Claude plan.
-            </p>
+        <div className="space-y-2.5 pt-1">
+          {supportsSub && (
+            <div className="inline-flex rounded-[7px] bg-canvas border border-hairline p-0.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => setAuthTab('subscription')}
+                className={`h-6 px-2.5 rounded-[5px] cursor-pointer ${authTab === 'subscription' ? 'bg-selected text-primary font-medium' : 'text-muted hover:text-primary'}`}
+              >
+                {providerKey === 'codex' ? 'ChatGPT OAuth sign-in' : 'Claude subscription'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthTab('api-key')}
+                className={`h-6 px-2.5 rounded-[5px] cursor-pointer ${authTab === 'api-key' ? 'bg-selected text-primary font-medium' : 'text-muted hover:text-primary'}`}
+              >
+                API key
+              </button>
+            </div>
           )}
-          <div className="flex gap-2">
-            <input
-              autoFocus
-              type="password"
-              autoComplete="off"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder={adding === 'token' ? 'Claude subscription token' : `${name} API key`}
-              aria-label={adding === 'token' ? 'Claude subscription token' : `${name} API key`}
-              className={secretInput}
-            />
-            <button type="submit" disabled={busy || !secret.trim()} className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
-              Save
-            </button>
-          </div>
-        </form>
-      )}
 
-      {isOwner && (
-        <label className="flex items-center gap-2 text-[12px] text-secondary cursor-pointer select-none">
-          <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="accent-[var(--accent)]" />
-          <span>Share new accounts with everyone in this workspace</span>
-        </label>
+          {supportsSub && authTab === 'subscription' ? (
+            <div className="space-y-2">
+              <input
+                value={accountLabel}
+                onChange={(e) => setAccountLabel(e.target.value)}
+                placeholder={`Label, e.g. My ${providerKey === 'codex' ? 'ChatGPT' : 'Claude'} or Company ${providerKey === 'codex' ? 'ChatGPT' : 'Claude'}`}
+                className="w-full h-8 px-3 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+              />
+              {providerKey === 'codex' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void startSubscriptionConnect()}
+                    className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    {busy ? 'Starting OAuth sign-in...' : 'Sign in with ChatGPT OAuth'}
+                  </button>
+                  {codexLogin?.state === 'waiting' && (
+                    <div className="space-y-1.5 text-[12px] text-secondary">
+                      {codexLogin.url ? (
+                        <>
+                          <div>
+                            Open{' '}
+                            <a href={codexLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+                              {codexLogin.url}
+                            </a>{' '}
+                            and enter this code:
+                          </div>
+                          {codexLogin.code && <CopyField value={codexLogin.code} />}
+                        </>
+                      ) : (
+                        <div>Starting ChatGPT sign-in...</div>
+                      )}
+                    </div>
+                  )}
+                  {codexLogin?.state === 'failed' && <div className="text-[12px] text-red-400">{codexLogin.error}</div>}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void startSubscriptionConnect()}
+                    className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    {busy ? 'Starting Claude sign-in...' : 'Sign in with Claude in browser'}
+                  </button>
+                  {claudeLogin?.state === 'waiting' && claudeLogin.url && (
+                    <div className="space-y-1.5 text-[12px] text-secondary">
+                      <div>
+                        Open{' '}
+                        <a href={claudeLogin.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2 font-medium">
+                          Claude sign-in page
+                        </a>
+                        , approve access, and paste the authorization code below.
+                      </div>
+                    </div>
+                  )}
+                  {claudeLogin?.state === 'failed' && <div className="text-[12px] text-secondary">{claudeLogin.error}</div>}
+                  <div className="flex gap-2">
+                    <input
+                      type={claudeLogin?.state === 'waiting' ? 'text' : 'password'}
+                      autoComplete="off"
+                      value={secret}
+                      onChange={(e) => setSecret(e.target.value)}
+                      placeholder={claudeLogin?.state === 'waiting' ? 'Paste authorization code here' : 'Or paste token from claude setup-token'}
+                      className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !secret.trim()}
+                      onClick={async () => {
+                        if (!secret.trim()) return;
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          const val = secret.trim();
+                          if (claudeLogin?.accountId && claudeLogin.state === 'waiting' && !/^sk-ant-oat/i.test(val)) {
+                            await post(`/api/ai-accounts/${claudeLogin.accountId}/claude-code`, { code: val });
+                          } else if (claudeLogin?.accountId) {
+                            await post(`/api/ai-accounts/${claudeLogin.accountId}/token`, { secret: val });
+                          } else {
+                            await post('/api/ai-accounts', {
+                              provider: 'claude',
+                              kind: 'claude-token',
+                              label: accountLabel.trim() || undefined,
+                              secret: val,
+                              personal: false,
+                            });
+                          }
+                          setClaudeLogin((cur) => (cur ? { ...cur, state: 'done' } : { accountId: 'saved', state: 'done' }));
+                          setSecret('');
+                          setKeyOpen(false);
+                          window.dispatchEvent(new Event(ACCOUNTS_EVENT));
+                        } catch (e) {
+                          setError(e instanceof ApiError ? e.message : (e as Error).message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      {claudeLogin?.state === 'waiting' ? 'Submit code' : 'Save token'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (secret.trim()) void act(() => onConnect(providerKey, secret.trim()));
+              }}
+              className="flex gap-2"
+            >
+              <input
+                autoFocus
+                type="password"
+                autoComplete="off"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={providerKey === 'github' ? 'GitHub personal access token' : `${name} API key`}
+                className="flex-1 h-8 px-3 rounded-[8px] bg-canvas border border-hairline font-mono text-[12px] text-primary outline-none focus:border-strong"
+              />
+              <button type="submit" disabled={busy || !secret.trim()} className="h-8 px-3 rounded-[8px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40">
+                Save
+              </button>
+            </form>
+          )}
+        </div>
       )}
-      {accounts.length > 1 && <div className="text-[11.5px] text-muted">Your own accounts are used first, then shared ones. When one hits its usage limit, Strata moves to the next.</div>}
-      {error && <div className="text-[12px] text-secondary">{error}</div>}
+      {error && <div className="text-[12px] text-red-400">{error}</div>}
     </div>
   );
 };
@@ -333,11 +350,6 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   providers,
   onConnect,
   onDisconnect,
-  onAddAccount,
-  onStartDevice,
-  onRemoveAccount,
-  onRefresh,
-  isOwner,
   onFinishPath,
   onClose,
 }) => {
@@ -397,7 +409,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <div>
                 <h2 className="text-[18px] font-medium text-primary">Connect your AI accounts</h2>
                 <p className="text-[13px] text-secondary mt-1 leading-relaxed">
-                  Connect your own Claude, ChatGPT and Gemini accounts so your work runs on your plans. Sign in with ChatGPT, paste a Claude subscription token, or add API keys. Add several and Strata switches when one runs out.
+                  Strata detects signed-in Claude, Codex and Gemini CLIs on your computer, or lets you sign in directly with a Claude or ChatGPT subscription or API key. You can manage multiple accounts later in Settings.
                 </p>
               </div>
 
@@ -409,18 +421,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     ['gemini', 'Gemini'],
                   ] as const
                 ).map(([key, name]) => (
-                  <AiProviderRow
-                    key={key}
-                    providerKey={key}
-                    name={name}
-                    status={byKey(key)}
-                    isOwner={isOwner}
-                    onConnect={onConnect}
-                    onAddAccount={onAddAccount}
-                    onStartDevice={onStartDevice}
-                    onRemoveAccount={onRemoveAccount}
-                    onRefresh={onRefresh}
-                  />
+                  <ProviderRow key={key} providerKey={key} name={name} status={byKey(key)} onConnect={onConnect} onDisconnect={onDisconnect} />
                 ))}
               </div>
 
@@ -504,6 +505,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     title: 'Import an existing repo and Claude or Codex chat',
                     desc: 'Scan your codebase into an interactive Floorplan map and migrate your existing conversation context in one prompt.',
                     icon: <Download className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
+                  },
+                  {
+                    id: 'sample' as const,
+                    title: 'Open the example project',
+                    desc: 'A filled-in canvas with notes, a wireframe and a chat to look around before you start your own.',
+                    icon: <Kanban className="w-4 h-4 text-secondary" strokeWidth={1.5} />,
                   },
                 ].map((opt) => (
                   <button

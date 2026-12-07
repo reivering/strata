@@ -13,6 +13,8 @@ export interface GenerateInput {
   kind: CanvasNodeKind;
   format?: GeneratedFileFormat;
   modelId: AgentModelId;
+  accountId?: string;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedArtifact {
@@ -31,7 +33,7 @@ const INSTRUCTIONS: Record<string, string> = {
   wireframe:
     'Return one complete, self-contained HTML document for a low-fidelity grayscale wireframe of the screen described. Use inline CSS only, no scripts, no external assets, a neutral graphite palette, labelled boxes and realistic short copy. Return only the HTML.',
   visual:
-    'Return one SVG image (viewBox="0 0 800 500") that visualizes the idea as a clean concept diagram: rounded boxes, short labels, thin connector lines, neutral graphite colors. No scripts. Return only the SVG.',
+    'Return one rich, expressive, self-contained SVG illustration (viewBox="0 0 800 500") that brings the user’s visual request to life. Use bold colors, gradients, layered shapes, dynamic composition, and clean typography whenever the request asks for artwork, posters, covers, or colorful visuals (or clean diagram styling for architecture/flowcharts). No scripts or external URLs. Return only the <svg>...</svg>.',
   md: 'Write the requested document in Markdown with short headings and bullet lists. Return only the Markdown.',
   txt: 'Write the requested document as plain text with short sections. Return only the text.',
   pdf: 'Write the requested document as plain text with short titled sections, ready to be laid out as a PDF. Return only the text.',
@@ -50,8 +52,22 @@ function pickHtml(text: string): string | undefined {
   return m?.[0];
 }
 
+/** Ensure generated SVGs carry explicit width/height from viewBox so <img> tags never collapse to 0x0. */
+export function ensureSvgDimensions(svg: string): string {
+  return svg.replace(/<svg\b([^>]*)>/i, (full, attrs: string) => {
+    if (/\bwidth\s*=/i.test(attrs) && /\bheight\s*=/i.test(attrs)) return full;
+    const vb = attrs.match(/\bviewBox\s*=\s*["']\s*[-+]?\d*\.?\d+[\s,]+[-+]?\d*\.?\d+[\s,]+(\d*\.?\d+)[\s,]+(\d*\.?\d+)\s*["']/i);
+    const w = vb?.[1] ?? '800';
+    const h = vb?.[2] ?? '500';
+    const addW = /\bwidth\s*=/i.test(attrs) ? '' : ` width="${w}"`;
+    const addH = /\bheight\s*=/i.test(attrs) ? '' : ` height="${h}"`;
+    return `<svg${attrs}${addW}${addH}>`;
+  });
+}
+
 function pickSvg(text: string): string | undefined {
-  return stripFence(text).match(/<svg[\s\S]*<\/svg>/i)?.[0];
+  const raw = stripFence(text).match(/<svg[\s\S]*<\/svg>/i)?.[0];
+  return raw ? ensureSvgDimensions(raw) : undefined;
 }
 
 /** Offline wireframe: a tidy graphite layout built from the prompt. */
@@ -93,7 +109,7 @@ export function fallbackVisual(title: string): string {
       return `<rect x="${x}" y="210" width="${gap - 60}" height="80" rx="10" fill="#1b1b1e" stroke="#3a3a40"/><text x="${x + (gap - 60) / 2}" y="256" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" fill="#ededef">${escapeHtml(w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())}</text>${line}`;
     })
     .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#141416"/><text x="400" y="80" text-anchor="middle" font-family="Inter, sans-serif" font-size="20" fill="#a1a1a8">${escapeHtml(title)}</text>${boxes}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500"><rect width="800" height="500" fill="#141416"/><text x="400" y="80" text-anchor="middle" font-family="Inter, sans-serif" font-size="20" fill="#a1a1a8">${escapeHtml(title)}</text>${boxes}</svg>`;
 }
 
 function fallbackDocument(prompt: string, format: GeneratedFileFormat, projectName: string): string {
@@ -129,7 +145,7 @@ Open questions
 export async function generateArtifact(ctx: AppContext, input: GenerateInput, projectName: string): Promise<GeneratedArtifact> {
   const format = input.kind === 'file' ? input.format ?? 'pdf' : undefined;
   const key = input.kind === 'file' ? format! : input.kind;
-  const system = await projectContext(ctx.store, input.projectId, { maxChars: 8_000 });
+  const system = await projectContext(ctx.store, input.projectId, { maxChars: 10_000, includeActions: false });
   const fallback = () => {
     if (input.kind === 'wireframe') return fallbackWireframe(input.prompt);
     if (input.kind === 'visual') return fallbackVisual(input.prompt);
@@ -138,6 +154,8 @@ export async function generateArtifact(ctx: AppContext, input: GenerateInput, pr
   };
   const res = await ctx.runners.run({
     runnerId: input.modelId,
+    accountId: input.accountId,
+    signal: input.signal,
     system,
     prompt: `${INSTRUCTIONS[key]}\n\nRequest: ${input.prompt}`,
     fallback,

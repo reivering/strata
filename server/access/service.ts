@@ -89,7 +89,11 @@ export class AccessService {
   }
 
   async setMode(mode: AccessMode): Promise<void> {
-    if (this.modeLocked) throw new AccessError('The server sets this mode with STRATA_MODE', 409);
+    const current = await this.mode();
+    if (this.modeLocked) {
+      if (mode === current) return;
+      throw new AccessError('The server sets this mode with STRATA_MODE', 409);
+    }
     if (mode === 'public') throw new AccessError('Public mode is for servers. Set STRATA_MODE=public where you deploy.', 400);
     if (mode !== 'local' && !(await this.owner())) throw new AccessError('Create the owner account first', 409);
     await this.store.setSetting('accessMode', mode);

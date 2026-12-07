@@ -1,171 +1,149 @@
 <template>
   <style>
-  #root { position:absolute; inset:0; overflow:hidden; background:#0a0a0b; color:#ededef; font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  #root { position:absolute; inset:0; overflow:hidden; background:#000000; color:#f5f5f7; font-family:'Inter',-apple-system,sans-serif; -webkit-font-smoothing:antialiased; }
   #root * { box-sizing:border-box; }
   .abs { position:absolute; }
+  .center { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
   .mono { font-family:'JetBrains Mono',monospace; }
-  .tab { font-variant-numeric: tabular-nums; }
-  .mark { position:absolute; background:#7c66dc; display:flex; align-items:center; justify-content:center; }
-  .cursor { position:absolute; left:0; top:0; z-index:60; }
-  .ring { position:absolute; left:0; top:0; width:64px; height:64px; margin:-32px 0 0 -32px; border:2px solid rgba(237,237,239,0.45); border-radius:50%; opacity:0; z-index:59; }
-  .kt { position:absolute; font-weight:600; letter-spacing:-0.025em; line-height:1.15; color:#ededef; white-space:nowrap; }
-  .kt .dim { color:#9898a2; }
-  .btn { display:flex; align-items:center; justify-content:center; gap:8px; border-radius:12px; font-weight:500; white-space:nowrap; }
-  .btn-p { background:#ededef; color:#0a0a0b; }
-  .btn-s { background:#141416; color:#ededef; border:1px solid rgba(255,255,255,0.075); }
-  .hair { border:1px solid rgba(255,255,255,0.075); }
-  .dots { background-image: radial-gradient(rgba(255,255,255,0.08) 1.6px, transparent 1.7px); background-size: 26px 26px; }
+  .grad-text { background:linear-gradient(95deg, #5d8bff 0%, #7c66dc 48%, #b18cff 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .kt-big { font-size:82px; font-weight:600; letter-spacing:-0.035em; line-height:1.12; text-align:center; white-space:nowrap; }
+  .kt-med { font-size:66px; font-weight:600; letter-spacing:-0.03em; line-height:1.15; text-align:center; white-space:nowrap; }
+  .glow-frame {
+    background: linear-gradient(180deg, #16161d 0%, #0e0e13 100%);
+    border: 2px solid rgba(132, 126, 255, 0.55);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.08) inset,
+      0 0 42px rgba(93, 139, 255, 0.34),
+      0 0 95px rgba(124, 102, 220, 0.28),
+      0 38px 90px rgba(0,0,0,0.85);
+  }
+  .glow-pill {
+    background: linear-gradient(180deg, #191a24 0%, #111118 100%);
+    border: 2.5px solid rgba(130, 146, 255, 0.78);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.14) inset,
+      0 0 38px rgba(93, 139, 255, 0.55),
+      0 0 95px rgba(124, 102, 220, 0.42),
+      0 26px 64px rgba(0,0,0,0.88);
+  }
+  .stage3d { position:absolute; inset:0; perspective:1500px; transform-style:preserve-3d; display:flex; align-items:center; justify-content:center; }
+  .ambient-bottom {
+    position:absolute; left:-10%; right:-10%; bottom:-260px; height:520px;
+    background: radial-gradient(ellipse at 50% 60%, rgba(112, 102, 240, 0.36) 0%, rgba(77, 124, 255, 0.16) 42%, transparent 72%);
+    pointer-events:none;
+  }
+  .ambient-corner {
+    position:absolute; width:900px; height:900px; border-radius:50%;
+    background: radial-gradient(circle, rgba(124,102,220,0.28) 0%, rgba(93,139,255,0.12) 40%, transparent 70%);
+    pointer-events:none;
+  }
+  .dots { background-image: radial-gradient(rgba(255,255,255,0.09) 1.5px, transparent 1.6px); background-size: 28px 28px; }
+  .cursor { position:absolute; left:0; top:0; z-index:90; pointer-events:none; }
+  .pulse-ring {
+    position:absolute; left:50%; top:50%; width:260px; height:260px; margin:-130px 0 0 -130px;
+    border-radius:50%; border:3px solid rgba(132, 148, 255, 0.75);
+    box-shadow: 0 0 40px rgba(124,102,220,0.65); opacity:0; pointer-events:none;
+  }
 </style>
   <div id="root" data-composition-id="s5" data-width="1920" data-height="1080">
+    
+    <div class="ambient-bottom"></div>
 
-    <div id="s5-board" class="abs" style="inset:0">
-    <div class="abs" style="left:0;top:0;width:300px;height:1080px;background:#0e0e10;border-right:1px solid rgba(255,255,255,0.075)">
-    <div  class="mark" style="left:22px;top:20px;width:32px;height:32px;border-radius:8px"><svg width="19" height="19" viewBox="0 0 16 16" fill="none">
-  <path  d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
-  <path  d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <path  d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
-    <div class="abs" style="left:66px;top:22px;font-size:21px;font-weight:600;line-height:28px">Strata</div>
-    <div class="abs hair" style="left:16px;top:76px;width:268px;height:54px;border-radius:12px;background:#141416;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:18px;font-weight:500">Teenyverse<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></div>
-    <div class="abs" style="left:28px;top:160px;font-size:15px;color:#777781">Workspace</div>
-    <div class="abs" style="left:14px;top:196px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg><span>Canvas</span></div><div class="abs" style="left:14px;top:244px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Agents</span></div><div class="abs" style="left:14px;top:292px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span>Context</span></div><div class="abs" style="left:14px;top:340px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg><span>Blueprints</span></div><div class="abs" style="left:14px;top:388px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;background:rgba(255,255,255,0.075);color:#ededef;font-size:18px;font-weight:500"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M6 5v11"/><path d="M12 5v6"/><path d="M18 5v14"/></svg><span>Tasks</span><span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">4</span></div><div class="abs" style="left:14px;top:436px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span>Files</span><span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">6</span></div><div class="abs" style="left:14px;top:484px;width:272px;height:44px;border-radius:10px;display:flex;align-items:center;gap:14px;padding:0 14px;color:#9898a2;font-size:18px;font-weight:400"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span>Feedback</span></div>
-    <div class="abs" style="left:28px;top:930px;font-size:17px;color:#9898a2;display:flex;gap:12px;align-items:center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>Setup guide</div>
-    <div class="abs" style="left:28px;top:972px;font-size:17px;color:#9898a2;display:flex;gap:12px;align-items:center;width:250px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>Connectors<span class="tab mono" style="margin-left:auto;font-size:15px;color:#777781">3</span></div>
-    <div class="abs" style="left:22px;top:1018px;display:flex;gap:12px;align-items:center;font-size:17px;width:256px"><div style="width:34px;height:34px;border-radius:50%;background:#212126;border:1px solid rgba(255,255,255,0.075);display:flex;align-items:center;justify-content:center;font-size:13px;color:#9898a2">JM</div>Jaime<span style="margin-left:auto;color:#777781;font-size:15px">Product</span></div>
-  </div>
-    <div class="abs" style="left:300px;top:0;width:1620px;height:64px;border-bottom:1px solid rgba(255,255,255,0.075);display:flex;align-items:center;padding:0 32px;gap:12px;font-size:19px">
-    <span style="color:#9898a2">Teenyverse</span><span style="color:#777781">/</span><span style="font-weight:500">Tasks</span>
-    <div style="margin-left:auto;display:flex;gap:10px"><div class="btn btn-s" style="height:40px;padding:0 14px;font-size:16px;border-radius:10px;color:#9898a2"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New task</div></div>
-  </div>
-    <div class="abs" style="left:332px;top:84px;display:flex;gap:4px;padding:4px;border-radius:11px;background:#141416;border:1px solid rgba(255,255,255,0.075);font-size:17px"><span style="padding:7px 14px;border-radius:8px;background:rgba(255,255,255,0.075);font-weight:500">Board</span><span style="padding:7px 14px;color:#9898a2">Table</span><span style="padding:7px 14px;color:#9898a2">Roadmap</span></div>
-    <div class="abs btn btn-s" style="left:690px;top:88px;height:42px;padding:0 14px;font-size:16px;color:#9898a2">All milestones<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></div>
-    <div class="abs" style="left:332px;top:150px;width:306px;height:510px;border-radius:16px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.075)"><div style="height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:17px;font-weight:500">Backlog<span class="mono tab" style="font-size:15px;color:#9898a2;position:relative;width:14px;height:20px">1</span></div></div><div class="abs" style="left:650px;top:150px;width:306px;height:510px;border-radius:16px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.075)"><div style="height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:17px;font-weight:500">Ready<span class="mono tab" style="font-size:15px;color:#9898a2;position:relative;width:14px;height:20px">1</span></div></div><div class="abs" style="left:968px;top:150px;width:306px;height:510px;border-radius:16px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.075)"><div style="height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:17px;font-weight:500">In progress<span class="mono tab" style="font-size:15px;color:#9898a2;position:relative;width:14px;height:20px"><span id="s5-n2a" class="abs" style="left:0">1</span><span id="s5-n2b" class="abs" style="left:0;opacity:0">0</span></span></div></div><div class="abs" style="left:1286px;top:150px;width:306px;height:510px;border-radius:16px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.075)"><div style="height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:17px;font-weight:500">In review<span class="mono tab" style="font-size:15px;color:#9898a2;position:relative;width:14px;height:20px"><span id="s5-n3a" class="abs" style="left:0">1</span><span id="s5-n3b" class="abs" style="left:0;opacity:0">2</span></span></div></div><div class="abs" style="left:1604px;top:150px;width:306px;height:510px;border-radius:16px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.075)"><div style="height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:17px;font-weight:500">Done<span class="mono tab" style="font-size:15px;color:#9898a2;position:relative;width:14px;height:20px"><span id="s5-n4a" class="abs" style="left:0">1</span><span id="s5-n4b" class="abs" style="left:0;opacity:0">2</span></span></div></div>
-    <div id="s5-t44" class="abs" style="left:344px;top:210px;width:282px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);padding:14px 16px">
-      <div style="display:flex;justify-content:space-between;font-size:14px;color:#9898a2" class="mono tab"><span>T-44</span><span>Dec 18</span></div>
-      <div style="margin-top:8px;font-size:17px;font-weight:500;line-height:1.35">Character story filter in live feed</div>
-      
-      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#9898a2"><span>Anan</span><span style="width:28px;height:28px;border-radius:50%;background:#212126;display:flex;align-items:center;justify-content:center;font-size:11px">AN</span></div>
+    <!-- Part A: Turn your concepts -->
+    <div id="s5-k1" class="center kt-big" style="opacity:0">
+      <span>Turn your&nbsp;</span><span class="grad-text">concepts</span>
     </div>
-    <div id="s5-t42" class="abs" style="left:662px;top:210px;width:282px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);padding:14px 16px">
-      <div style="display:flex;justify-content:space-between;font-size:14px;color:#9898a2" class="mono tab"><span>T-42</span><span>Dec 12</span></div>
-      <div style="margin-top:8px;font-size:17px;font-weight:500;line-height:1.35">Combat strike rules & test suite</div>
-      
-      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#9898a2"><span>Nuha</span><span style="width:28px;height:28px;border-radius:50%;background:#212126;display:flex;align-items:center;justify-content:center;font-size:11px">NH</span></div>
-    </div>
-    <div id="s5-t43" class="abs" style="left:1298px;top:210px;width:282px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);padding:14px 16px">
-      <div style="display:flex;justify-content:space-between;font-size:14px;color:#9898a2" class="mono tab"><span>T-43</span><span>Dec 11</span></div>
-      <div style="margin-top:8px;font-size:17px;font-weight:500;line-height:1.35">Upgrade model aliases ahead of sunset</div>
-      <div style="margin-top:10px;display:flex;align-items:center;gap:8px;font-size:14px;color:#9898a2"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg><span class="mono">#74</span><span>Checks passing</span></div>
-      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#9898a2"><span>Jaime</span><span style="width:28px;height:28px;border-radius:50%;background:#212126;display:flex;align-items:center;justify-content:center;font-size:11px">JM</span></div>
-    </div>
-    <div id="s5-t40" class="abs" style="left:1616px;top:210px;width:282px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);padding:14px 16px">
-      <div style="display:flex;justify-content:space-between;font-size:14px;color:#9898a2" class="mono tab"><span>T-40</span><span>Dec 2</span></div>
-      <div style="margin-top:8px;font-size:17px;font-weight:500;line-height:1.35">Core simulation tick engine</div>
-      
-      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#9898a2"><span>Jaime</span><span style="width:28px;height:28px;border-radius:50%;background:#212126;display:flex;align-items:center;justify-content:center;font-size:11px">JM</span></div>
-    </div>
-    <div id="s5-t41" class="abs" style="left:980px;top:210px;width:282px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);padding:14px 16px">
-      <div style="display:flex;justify-content:space-between;font-size:14px;color:#9898a2" class="mono tab"><span>T-41</span><span>Dec 9</span></div>
-      <div style="margin-top:8px;font-size:17px;font-weight:500;line-height:1.35">World state snapshots & isolated tests</div>
-      <div style="margin-top:12px;display:flex;align-items:center;gap:10px"><div style="flex:1;height:5px;border-radius:3px;background:#212126;overflow:hidden"><div id="s5-bar" style="height:100%;width:66.6%;background:#7c66dc"></div></div><span class="mono tab" style="font-size:14px;color:#9898a2;position:relative;width:28px;height:18px"><span id="s5-ck2" class="abs" style="left:0;top:0">2/3</span><span id="s5-ck3" class="abs" style="left:0;top:0;opacity:0">3/3</span></span></div><div id="s5-t41pr" style="height:0;overflow:hidden"><div style="margin-top:10px;display:flex;align-items:center;gap:8px;font-size:14px;color:#9898a2"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg><span class="mono">#81</span><span><span id="s5-merged">Merged</span></span></div></div>
-      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#9898a2"><span>Anan</span><span style="width:28px;height:28px;border-radius:50%;background:#212126;display:flex;align-items:center;justify-content:center;font-size:11px">AN</span></div>
-    </div></div>
-    <div id="s5-pane" class="abs" data-layout-allow-overlap style="left:980px;top:64px;width:940px;height:1016px;background:#0a0a0b;border-left:1px solid rgba(255,255,255,0.15)">
-      <div style="height:72px;border-bottom:1px solid rgba(255,255,255,0.075);display:flex;align-items:center;gap:14px;padding:0 28px">
-        <span style="font-size:19px;font-weight:500">World state snapshots (T-41)</span>
-        <span class="mono" style="font-size:15px;color:#9898a2;display:flex;gap:6px;align-items:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>feat/snapshots</span>
-        <span style="margin-left:auto;position:relative;width:190px;height:36px">
-          <span id="s5-rc" class="abs btn" style="right:0;top:0;height:36px;padding:0 12px;font-size:15px;border-radius:9px;background:#212126;border:1px solid rgba(255,255,255,0.075)">Claude Opus 4.6</span>
-          <span id="s5-rx" class="abs btn" style="right:0;top:0;height:36px;padding:0 12px;font-size:15px;border-radius:9px;background:#212126;border:1px solid rgba(255,255,255,0.075);opacity:0">Codex</span>
-        </span>
+
+    <!-- Part B: 3D tilted glowing prompt bar -->
+    <div id="s5-p3d" class="stage3d" style="opacity:0">
+      <div id="s5-pbox" class="glow-pill" style="width:1180px;height:142px;border-radius:36px;padding:0 44px;display:flex;align-items:center;justify-content:space-between">
+        <span id="s5-ptype" style="font-size:38px;font-weight:500"></span>
+        <span style="padding:12px 24px;border-radius:999px;background:rgba(124,102,220,0.28);border:1.5px solid rgba(156,122,255,0.65);font-size:22px;font-weight:600;color:#dfd4ff">Blueprints</span>
       </div>
-      <div style="padding:24px 28px">
-        <div style="font-size:15px;color:#9898a2"><span style="color:#ededef;font-weight:500">Anan</span> @anan</div>
-        <div style="margin-top:8px;padding:14px 16px;border-radius:12px;background:#141416;border:1px solid rgba(255,255,255,0.075);font-size:17px;line-height:1.5">Build atomic world snapshots and make every test run in its own isolated database.</div>
-        <div style="margin-top:22px;font-size:15px;color:#ededef;font-weight:500">Claude Opus 4.6</div>
-        <div style="margin-top:8px;font-size:17px;line-height:1.55;color:#9898a2">Snapshots and test isolation are committed on feat/snapshots (14 of 16 tests passing). My Claude plan is down to 4% remaining before reset.</div>
-        <div style="margin-top:16px;padding:16px 18px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.15);display:flex;align-items:center;justify-content:space-between">
-          <div><div style="font-size:17px;font-weight:500">4% usage left on Claude Opus</div><div style="margin-top:4px;font-size:15px;color:#9898a2">14/16 tests passing on <span class="mono">feat/snapshots</span></div></div>
-          <div style="position:relative;width:230px;height:44px">
-            <div id="s5-cwc" class="abs btn btn-p" style="right:0;top:0;width:230px;height:44px;font-size:16px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Continue with Codex</div>
-            <div id="s5-cwd" class="abs" style="right:0;top:10px;font-size:16px;color:#9898a2;display:flex;gap:6px;align-items:center;opacity:0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Continued with Codex</div>
-          </div>
+    </div>
+
+    <!-- Part C (Homage to Google 0:34!): into code} -->
+    <div id="s5-k2" class="center kt-big" style="opacity:0">
+      <span>into&nbsp;</span><span class="grad-text mono">code}</span>
+    </div>
+
+    <!-- Part D: 3D Tilted Interactive Blueprints Floorplan + Floating Ask Pill -->
+    <div id="s5-bp3d" class="stage3d" style="opacity:0">
+      <div id="s5-bp" class="glow-frame dots" style="width:1380px;height:780px;border-radius:28px;position:relative;overflow:hidden;background-color:#0d0d13;padding:42px">
+        <div style="font-size:18px;color:#939fff;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Interactive Blueprint · Live Repo Graph</div>
+        <svg class="abs" style="inset:0;width:100%;height:100%" viewBox="0 0 1380 780" fill="none">
+          <path d="M 380 280 L 530 280" stroke="#6c8eff" stroke-width="3.5"/>
+          <path d="M 850 280 L 1000 280" stroke="#9c7aff" stroke-width="3.5"/>
+          <path d="M 690 380 L 690 480" stroke="#7c66dc" stroke-width="3.5"/>
+        </svg>
+        <div class="abs glow-frame" style="left:80px;top:190px;width:300px;padding:26px;border-radius:20px">
+          <div style="font-size:24px;font-weight:600">Web App</div>
+          <div style="font-size:16px;color:#9898ac;margin-top:6px">14 files · Canvas UI</div>
         </div>
-        <div id="s5-cx" style="margin-top:22px">
-          <div style="font-size:15px;color:#ededef;font-weight:500">Codex</div>
-          <div id="s5-cxt" style="margin-top:8px;font-size:17px;line-height:1.55;color:#9898a2;min-height:54px" data-text="Picked up feat/snapshots with full context. Fixed the last 2 tests (16/16 passing) and opened pull request #81."></div>
-          <div id="s5-prc" style="margin-top:14px;padding:16px 18px;border-radius:14px;background:#141416;border:1px solid rgba(255,255,255,0.075);display:flex;align-items:center;justify-content:space-between">
-            <div style="display:flex;gap:12px;align-items:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg><div><div style="font-size:17px;font-weight:500">Pull request #81</div><div style="margin-top:2px;font-size:15px;color:#9898a2">Checks passing · 1 approval</div></div></div>
-            <div style="position:relative;width:220px;height:44px">
-              <div id="s5-mb" class="abs btn btn-p" style="right:0;top:0;width:220px;height:44px;font-size:16px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>Merge pull request</div>
-              <div id="s5-md" class="abs" style="right:0;top:10px;font-size:16px;color:#9898a2;display:flex;gap:6px;align-items:center;opacity:0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20 6 9 17l-5-5"/></svg>Merged</div>
-            </div>
-          </div>
+        <div id="s5-node-main" class="abs glow-pill" style="left:530px;top:180px;width:320px;padding:28px;border-radius:22px">
+          <div style="font-size:26px;font-weight:600;color:#ffffff">Main Server</div>
+          <div style="font-size:16px;color:#c9bfff;margin-top:6px">9 files · Continuity checks</div>
+        </div>
+        <div class="abs glow-frame" style="left:1000px;top:190px;width:300px;padding:26px;border-radius:20px">
+          <div style="font-size:24px;font-weight:600">Database</div>
+          <div style="font-size:16px;color:#9898ac;margin-top:6px">SQLite + Snapshots</div>
+        </div>
+        <div class="abs glow-frame" style="left:530px;top:480px;width:320px;padding:26px;border-radius:20px">
+          <div style="font-size:24px;font-weight:600">Scene Engine</div>
+          <div style="font-size:16px;color:#9898ac;margin-top:6px">3 files · Rule runner</div>
+        </div>
+
+        <!-- Floating Ask Strata Pill (Homage to Google 0:36 Ask Gemini!) -->
+        <div id="s5-ask" class="glow-pill abs" style="left:565px;top:375px;padding:18px 34px;border-radius:999px;display:flex;align-items:center;gap:14px;font-size:26px;font-weight:600">
+          <div  style="width:32px;height:32px;border-radius:8px;background:linear-gradient(160deg, #5d8bff 0%, #7c66dc 55%, #b18cff 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 0 22px rgba(124,102,220,0.55),inset 0 1px 1px rgba(255,255,255,0.35);flex:none">
+    <svg width="19" height="19" viewBox="0 0 16 16" fill="none">
+      <path d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+      <path d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+          <span>Ask Strata</span>
         </div>
       </div>
     </div>
-    <div id="s5-kt" class="kt" style="left:332px;top:724px;font-size:48px;line-height:1.25">
-      <div id="s5-k1">Assign tasks to your AI.</div>
-      <div id="s5-k2">Hit your limit? Switch models in one click.</div>
-      <div id="s5-k3">Merge and ship together.</div>
-    </div>
-    <div id="s5-cur" class="cursor" data-layout-ignore><svg width="42" height="53" viewBox="0 0 22 28"><path d="M2 2 L2 22 L7.5 17 L11 25.5 L14.5 24 L11 15.8 L18.5 15.8 Z" fill="#ededef" stroke="#0a0a0b" stroke-width="1.4" stroke-linejoin="round"/></svg></div><div id="s5-cur-r0" class="ring" data-layout-ignore></div><div id="s5-cur-r1" class="ring" data-layout-ignore></div><div id="s5-cur-r2" class="ring" data-layout-ignore></div><div id="s5-cur-r3" class="ring" data-layout-ignore></div>
+  
   </div>
   <script>
     (function () {
       const tl = gsap.timeline({ paused: true });
-tl.fromTo('#s5-board', { x: 120, opacity: 0 }, { x: 0, opacity: 1, duration: 0.55, ease: 'power3.out' }, 0);
-tl.fromTo('#s5-pane', { x: 960 }, { x: 960, duration: 0.01 }, 0);
-tl.fromTo('#s5-k1, #s5-k2, #s5-k3', { opacity: 0, y: 18 }, { opacity: 0, y: 18, duration: 0.01 }, 0);
-tl.fromTo('#s5-cx', { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
-tl.fromTo('#s5-prc', { opacity: 0, y: 10 }, { opacity: 0, y: 10, duration: 0.01 }, 0);
-tl.to('#s5-k1', { opacity: 1, y: 0, duration: 0.3, ease: 'power3.out' }, 0.5);
-tl.to('#s5-k1', { color: '#9898a2', duration: 0.3 }, 3.25);
-tl.to('#s5-k2', { opacity: 1, y: 0, duration: 0.3, ease: 'power3.out' }, 3.25);
-tl.to('#s5-k2', { color: '#9898a2', duration: 0.3 }, 6.1);
-tl.to('#s5-k3', { opacity: 1, y: 0, duration: 0.3, ease: 'power3.out' }, 6.1);
-tl.to('#s5-t41', { scale: 1.04, rotation: 2, duration: 0.15, ease: 'power2.out' }, 0.95);
-tl.to('#s5-t41', { x: 318, y: 180, duration: 0.8, ease: 'power2.inOut' }, 1.02);
-tl.to('#s5-t41', { scale: 1, rotation: 0, duration: 0.18, ease: 'power2.out' }, 1.86);
-tl.set('#s5-n2a', { opacity: 0 }, 1.9); tl.set('#s5-n2b', { opacity: 1 }, 1.9); tl.set('#s5-n3a', { opacity: 0 }, 1.9); tl.set('#s5-n3b', { opacity: 1 }, 1.9);
-tl.to('#s5-bar', { width: '100%', duration: 0.35, ease: 'power2.out' }, 2.2);
-tl.set('#s5-ck2', { opacity: 0 }, 2.3); tl.set('#s5-ck3', { opacity: 1 }, 2.3);
-tl.to('#s5-pane', { x: 0, duration: 0.6, ease: 'power3.inOut' }, 2.45);
-tl.to('#s5-cwc', { opacity: 0, scale: 0.95, duration: 0.15 }, 3.8);
-tl.to('#s5-cwd', { opacity: 1, duration: 0.2 }, 3.88);
-tl.to('#s5-rc', { opacity: 0, duration: 0.15 }, 3.85); tl.to('#s5-rx', { opacity: 1, duration: 0.2 }, 3.9);
-tl.to('#s5-cx', { opacity: 1, duration: 0.2 }, 4.0);
-(function(){ const el = document.querySelector('#s5-cxt'); const text = el.getAttribute('data-text'); el.innerHTML = text.split('').map((c) => '<span class="ch" style="opacity:0">' + (c === ' ' ? ' ' : c.replace('<','&lt;')) + '</span>').join(''); tl.to(el.querySelectorAll('.ch'), { opacity: 1, duration: 0.01, stagger: 0.009, ease: 'none' }, 4.05); })();
-tl.to('#s5-prc', { opacity: 1, y: 0, duration: 0.3, ease: 'power3.out' }, 5.15);
-tl.to('#s5-mb', { opacity: 0, scale: 0.95, duration: 0.15 }, 6.05);
-tl.to('#s5-md', { opacity: 1, duration: 0.2 }, 6.12);
-tl.to('#s5-pane', { x: 960, duration: 0.55, ease: 'power3.inOut' }, 6.5);
-tl.to('#s5-t41', { x: 636, y: 160, duration: 0.5, ease: 'power3.inOut' }, 6.95);
-tl.to('#s5-t41pr', { height: 28, duration: 0.3, ease: 'power2.out' }, 7.1);
-tl.set('#s5-n3b', { opacity: 0 }, 7.3); tl.set('#s5-n3a', { opacity: 1 }, 7.3); tl.set('#s5-n4a', { opacity: 0 }, 7.3); tl.set('#s5-n4b', { opacity: 1 }, 7.3);
-tl.to('#s5-kt', { opacity: 0, duration: 0.3 }, 7.6);
-tl.set('#s5-cur', { x: 1396.22, y: 1156.22, opacity: 1 }, 0);
-tl.to('#s5-cur', { x: 1117.22, y: 246.22, duration: 0.45, ease: 'power3.out' }, 0.5);
-tl.to('#s5-cur', { x: 1435.22, y: 416.22, duration: 0.8, ease: 'power2.inOut' }, 1.02);
-tl.to('#s5-cur', { x: 1773.22, y: 552.22, duration: 0.6, ease: 'power3.inOut' }, 3);
-tl.to('#s5-cur', { x: 1778.22, y: 826.22, duration: 0.5, ease: 'power3.inOut' }, 5.3);
-tl.to('#s5-cur', { x: 1496.22, y: 1176.22, duration: 0.6, ease: 'power2.in' }, 6.3);
-tl.to('#s5-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 0.95);
-tl.to('#s5-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 1.02);
-tl.set('#s5-cur-r0', { x: 1121, y: 250 }, 0);
-tl.fromTo('#s5-cur-r0', { scale: 0.35, opacity: 0.65 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 0.95);
-tl.to('#s5-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 1.9);
-tl.to('#s5-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 1.97);
-tl.set('#s5-cur-r1', { x: 1439, y: 420 }, 0);
-tl.fromTo('#s5-cur-r1', { scale: 0.35, opacity: 0.65 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 1.9);
-tl.to('#s5-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 3.75);
-tl.to('#s5-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 3.82);
-tl.set('#s5-cur-r2', { x: 1777, y: 556 }, 0);
-tl.fromTo('#s5-cur-r2', { scale: 0.35, opacity: 0.65 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 3.75);
-tl.to('#s5-cur', { scale: 0.84, duration: 0.07, ease: 'power2.out', transformOrigin: '10% 8%' }, 6);
-tl.to('#s5-cur', { scale: 1, duration: 0.14, ease: 'power2.out' }, 6.07);
-tl.set('#s5-cur-r3', { x: 1782, y: 830 }, 0);
-tl.fromTo('#s5-cur-r3', { scale: 0.35, opacity: 0.65 }, { scale: 1.25, opacity: 0, duration: 0.42, ease: 'power2.out', immediateRender: false }, 6);
+      
+    // Turn your concepts
+    tl.fromTo('#s5-k1', { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.34, ease: 'expo.out' }, 0.02);
+    tl.to('#s5-k1', { opacity: 0, scale: 0.94, duration: 0.16 }, 1.333);
 
+    // 3D tilted prompt bar typing
+    const str = "Map our architecture and spin up tasks";
+    const el = document.getElementById('s5-ptype');
+    const st = { n: 0 };
+    tl.set('#s5-p3d', { opacity: 1 }, 1.429);
+    tl.fromTo('#s5-pbox',
+      { rotateY: -20, rotateX: 8, scale: 0.86, opacity: 0 },
+      { rotateY: -9, rotateX: 4, scale: 1, opacity: 1, duration: 0.44, ease: 'expo.out' },
+      1.429
+    );
+    tl.to(st, { n: str.length, duration: 0.95, ease: 'none', onUpdate: () => { el.textContent = str.slice(0, Math.round(st.n)); } }, 1.524);
+    tl.to('#s5-p3d', { opacity: 0, scale: 1.08, duration: 0.18 }, 2.762);
+
+    // into code}
+    tl.fromTo('#s5-k2', { opacity: 0, scale: 0.78 }, { opacity: 1, scale: 1, duration: 0.32, ease: 'back.out(1.7)' }, 2.857);
+    tl.to('#s5-k2', { opacity: 0, scale: 1.12, duration: 0.16 }, 3.714);
+
+    // 3D Blueprints Floorplan
+    tl.set('#s5-bp3d', { opacity: 1 }, 3.81);
+    tl.fromTo('#s5-bp',
+      { rotateY: 22, rotateX: 8, scale: 0.88, opacity: 0 },
+      { rotateY: 10, rotateX: 4, scale: 0.96, opacity: 1, duration: 0.56, ease: 'expo.out' },
+      3.81
+    );
+    tl.fromTo('#s5-ask', { scale: 0.7, y: 24, opacity: 0 }, { scale: 1, y: 0, opacity: 1, duration: 0.34, ease: 'back.out(1.7)' }, 4.381);
+    tl.to('#s5-bp', { rotateY: 5, scale: 1.01, duration: 0.85, ease: 'power1.inOut' }, 4.524);
+    tl.to('#s5-bp3d', { opacity: 0, duration: 0.16 }, 5.554);
+  
       window.__timelines["s5"] = tl;
     })();
   </script>

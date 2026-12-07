@@ -210,7 +210,7 @@ async function doSync(ctx: AppContext, projectId: string): Promise<SyncReport> {
         name,
         kind: kindFor(name),
         sizeLabel: sizeLabel(data.length),
-        updatedAt: 'Just now',
+        updatedAt: new Date().toISOString(),
         updatedBy: mirrorLabel(cfg),
         syncState: 'synced',
         previewText: previewFor(name, data),
@@ -253,7 +253,7 @@ async function doSync(ctx: AppContext, projectId: string): Promise<SyncReport> {
         if (local) seen.add(local.id);
         if (r.isFolder) {
           if (!local) {
-            local = { id: uid('fld'), projectId, parentId: localParent, name: r.name, kind: 'folder', sizeLabel: '', updatedAt: 'Just now', updatedBy: 'Cloud mirror', syncState: 'synced', remoteId: r.id, remoteModified: r.modified };
+            local = { id: uid('fld'), projectId, parentId: localParent, name: r.name, kind: 'folder', sizeLabel: '', updatedAt: new Date().toISOString(), updatedBy: 'Cloud mirror', syncState: 'synced', remoteId: r.id, remoteModified: r.modified };
             set(local);
             report.pulled++;
           } else if (local.remoteId !== r.id || local.syncState !== 'synced') {
@@ -276,7 +276,7 @@ async function doSync(ctx: AppContext, projectId: string): Promise<SyncReport> {
               const id = uid('fl');
               const name = copy.name.replace(/(\.[^.]+)?$/, ' (cloud copy)$1');
               const storagePath = writeStoredFile(ctx.config.dataDir, projectId, id, name, copy.data);
-              set({ id, projectId, parentId: localParent, name, kind: kindFor(name), sizeLabel: sizeLabel(copy.data.length), updatedAt: 'Just now', updatedBy: 'Cloud mirror', syncState: 'local', size: copy.data.length, storagePath, mimeType: mimeFor(name), localModified: new Date().toISOString() });
+              set({ id, projectId, parentId: localParent, name, kind: kindFor(name), sizeLabel: sizeLabel(copy.data.length), updatedAt: new Date().toISOString(), updatedBy: 'Cloud mirror', syncState: 'local', size: copy.data.length, storagePath, mimeType: mimeFor(name), localModified: new Date().toISOString() });
             }
             await pushFile(local, remoteFolder);
           } else if (remoteChanged) {

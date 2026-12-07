@@ -56,7 +56,7 @@ export function streamLines(
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env && { ...process.env, ...opts.env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(cmd, args, { cwd: opts.cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) });
     } catch (e) {
       resolve({ code: 127, stderr: String(e) });
       return;

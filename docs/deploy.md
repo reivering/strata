@@ -50,8 +50,8 @@ Then set up AI accounts and email (below), and invite your team.
 
 Agents on a server cannot use the Claude, Codex or Gemini CLIs signed in on your laptop. There are two ways to give them accounts:
 
-- **Shared accounts**: the owner adds API keys in `deploy/.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) or in **AI accounts and setup** inside the app, with "Share new accounts with everyone" ticked.
-- **Each person's own accounts**: everyone opens **AI accounts and setup** and connects their own, so their work runs on their own plans:
+- **Shared accounts**: the owner adds API keys in `deploy/.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) or in **Settings, AI accounts** inside the app as connections for the whole team.
+- **Each person's own accounts**: everyone opens **Settings, AI accounts** and connects their own, so their work runs on their own plans:
   - **Sign in with ChatGPT**: Strata shows a link and a one-time code; you approve in your own browser.
   - **Use your Claude subscription**: run `claude setup-token` on your own computer and paste the token.
   - **API key** for any provider.
@@ -62,11 +62,11 @@ The first two need the Claude and Codex CLIs inside the container. Set `AI_CLIS=
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-A person's own accounts are used first, then shared ones. Nobody can see or use a teammate's personal account. When an account hits its usage limit, Strata pauses it for an hour and continues on the next one. Sign-ins and tokens are stored in the `strata-data` volume, so back it up and keep it private.
+A person's own accounts are used first, then shared ones. Nobody can see or use a teammate's personal account. When an account hits its usage limit, Strata pauses it until the limit resets and continues on the next one. Sign-ins and tokens are stored in the `strata-data` volume, so back it up and keep it private.
 
 ## Email invites
 
-To have Strata email invite links, set SMTP in `deploy/.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) or open **Share and invite**, **Email** in the app (presets for Gmail, Outlook and Resend). Values in `.env` take precedence and lock the in-app form. Strata checks the connection before saving, and **Send test** confirms delivery. Then enter an address next to **Create invite link** and click **Email invite**.
+To have Strata email invite links, set SMTP in `deploy/.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) or open **Settings, Email (optional)** in the app (presets for Gmail, Outlook and Resend). Values in `.env` take precedence and lock the in-app form. Strata checks the connection before saving, and **Send test** confirms delivery. Then in **Settings, Team and invites**, choose **Or send by email**, enter an address and click **Send email**.
 
 For Gmail, use an app password (Google Account, Security, App passwords), not your normal password.
 
@@ -123,6 +123,6 @@ From other machines on your network, set `STRATA_PUBLIC_URL=http://<this-machine
 ## Troubleshooting
 
 - **No claim link in the logs**: an owner already exists. Run `docker compose exec strata npm run reset-password -- <email>` to reset the owner's password.
-- **"Sign in with ChatGPT" says the codex CLI is not installed**: rebuild with `AI_CLIS=true`.
-- **Invite emails do not arrive**: use **Send test** in Share and invite, Email. Gmail and Outlook need an app password and may block new senders at first.
+- **ChatGPT sign-in or Claude subscription tokens fail on the server**: rebuild with `AI_CLIS=true`.
+- **Invite emails do not arrive**: use **Send test** in Settings, Email (optional). Gmail and Outlook need an app password and may block new senders at first.
 - **Cookies or OAuth callbacks fail**: `STRATA_PUBLIC_URL` must be exactly the address people open, including `https://`.

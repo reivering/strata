@@ -37,43 +37,43 @@ export const TOURS: Tour[] = [
   {
     id: 'canvas',
     title: 'Build your first canvas',
-    summary: 'Go from an idea to a plan with the AI, one click at a time.',
+    summary: 'Go from an idea to Context, Blueprints and Tasks with your AI.',
     module: 'canvas',
     steps: [
       {
         target: ['prompt'],
         title: 'Tell the AI your idea',
-        body: 'This bar is how you talk to the AI on the canvas. Chat answers in Room chat; Note, Wireframe, Visual and File put a card on the canvas.',
-        doThis: 'Click Note, type your idea (for example a habit tracker for students) and press Enter. A card appears on the canvas.',
+        body: 'This bar is how you talk to the AI on the canvas. Describe what you want in plain words, for example a habit tracker for students.',
+        doThis: 'Type your idea and press Enter. A card appears on the canvas.',
         done: (s, b) => s.nodes > b.nodes,
       },
       {
         target: ['kinds'],
-        title: 'Choose what it makes',
-        body: 'Note is text. Wireframe is a screen layout. Visual is a diagram. File is a PDF or document you can download.',
-        doThis: 'Click Wireframe, then ask for the main screen of your app.',
+        title: 'Ask for any card or drop media',
+        body: 'There is nothing to pick. Ask for a note, wireframe, visual, diagram or PDF in plain words, or drag and paste files onto the board. A question gets an answer in Room chat instead of a card.',
+        doThis: 'Ask for a wireframe of the main screen, or drop an image onto the canvas.',
         done: (s, b) => s.nodes > b.nodes,
         manual: true,
       },
       {
         target: ['model'],
-        title: 'Choose which AI does the work',
-        body: 'Pick a provider, then a model. Smaller models are quick for first drafts. Larger ones think harder and suit careful work.',
-        doThis: 'Open this menu and look through the models.',
+        title: 'Choose your model and account',
+        body: 'Pick a provider, model, reasoning effort and AI account. Your choice stays personal and does not override teammates.',
+        doThis: 'Open this menu and look through the available models.',
         done: (_s, _b, q) => q('model-open'),
         manual: true,
       },
       {
-        target: ['card'],
-        title: 'Arrange and discuss',
-        body: 'Drag cards to group related ideas. Click a card to comment on it, or link it to another card to show how they connect.',
+        target: ['card', 'prompt'],
+        title: 'Arrange, link and edit',
+        body: 'Drag cards to group related ideas. Click a card to comment on it, link cards to show flow, or click any connecting line to delete a link.',
         doThis: 'Drag a card to a new spot, then click it.',
         manual: true,
       },
       {
         target: ['room-input', 'room'],
-        title: 'Talk it through',
-        body: 'Room chat is shared with everyone on this project. Start a message with @ai and the AI replies in the room and can add cards for you.',
+        title: 'Discuss in Room chat',
+        body: 'Room chat is shared with everyone on this project. Drag or paste media, reply to specific messages, or tag @ai, @claude, @codex or @gemini. Generated visuals render inline until you click Save to Files.',
         doThis: 'Send a message in Room chat. Try "@ai what is missing from this plan".',
         done: (s, b) => s.room > b.room,
         manual: true,
@@ -81,15 +81,15 @@ export const TOURS: Tour[] = [
       {
         target: ['finalize'],
         title: 'Turn ideas into a plan',
-        body: 'When the canvas has your main ideas, Finalize design reads every card and chat message and turns them into milestones and tasks.',
+        body: 'Finalize design reads every card and chat message and turns them into Context docs, a Blueprint map and milestone Tasks. Re-finalizing later only adds net-new work and protects started tasks.',
         doThis: 'Click Finalize design.',
         done: (_s, _b, q) => q('finalize-modal'),
         manual: true,
       },
       {
         target: ['finalize-modal'],
-        title: 'Answer a few questions',
-        body: 'The AI asks about anything the canvas leaves open. Answer in your own words, review the brief, then approve the milestones. Nothing is created until you approve.',
+        title: 'Clarify, refine and approve',
+        body: 'Answer open questions with quick choices or your own words, chat with the AI on Step 2 to refine the brief, then approve the milestones. Nothing is created until you approve.',
         doThis: 'Work through the three steps. Your tasks land on the Tasks board.',
         done: (s, b) => s.tasks > b.tasks || s.module === 'tasks',
         manual: true,
@@ -98,29 +98,36 @@ export const TOURS: Tour[] = [
   },
   {
     id: 'tasks',
-    title: 'Run AI agents on your tasks',
-    summary: 'Hand a task to an agent and watch it work.',
+    title: 'Build, preview and approve tasks',
+    summary: 'Spawn coding agents in git worktrees, preview live builds and merge.',
     module: 'tasks',
     steps: [
       {
         target: ['nav-tasks'],
         title: 'Open Tasks',
-        body: 'Tasks holds your plan as a board, with one card for each piece of work.',
+        body: 'Tasks holds your plan as a Kanban board, Table or Roadmap. Every project automatically runs in a real local git repository.',
         doThis: 'Click Tasks in the sidebar.',
         done: (s) => s.module === 'tasks',
       },
       {
         target: ['task-board'],
-        title: 'Your plan as a board',
-        body: 'Each column is a stage of work. Cards come from Finalize design, or you can add your own.',
-        doThis: 'Click any task card to open it.',
+        title: 'Pick a task from the board',
+        body: 'Each column tracks a stage from Backlog to Done. Cards come from Finalize design, Humans channels, Feedback or manual entry.',
+        doThis: 'Click any task card to open its drawer.',
         done: (_s, _b, q) => q('task-dispatch'),
       },
       {
         target: ['task-dispatch'],
-        title: 'Hand it to an agent',
-        body: 'Pick a provider and model, then start the task. The agent works in its own copy of your code, so nothing breaks while it works.',
-        doThis: 'Choose a model and start the task.',
+        title: 'Spawn an agent in its own worktree',
+        body: 'Pick a provider and model, then spawn the agent. It works in an isolated git worktree on its own branch, runs tests and commits changes without touching main.',
+        doThis: 'Choose a model and start the task, or move to the next step.',
+        manual: true,
+      },
+      {
+        target: ['task-review', 'task-dispatch', 'task-board'],
+        title: 'View changes, preview and approve',
+        body: 'When an agent finishes, use View changes to inspect the diff, click Preview to run the branch with live logs and a shareable team link, Request changes, or click Approve to merge locally or via GitHub PR and auto-rescan Blueprints.',
+        doThis: 'Use View changes, Preview or Approve on any task in review. Connect GitHub any time under Settings, Project.',
         manual: true,
       },
     ],
@@ -128,30 +135,95 @@ export const TOURS: Tour[] = [
   {
     id: 'agents',
     title: 'Chat with an agent',
-    summary: 'Ask questions about your project or ask for changes.',
+    summary: 'Ask full-context questions, share media and dispatch tasks.',
     module: 'agents',
     steps: [
       {
         target: ['nav-agents'],
         title: 'Open Agents',
-        body: 'Agents are AI chats that already know your canvas, tasks and files.',
+        body: 'Agents are AI threads that already know your Canvas, Context, Blueprints, Files and Tasks. A pulsing green indicator shows whenever an agent is running.',
         doThis: 'Click Agents in the sidebar.',
         done: (s) => s.module === 'agents',
       },
       {
         target: ['agent-input'],
-        title: 'Ask about your project',
-        body: 'Ask a question, or describe a change you want. The agent answers with your whole project in mind.',
-        doThis: 'Type a message and press Enter.',
+        title: 'Ask or share media both ways',
+        body: 'Ask a question, drop or paste images and files, or request a visual draft. Generated visuals render inline with Save to Files, and active runs show a Stop button.',
+        doThis: 'Type a message or drop an image and press Enter.',
         done: (s, b) => s.agentMessages > b.agentMessages,
         manual: true,
       },
       {
+        target: ['agent-dispatch'],
+        title: 'Dispatch straight to a task',
+        body: 'Turn on Dispatch as task to spin up an isolated git worktree and task card directly from your chat message.',
+        doThis: 'Click Dispatch as task when you want the agent to write and test code.',
+        manual: true,
+      },
+      {
         target: ['model'],
-        title: 'Switch models any time',
-        body: 'If an answer is not good enough, pick a different provider or a larger model and ask again.',
-        doThis: 'Open the menu to see every provider and model.',
+        title: 'Switch models and AI accounts',
+        body: 'Pick any provider, model, reasoning effort or personal/shared AI account. Switching models never auto-sends or changes what teammates picked.',
+        doThis: 'Open the menu to see your models and connected accounts.',
         done: (_s, _b, q) => q('model-open'),
+        manual: true,
+      },
+    ],
+  },
+  {
+    id: 'humans',
+    title: 'Discuss in Humans and ship',
+    summary: 'Coordinate with teammates in topic channels that AIs can act on.',
+    module: 'humans',
+    steps: [
+      {
+        target: ['nav-humans'],
+        title: 'Open Humans',
+        body: 'Humans gives your team topic channels like #general or #auth. Every channel is visible to project AIs so decisions never get lost outside Strata.',
+        doThis: 'Click Humans in the sidebar.',
+        done: (s) => s.module === 'humans',
+      },
+      {
+        target: ['humans-input'],
+        title: 'Tag teammates or summon an AI',
+        body: 'Tag a teammate with @name to ping their Inbox, or tag @ai, @claude, @codex or @gemini to bring an AI right into the thread. Drag, drop or paste files both ways.',
+        doThis: 'Write a message or tag @ai in the active topic.',
+        manual: true,
+      },
+      {
+        target: ['humans-actions'],
+        title: 'Turn discussions into docs or code',
+        body: 'Click Update Context to propose a tracked doc edit from the thread, or click Send AI to build to dispatch the agreed decision into a task worktree.',
+        doThis: 'Try Update Context or Send AI to build once your team agrees on a decision.',
+        manual: true,
+      },
+    ],
+  },
+  {
+    id: 'blueprints',
+    title: 'Explore live Blueprints',
+    summary: 'Navigate your auto-updating Floorplan map and ask architecture questions.',
+    module: 'blueprints',
+    steps: [
+      {
+        target: ['nav-blueprints'],
+        title: 'Open Blueprints',
+        body: 'Blueprints holds your interactive Floorplan map, Mermaid diagrams and architecture documents.',
+        doThis: 'Click Blueprints in the sidebar.',
+        done: (s) => s.module === 'blueprints',
+      },
+      {
+        target: ['blueprints-map'],
+        title: 'Zoom a live system map',
+        body: 'Double-click any module box to zoom inside. Every time you approve and merge a task into main, Strata automatically rescans your repo in the background to keep this map current.',
+        doThis: 'Double-click a box on the map, or switch to Mermaid or Documents above.',
+        manual: true,
+      },
+      {
+        target: ['blueprints-ask', 'blueprints-map'],
+        title: 'Ask about the architecture',
+        body: 'Type a question in the top Ask bar, or right-click any box on the map to focus it. Your project agent answers with full codebase and Context awareness.',
+        doThis: 'Ask a question about how two modules connect.',
         manual: true,
       },
     ],
@@ -165,7 +237,7 @@ export const TOURS: Tour[] = [
       {
         target: ['nav-files'],
         title: 'Open Files',
-        body: 'Files holds everything for this project: uploads, generated documents and agent output.',
+        body: 'Files holds everything for this project: uploads, visuals you saved from chat, and generated documents.',
         doThis: 'Click Files in the sidebar.',
         done: (s) => s.module === 'files',
       },
@@ -187,22 +259,29 @@ export const TOURS: Tour[] = [
   },
   {
     id: 'team',
-    title: 'Invite your team',
-    summary: 'Let teammates join this workspace.',
+    title: 'Settings, AI accounts and Astro',
+    summary: 'Connect AI plans, link GitHub, invite teammates and use Astro.',
     module: 'canvas',
     steps: [
       {
         target: ['share'],
-        title: 'Share and invite',
-        body: 'Strata runs on your computer. Switch to Team mode so others can join on the same Wi-Fi, through Tailscale, or with a public link.',
-        doThis: 'Click Share and invite.',
+        title: 'Open Settings',
+        body: 'Settings brings together Workspace mode, Project (Connect GitHub, Preview command and .env), Team and invites over Tailscale, AI accounts and Agents delegate rules.',
+        doThis: 'Click Settings in the sidebar.',
         done: (_s, _b, q) => q('share-modal'),
       },
       {
         target: ['share-modal'],
-        title: 'Create an invite',
-        body: 'Pick how people reach you, then create an invite link and send it to a teammate.',
-        doThis: 'Create an invite link.',
+        title: 'Configure accounts, GitHub and team',
+        body: 'Connect Claude, ChatGPT or Gemini accounts under AI accounts (personal or shared with automatic failover), link a GitHub repo under Project, or copy a one-time invite link under Team and invites.',
+        doThis: 'Look through the tabs on the left, then close Settings when ready.',
+        manual: true,
+      },
+      {
+        target: ['astro'],
+        title: 'Ask Astro any time',
+        body: 'Astro stays available at the bottom left across every tab. Ask how anything in Strata works, drop screenshots, or ask Astro to create tasks, organize Canvas cards or draft visuals for you.',
+        doThis: 'Click Astro to open your workspace assistant.',
         manual: true,
       },
     ],
@@ -232,8 +311,8 @@ const find = (names: string[]): HTMLElement | null => {
 const q: Q = (name) => !!find([name]);
 
 /**
- * Hand-holding walkthroughs. The question mark at the bottom right opens them; each step points at
- * the real control, says what to do, and moves on by itself once you have done it.
+ * Hand-holding walkthroughs. The question mark at the bottom of the sidebar opens them; each step
+ * points at the real control, says what to do, and moves on by itself once you have done it.
  */
 export function Guide({
   signals,
@@ -360,6 +439,30 @@ export function Guide({
     return () => window.removeEventListener('keydown', esc);
   }, [menuOpen]);
 
+  // During a walkthrough: right arrow for next, left for back, Esc to leave. Typing is left alone.
+  useEffect(() => {
+    if (!tour) return;
+    const keys = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setTourId(null);
+        setFinished(false);
+        setRect(null);
+      } else if (e.key === 'ArrowRight' && !finished) {
+        e.preventDefault();
+        advance();
+      } else if (e.key === 'ArrowLeft' && !finished && stepIx > 0) {
+        e.preventDefault();
+        goStep(stepIx - 1);
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [tour, finished, stepIx, advance, goStep]);
+
   // Place the card beside the target, inside the window.
   const PAD = 6;
   const GAP = 12;
@@ -475,7 +578,7 @@ export function Guide({
                 </p>
               )}
               <div className="flex items-center justify-between pt-0.5">
-                <div className="flex gap-1">
+                <div className="flex gap-1" title="Arrow keys move between steps. Esc leaves the walkthrough.">
                   {tour.steps.map((_, i) => (
                     <span key={i} className={`h-1 w-4 rounded-full ${i <= stepIx ? 'bg-[var(--text-primary)]' : 'bg-subtle border border-hairline'}`} />
                   ))}
@@ -507,11 +610,11 @@ export function Guide({
       )}
 
       {menuOpen && !tour && (
-        <div className="fixed z-[70] left-[252px] bottom-4 w-[340px] rounded-[12px] bg-elevated border border-strong overflow-hidden">
-          <div className="px-4 pt-4 pb-3 border-b border-hairline flex items-start justify-between gap-3">
+        <div className="fixed z-[70] left-[252px] bottom-4 w-[356px] max-h-[85vh] flex flex-col rounded-[12px] bg-elevated border border-strong overflow-hidden">
+          <div className="px-4 pt-3.5 pb-2.5 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
             <div>
               <div className="text-[14px] font-medium text-primary">Guided walkthroughs</div>
-              <p className="text-[12px] text-secondary mt-1 leading-relaxed">
+              <p className="text-[12px] text-secondary mt-0.5 leading-relaxed">
                 Pick one and Strata points at each thing to click. It moves on when you do it, and you can stop any time.
               </p>
             </div>
@@ -519,14 +622,14 @@ export function Guide({
               <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
-          <div className="p-1.5 space-y-0.5">
+          <div className="p-1.5 space-y-0.5 overflow-y-auto">
             {TOURS.map((t) => {
               const done = saved.completed.includes(t.id);
               return (
                 <button
                   key={t.id}
                   onClick={() => start(t.id)}
-                  className="w-full px-3 py-2.5 rounded-[8px] hover-surface flex items-start justify-between gap-3 text-left cursor-pointer"
+                  className="w-full px-3 py-2 rounded-[8px] hover-surface flex items-start justify-between gap-3 text-left cursor-pointer"
                 >
                   <span className="min-w-0">
                     <span className="block text-[13px] text-primary">{t.title}</span>

@@ -77,6 +77,15 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   };
   const [mcpToken, setMcpToken] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleAddMcp = (e: React.FormEvent) => {
@@ -100,17 +109,16 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
           <div>
             <h2 className="text-[17px] font-medium text-primary">Connectors</h2>
             <p className="text-[13px] text-secondary mt-1">
-              Connect apps through Composio, or add any MCP server.
+              Native built-in adapters for GitHub, Google Drive and SharePoint, open MCP servers for anything else, plus an optional Composio bridge.
             </p>
           </div>
-          <button onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
+          <button type="button" aria-label="Close connectors modal" onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
             <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
         <div className="divide-y divide-hairline rounded-[12px] bg-surface border border-hairline overflow-hidden">
-          {/* GitHub, Drive and SharePoint sign in from the setup guide and Files, not here. */}
-          {connectors.filter((c) => c.kind !== 'native').map((c) => {
+          {connectors.map((c) => {
             const connected = c.status === 'connected';
             const composio = c.kind === 'composio';
             // A key from .env is managed on the server, not here.

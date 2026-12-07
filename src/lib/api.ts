@@ -27,13 +27,19 @@ export async function api<T = Record<string, unknown>>(path: string, init: Init 
     headers['content-type'] = 'application/json';
     body = JSON.stringify(init.json);
   }
-  const res = await fetch(path, {
-    method: init.method ?? (body ? 'POST' : 'GET'),
-    headers,
-    body,
-    signal: init.signal,
-    credentials: 'same-origin',
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: init.method ?? (body ? 'POST' : 'GET'),
+      headers,
+      body,
+      signal: init.signal,
+      credentials: 'same-origin',
+    });
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw e;
+    throw new ApiError('Could not reach the Strata server. Check that it is running and try again.', 0);
+  }
   const text = await res.text();
   let data: Record<string, unknown> = {};
   try {

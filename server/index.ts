@@ -4,6 +4,7 @@ import { WebSocketServer } from 'ws';
 import { attachStatic, createApp } from './app';
 import { authorize, peerOfReq } from './access/routes';
 import { loadDotEnv } from './config';
+import { syncProjectPullRequests } from './integrations/repoFlow';
 import { uid } from './util';
 
 loadDotEnv(process.cwd());
@@ -21,6 +22,15 @@ const server = serve({ fetch: app.fetch, port: ctx.config.port, hostname: proces
     if (code) {
       console.log('[strata] This workspace has no owner yet. Open this link to create the owner account:');
       console.log(`[strata]   ${ctx.config.publicUrl}/claim?code=${code}`);
+    }
+    // If this workspace was previously saved for Tailscale sharing, restore its proxy/forwarder on boot.
+    const addr = await ctx.address.info().catch(() => null);
+    if (addr && addr.reach === 'tailscale' && !ctx.share.serverDeployment) {
+      if (addr.url.startsWith('https://')) {
+        void ctx.share.startTailscale().catch(() => undefined);
+      } else if (addr.url.includes(`:${ctx.share.lanPort}`)) {
+        void ctx.share.startLan().catch(() => undefined);
+      }
     }
   }
 });
@@ -48,7 +58,21 @@ server.on('upgrade', async (req, socket, head) => {
   });
 });
 
+// Refresh GitHub PR state every 60 seconds while anyone is connected.
+const prSyncTimer = setInterval(async () => {
+  if (ctx.hub.size === 0) return;
+  const projects = await ctx.store.all('projects').catch(() => []);
+  for (const p of projects) {
+    if (p.repoUrl) {
+      await syncProjectPullRequests(ctx, p.id).catch(() => undefined);
+    }
+  }
+}, 60_000);
+prSyncTimer.unref();
+
 const shutdown = async () => {
+  clearInterval(prSyncTimer);
+  await ctx.previews?.stopAll().catch(() => undefined);
   await ctx.share.stopAll().catch(() => undefined);
   wss.close();
   server.close();

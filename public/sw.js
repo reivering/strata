@@ -1,14 +1,12 @@
 /*
- * Strata service worker. Keeps the app shell so the installed app opens even when the
- * server is down (it then says so). Live data is never cached: /api, /v2, /ws and
- * /floorplans always go to the server.
+ * Strata service worker, registered in production builds only. It makes Strata installable and
+ * keeps the app shell loading on a flaky connection. It never caches the API, files or sockets:
+ * workspace data always comes live from the server.
  */
 const CACHE = 'strata-shell-v1';
-const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
-const LIVE = /^\/(api|v2|ws|floorplans)(\/|$)/;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png'])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -22,15 +20,18 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
+  if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin || LIVE.test(url.pathname)) return;
+  if (url.origin !== self.location.origin) return;
+  if (/^\/(api|v2|floorplans|ws)(\/|$)/.test(url.pathname)) return;
 
-  // Pages: always try the network so new releases show up, fall back to the cached shell.
+  // Pages: the network first, so a new version shows at once; the cached shell when offline.
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) caches.open(CACHE).then((c) => c.put('/', res.clone()));
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put('/', copy));
           return res;
         })
         .catch(() => caches.match('/'))
@@ -38,20 +39,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Built assets have hashed names, so a cached copy never goes stale.
-  if (url.pathname.startsWith('/assets/')) {
+  // Built assets have hashed names and never change, so the cache can answer first.
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     event.respondWith(
       caches.match(req).then(
         (hit) =>
           hit ||
           fetch(req).then((res) => {
-            if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(req, copy));
+            }
             return res;
           })
       )
     );
-    return;
   }
-
-  event.respondWith(fetch(req).catch(() => caches.match(req)));
 });

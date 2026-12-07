@@ -66,15 +66,18 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         'floorplanUrl',
         'repoUrl',
         'repoPath',
+        'repoManaged',
+        'previewCommand',
         'milestones',
         'isOnboarding',
+        'leadMemberId',
         'cloudMirror',
       ]),
     fromRow: (r) => clean(r),
   },
   boards: {
     table: s.canvasBoards as any,
-    toRow: (b) => pick(b, ['id', 'projectId', 'name', 'scope']),
+    toRow: (b) => pick(b, ['id', 'projectId', 'name', 'scope', 'finalizedAt', 'finalizedHash']),
     fromRow: (r) => clean(r),
   },
   nodes: {
@@ -104,7 +107,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         table: s.canvasComments as any,
         fk: 'nodeId',
         key: 'comments',
-        toRow: (c, nodeId, idx) => ({ ...pick(c, ['id', 'authorId', 'authorName', 'text']), nodeId, sortOrder: idx }),
+        toRow: (c, nodeId, idx) => ({ ...pick(c, ['id', 'authorId', 'authorName', 'text', 'attachments']), nodeId, sortOrder: idx }),
         fromRow: (r) => clean(r, ['nodeId']),
       },
     ],
@@ -117,7 +120,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   roomMessages: {
     table: s.canvasRoomMessages as any,
     toRow: (m) =>
-      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'createdNodeId']),
+      pick(m, ['id', 'projectId', 'boardId', 'senderName', 'senderType', 'modelId', 'timestamp', 'text', 'replyTo', 'attachments', 'createdNodeId', 'status', 'suggestedCard']),
     fromRow: (r) => clean(r),
   },
   files: {
@@ -154,7 +157,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
     table: s.agentThreads as any,
     prepend: true,
     toRow: (t) =>
-      pick(t, ['id', 'projectId', 'title', 'runnerId', 'linkedTaskId', 'branch', 'worktreePath', 'status', 'updatedAt']),
+      pick(t, ['id', 'projectId', 'title', 'runnerId', 'reasoning', 'linkedTaskId', 'branch', 'worktreePath', 'status', 'updatedAt']),
     fromRow: (r) => clean(r),
     children: [
       {
@@ -170,11 +173,13 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
             'runnerId',
             'timestamp',
             'text',
+            'attachments',
             'linkedTaskId',
             'filesTouched',
             'question',
             'quotaWarning',
             'streaming',
+            'simulated',
           ]),
           threadId,
           sortOrder: idx,
@@ -183,9 +188,43 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
       },
     ],
   },
+  channels: {
+    table: s.humanChannels as any,
+    prepend: true,
+    toRow: (ch) => pick(ch, ['id', 'projectId', 'name', 'topic', 'updatedAt']),
+    fromRow: (r) => clean(r),
+    children: [
+      {
+        table: s.humanMessages as any,
+        fk: 'channelId',
+        key: 'messages',
+        toRow: (m, channelId, idx) => ({
+          ...pick(m, [
+            'id',
+            'role',
+            'senderId',
+            'senderName',
+            'senderHandle',
+            'runnerId',
+            'timestamp',
+            'text',
+            'attachments',
+            'mentions',
+            'byDelegateFor',
+            'linkedTaskId',
+            'linkedContextId',
+            'streaming',
+          ]),
+          channelId,
+          sortOrder: idx,
+        }),
+        fromRow: (r) => clean(r, ['channelId']),
+      },
+    ],
+  },
   contextDocs: {
     table: s.contextDocs as any,
-    toRow: (d) => pick(d, ['id', 'projectId', 'section', 'title', 'updatedAt', 'updatedBy', 'summary', 'blocks']),
+    toRow: (d) => pick(d, ['id', 'projectId', 'section', 'title', 'updatedAt', 'updatedBy', 'summary', 'blocks', 'sourceBoardId']),
     fromRow: (r) => clean(r),
     children: [
       suggestionChild(),
@@ -206,7 +245,7 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   blueprints: {
     table: s.blueprints as any,
     toRow: (b) =>
-      pick(b, ['id', 'projectId', 'category', 'title', 'updatedAt', 'summary', 'files', 'body', 'mermaidDiagram']),
+      pick(b, ['id', 'projectId', 'category', 'title', 'updatedAt', 'summary', 'files', 'body', 'mermaidDiagram', 'sourceBoardId', 'parentId']),
     fromRow: (r) => clean(r),
     children: [suggestionChild()],
   },
@@ -223,12 +262,20 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         'assigneeId',
         'dueDate',
         'runnerId',
+        'reasoning',
         'description',
         'checklist',
         'comments',
         'linkedContextId',
         'linkedBlueprintId',
+        'sourceBoardId',
+        'generatedHash',
         'blockedQuestion',
+        'reviewerId',
+        'askBeforeResume',
+        'sendTarget',
+        'autoResumes',
+        'heldRun',
         'branch',
         'pr',
         'handoffNote',
@@ -247,6 +294,34 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
   themes: {
     table: s.feedbackThemes as any,
     toRow: (t) => pick(t, ['id', 'projectId', 'title', 'brief', 'status', 'quotes', 'linkedTaskId']),
+    fromRow: (r) => clean(r),
+  },
+  inbox: {
+    table: s.inboxItems as any,
+    prepend: true,
+    toRow: (i) =>
+      pick(i, [
+        'id',
+        'projectId',
+        'recipientId',
+        'kind',
+        'title',
+        'body',
+        'taskId',
+        'threadId',
+        'messageId',
+        'channelId',
+        'boardId',
+        'contextId',
+        'senderId',
+        'senderName',
+        'createdAt',
+        'readAt',
+        'doneAt',
+        'doneBy',
+        'aiAnswer',
+        'aiMeta',
+      ]),
     fromRow: (r) => clean(r),
   },
 };
@@ -294,6 +369,11 @@ export class Store {
     const drop = SERVER_ONLY[name] ?? [];
     const rows = await this.loadRows(name);
     return rows.map((r) => (drop.length ? clean(r, drop) : r)) as CollectionMap[K][];
+  }
+
+  /** Load a collection including server-only fields (never send directly to browsers). */
+  async allInternal<K extends CollectionName>(name: K): Promise<(CollectionMap[K] & Row)[]> {
+    return (await this.loadRows(name)) as (CollectionMap[K] & Row)[];
   }
 
   /** Load one entity, including server-only fields. */

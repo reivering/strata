@@ -10,8 +10,11 @@ export const projects = sqliteTable('projects', {
   floorplanUrl: text('floorplan_url'),
   repoUrl: text('repo_url'),
   repoPath: text('repo_path'),
+  repoManaged: integer('repo_managed', { mode: 'boolean' }),
+  previewCommand: text('preview_command'),
   milestones: json<string[]>('milestones').notNull(),
   isOnboarding: integer('is_onboarding', { mode: 'boolean' }).notNull().default(false),
+  leadMemberId: text('lead_member_id'),
   cloudMirror: json<Record<string, unknown>>('cloud_mirror').notNull(),
   sortOrder: integer('sort_order').notNull().default(0),
 });
@@ -29,6 +32,8 @@ export const canvasBoards = sqliteTable('canvas_boards', {
   projectId: text('project_id').notNull(),
   name: text('name').notNull(),
   scope: text('scope').notNull(),
+  finalizedAt: text('finalized_at'),
+  finalizedHash: text('finalized_hash'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -71,6 +76,7 @@ export const canvasComments = sqliteTable('canvas_comments', {
   authorId: text('author_id').notNull(),
   authorName: text('author_name').notNull(),
   text: text('text').notNull(),
+  attachments: json<Record<string, unknown>[]>('attachments'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -83,7 +89,11 @@ export const canvasRoomMessages = sqliteTable('canvas_room_messages', {
   modelId: text('model_id'),
   timestamp: text('timestamp').notNull(),
   text: text('text').notNull(),
+  replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
+  attachments: json<Record<string, unknown>[]>('attachments'),
   createdNodeId: text('created_node_id'),
+  status: text('status'),
+  suggestedCard: json<Record<string, unknown>>('suggested_card'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -124,6 +134,7 @@ export const agentThreads = sqliteTable('agent_threads', {
   projectId: text('project_id').notNull(),
   title: text('title').notNull(),
   runnerId: text('runner_id').notNull(),
+  reasoning: text('reasoning'),
   linkedTaskId: text('linked_task_id'),
   branch: text('branch'),
   worktreePath: text('worktree_path'),
@@ -143,14 +154,50 @@ export const chatMessages = sqliteTable(
     runnerId: text('runner_id'),
     timestamp: text('timestamp').notNull(),
     text: text('text').notNull(),
+    replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
+    attachments: json<Record<string, unknown>[]>('attachments'),
     linkedTaskId: text('linked_task_id'),
     filesTouched: json<string[]>('files_touched'),
     question: json<Record<string, unknown>>('question'),
     quotaWarning: json<Record<string, unknown>>('quota_warning'),
     streaming: integer('streaming', { mode: 'boolean' }),
+    simulated: integer('simulated', { mode: 'boolean' }),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (t) => [index('chat_messages_thread').on(t.threadId)]
+);
+
+export const humanChannels = sqliteTable('human_channels', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull(),
+  name: text('name').notNull(),
+  topic: text('topic'),
+  updatedAt: text('updated_at').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const humanMessages = sqliteTable(
+  'human_messages',
+  {
+    id: text('id').primaryKey(),
+    channelId: text('channel_id').notNull(),
+    role: text('role').notNull(),
+    senderId: text('sender_id'),
+    senderName: text('sender_name').notNull(),
+    senderHandle: text('sender_handle'),
+    runnerId: text('runner_id'),
+    timestamp: text('timestamp').notNull(),
+    text: text('text').notNull(),
+    replyTo: json<{ id: string; senderName: string; text: string }>('reply_to'),
+    attachments: json<Record<string, unknown>[]>('attachments'),
+    mentions: json<string[]>('mentions'),
+    byDelegateFor: text('by_delegate_for'),
+    linkedTaskId: text('linked_task_id'),
+    linkedContextId: text('linked_context_id'),
+    streaming: integer('streaming', { mode: 'boolean' }),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (t) => [index('human_messages_channel').on(t.channelId)]
 );
 
 export const contextDocs = sqliteTable('context_docs', {
@@ -162,6 +209,7 @@ export const contextDocs = sqliteTable('context_docs', {
   updatedBy: text('updated_by').notNull(),
   summary: text('summary').notNull(),
   blocks: json<{ heading: string; body: string }[]>('blocks').notNull(),
+  sourceBoardId: text('source_board_id'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -175,6 +223,8 @@ export const blueprints = sqliteTable('blueprints', {
   files: json<string[]>('files').notNull(),
   body: text('body').notNull(),
   mermaidDiagram: json<Record<string, unknown>>('mermaid_diagram').notNull(),
+  sourceBoardId: text('source_board_id'),
+  parentId: text('parent_id'),
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
@@ -211,12 +261,20 @@ export const tasks = sqliteTable('tasks', {
   assigneeId: text('assignee_id').notNull(),
   dueDate: text('due_date'),
   runnerId: text('runner_id'),
+  reasoning: text('reasoning'),
   description: text('description').notNull(),
   checklist: json<{ id: string; text: string; done: boolean }[]>('checklist').notNull(),
   comments: json<{ id: string; authorId: string; timestamp: string; body: string }[]>('comments').notNull(),
   linkedContextId: text('linked_context_id'),
   linkedBlueprintId: text('linked_blueprint_id'),
+  sourceBoardId: text('source_board_id'),
+  generatedHash: text('generated_hash'),
   blockedQuestion: text('blocked_question'),
+  reviewerId: text('reviewer_id'),
+  askBeforeResume: integer('ask_before_resume', { mode: 'boolean' }),
+  sendTarget: text('send_target'),
+  autoResumes: integer('auto_resumes'),
+  heldRun: json<{ prompt: string; reason: string; createdAt: number }>('held_run'),
   branch: text('branch'),
   pr: json<Record<string, unknown>>('pr'),
   handoffNote: json<Record<string, unknown>>('handoff_note'),
@@ -249,6 +307,30 @@ export const feedbackThemes = sqliteTable('feedback_themes', {
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
+export const inboxItems = sqliteTable('inbox_items', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull(),
+  recipientId: text('recipient_id').notNull(),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  body: text('body'),
+  taskId: text('task_id'),
+  threadId: text('thread_id'),
+  messageId: text('message_id'),
+  channelId: text('channel_id'),
+  boardId: text('board_id'),
+  contextId: text('context_id'),
+  senderId: text('sender_id'),
+  senderName: text('sender_name'),
+  createdAt: integer('created_at').notNull(),
+  readAt: integer('read_at'),
+  doneAt: integer('done_at'),
+  doneBy: text('done_by'),
+  aiAnswer: integer('ai_answer', { mode: 'boolean' }),
+  aiMeta: json<Record<string, unknown>>('ai_meta'),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
 /** Reporting API keys for `POST /v2/reporting-api/feedback`. */
 export const apiKeys = sqliteTable('api_keys', {
   id: text('id').primaryKey(),
@@ -267,23 +349,6 @@ export const providerCredentials = sqliteTable('provider_credentials', {
   expiresAt: integer('expires_at'),
   account: text('account'),
   updatedAt: text('updated_at').notNull(),
-});
-
-/**
- * Several Claude, Codex or Gemini accounts. CLI accounts each sign in inside their own config
- * folder. `memberId` is the person the account belongs to; null means shared with everyone.
- */
-export const aiAccounts = sqliteTable('ai_accounts', {
-  id: text('id').primaryKey(),
-  provider: text('provider').notNull(),
-  memberId: text('member_id'),
-  label: text('label').notNull(),
-  method: text('method').notNull(),
-  configDir: text('config_dir'),
-  apiKey: text('api_key'),
-  limitedUntil: integer('limited_until'),
-  createdAt: text('created_at').notNull(),
-  sortOrder: integer('sort_order').notNull().default(0),
 });
 
 export const settings = sqliteTable('settings', {

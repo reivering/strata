@@ -32,13 +32,14 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   // `--api-port` wins so `npm run dev` keeps the API on 8787 even when a host exports PORT for the web server.
   const flag = process.argv.find((a) => a.startsWith('--api-port='))?.split('=')[1];
   const port = overrides.port ?? Number(flag ?? env.STRATA_API_PORT ?? env.PORT ?? 8787);
-  const prod = env.NODE_ENV === 'production';
+  // Only assume Vite dev server on :5173 when launched via `npm run dev` (`--api-port=...`).
+  const devWithVite = Boolean(flag) && env.NODE_ENV !== 'production';
   return {
     root,
     dataDir,
     dbUrl: overrides.dbUrl ?? env.DATABASE_URL ?? `file:${path.join(dataDir, 'strata.db').replace(/\\/g, '/')}`,
     port,
-    publicUrl: (overrides.publicUrl ?? env.STRATA_PUBLIC_URL ?? env.RENDER_EXTERNAL_URL ?? (prod ? `http://localhost:${port}` : 'http://localhost:5173')).replace(/\/$/, ''),
+    publicUrl: (overrides.publicUrl ?? env.STRATA_PUBLIC_URL ?? env.RENDER_EXTERNAL_URL ?? (devWithVite ? 'http://localhost:5173' : `http://localhost:${port}`)).replace(/\/$/, ''),
     runnerMode: overrides.runnerMode ?? (env.STRATA_RUNNERS === 'local' ? 'local' : 'auto'),
     env,
   };

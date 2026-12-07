@@ -1,6 +1,6 @@
 /*
- * In-app replacement for window.confirm: embedded browsers and some installed apps suppress the
- * native popup and answer "no", which silently cancels the action.
+ * In-app replacement for window.confirm (inspired by reivering PR #12):
+ * embedded browsers and installed PWAs can suppress native popups and silently cancel actions.
  */
 export function confirmDialog(message: string, action: string): Promise<boolean> {
   const dialog = document.createElement('dialog');

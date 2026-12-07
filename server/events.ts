@@ -23,7 +23,8 @@ interface Client {
 
 export type ServerEvent =
   | { type: 'changes'; changes: Change[]; origin?: string }
-  | { type: 'presence'; boardId: string; cursors: Presence[] }
+  | { type: 'presence'; boardId: string; cursors: Presence[]; here: { clientId: string; name: string }[] }
+  | { type: 'typing'; boardId: string; clientId: string; name: string }
   | { type: 'hello'; clientId: string }
   | { type: 'notice'; text: string };
 
@@ -41,7 +42,7 @@ export class Hub {
     const client: Client = { socket, clientId, projectId, boardId };
     this.clients.add(client);
     this.sendTo(client, { type: 'hello', clientId });
-    if (boardId) this.sendTo(client, { type: 'presence', boardId, cursors: this.boardCursors(boardId) });
+    if (boardId) this.sendTo(client, { type: 'presence', boardId, cursors: this.boardCursors(boardId), here: this.boardHere(boardId) });
     return client;
   }
 
@@ -80,6 +81,13 @@ export class Hub {
     for (const c of this.clients) this.sendTo(c, event);
   }
 
+  /** Everyone with this board open, named or not yet, one entry per person name. */
+  private boardHere(boardId: string): { clientId: string; name: string }[] {
+    const seen = new Map<string, { clientId: string; name: string }>();
+    for (const c of this.clients) if (c.boardId === boardId && c.name && !seen.has(c.name)) seen.set(c.name, { clientId: c.clientId, name: c.name });
+    return [...seen.values()];
+  }
+
   private boardCursors(boardId: string): Presence[] {
     const now = Date.now();
     const map = this.cursors.get(boardId);
@@ -97,7 +105,7 @@ export class Hub {
   }
 
   private broadcastPresence(boardId: string): void {
-    const event: ServerEvent = { type: 'presence', boardId, cursors: this.boardCursors(boardId) };
+    const event: ServerEvent = { type: 'presence', boardId, cursors: this.boardCursors(boardId), here: this.boardHere(boardId) };
     for (const c of this.clients) if (c.boardId === boardId) this.sendTo(c, event);
   }
 
@@ -109,8 +117,17 @@ export class Hub {
     } catch {
       return;
     }
+    const name = String(msg.name ?? 'Guest').slice(0, 40);
     if (msg.type === 'cursor' && typeof msg.x === 'number' && typeof msg.y === 'number') {
-      this.updateCursor(client, msg.x, msg.y, String(msg.name ?? 'Guest').slice(0, 40));
+      client.name = name;
+      this.updateCursor(client, msg.x, msg.y, name);
+    } else if (msg.type === 'here' && client.boardId) {
+      client.name = name;
+      this.broadcastPresence(client.boardId);
+    } else if (msg.type === 'typing' && client.boardId) {
+      client.name = name;
+      const event: ServerEvent = { type: 'typing', boardId: client.boardId, clientId: client.clientId, name };
+      for (const c of this.clients) if (c.boardId === client.boardId && c !== client) this.sendTo(c, event);
     }
   }
 }

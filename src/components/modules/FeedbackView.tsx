@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Copy, Check, Plus } from 'lucide-react';
 import { FeedbackItem, FeedbackTheme, ModuleId } from '../../types/strata';
 
@@ -27,11 +27,30 @@ export const FeedbackView: React.FC<FeedbackViewProps> = ({
   const [body, setBody] = useState('');
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (!adding) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAdding(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [adding]);
+
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const endpointSnippet = `curl -X POST ${origin}/v2/reporting-api/feedback \
-  -H "Authorization: Bearer ${reportingKey ?? '<reporting key>'}" \
-  -H "Content-Type: application/json" \
-  -d '{"reporter": "customer@example.com", "content": "Feedback text in Markdown"}'`;
+  const endpointSnippet = [
+    `curl -X POST ${origin}/v2/reporting-api/feedback \\`,
+    `  -H "Authorization: Bearer ${reportingKey ?? '<reporting key>'}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"reporter": "customer@example.com", "content": "Feedback text in Markdown"}'`,
+  ].join('\n');
+
+  const handleCopySnippet = () => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(endpointSnippet).catch(() => undefined);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
 
   const handleLog = (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,30 +152,37 @@ export const FeedbackView: React.FC<FeedbackViewProps> = ({
 
           {tab === 'themes' && (
             <div className="space-y-3">
-              {themes.map((thm) => (
-                <div key={thm.id} className="p-5 rounded-[12px] bg-surface border border-hairline space-y-3">
-                  <div className="flex items-center justify-between text-[12px] text-muted">
-                    <span className="font-mono">{thm.id}</span>
-                    <span>{thm.status}</span>
-                  </div>
-                  <div className="text-[15px] font-medium text-primary">{thm.title}</div>
-                  <p className="text-[13px] text-secondary leading-relaxed">{thm.brief}</p>
-
-                  <div className="space-y-2 pt-1">
-                    {thm.quotes.map((q) => (
-                      <div
-                        key={q.id}
-                        className="p-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-secondary"
-                      >
-                        <div>&ldquo;{q.text}&rdquo;</div>
-                        <div className="text-[11px] text-muted font-mono mt-1">
-                          {q.reporter} · {q.id}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+              {themes.length === 0 ? (
+                <div className="py-12 text-center space-y-1">
+                  <div className="text-[13px] text-primary">No feedback themes yet</div>
+                  <div className="text-[12px] text-muted">As reports arrive, recurring user themes will appear here.</div>
                 </div>
-              ))}
+              ) : (
+                themes.map((thm) => (
+                  <div key={thm.id} className="p-5 rounded-[12px] bg-surface border border-hairline space-y-3">
+                    <div className="flex items-center justify-between text-[12px] text-muted">
+                      <span className="font-mono">{thm.id}</span>
+                      <span>{thm.status}</span>
+                    </div>
+                    <div className="text-[15px] font-medium text-primary">{thm.title}</div>
+                    <p className="text-[13px] text-secondary leading-relaxed">{thm.brief}</p>
+
+                    <div className="space-y-2 pt-1">
+                      {thm.quotes.map((q) => (
+                        <div
+                          key={q.id}
+                          className="p-3 rounded-[8px] bg-canvas border border-hairline text-[12.5px] text-secondary"
+                        >
+                          <div>&ldquo;{q.text}&rdquo;</div>
+                          <div className="text-[11px] text-muted font-mono mt-1">
+                            {q.reporter} · {q.id}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           )}
 
@@ -166,19 +192,19 @@ export const FeedbackView: React.FC<FeedbackViewProps> = ({
               <p className="text-[13px] text-secondary">
                 Send reports from your backend into the Feedback Inbox using an API key.
               </p>
-              <div className="relative rounded-[8px] bg-canvas border border-hairline p-4 font-mono text-[12px] text-secondary">
-                <pre className="whitespace-pre-wrap">{endpointSnippet}</pre>
-                <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(endpointSnippet).catch(() => {});
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  }}
-                  className="absolute top-3 right-3 h-7 px-2.5 rounded-[6px] bg-surface border border-hairline flex items-center gap-1.5 text-[11.5px] text-secondary hover:text-primary cursor-pointer"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
+              <div className="rounded-[8px] bg-canvas border border-hairline overflow-hidden">
+                <div className="px-3.5 py-2 border-b border-hairline bg-surface/50 flex items-center justify-between">
+                  <span className="text-[11.5px] font-mono text-muted">cURL</span>
+                  <button
+                    type="button"
+                    onClick={handleCopySnippet}
+                    className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong flex items-center gap-1.5 text-[11.5px] text-secondary hover:text-primary cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <pre className="p-4 font-mono text-[12px] text-secondary overflow-x-auto whitespace-pre leading-relaxed">{endpointSnippet}</pre>
               </div>
             </div>
           )}

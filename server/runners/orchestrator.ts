@@ -1,27 +1,12 @@
-import type { AgentModelId, AgentRunnerStatus } from '../../src/types/strata';
-import { RUNNERS } from '../../src/lib/runners';
+import type { AgentModelId, AgentRunnerStatus, ReasoningEffort } from '../../src/types/strata';
+import { RUNNERS } from '../../src/data/mockData';
 import { MODEL_CATALOG, modelLabel } from '../../src/lib/models';
-import { AI_PROVIDERS, type AiProvider, type AuthService } from '../auth/oauth';
-import { actingMember } from '../access/acting';
+import type { AuthService } from '../auth/oauth';
 import type { Config } from '../config';
 import { streamLines, tidyCopy } from '../util';
+import { actingMember, limitEnds, providerOf, QUOTA_RE, type AccountPool, type AiAccount } from './accounts';
 
 export type Backend = AgentRunnerStatus['backend'];
-
-/** Errors that mean "this account is out of quota", as worded by the CLIs and APIs. */
-export const LIMIT_RE = /usage limit|rate limit|rate_limit|quota|insufficient_quota|credit balance|\b429\b/i;
-
-/** One way to run a model: a specific account, or the environment fallback. */
-interface Candidate {
-  backend: Backend;
-  accountId?: string;
-  apiKey?: string;
-  env?: Record<string, string>;
-}
-
-const providerFor = (id: AgentModelId): AiProvider => (id === 'codex' ? 'codex' : id === 'gemini' ? 'gemini' : 'claude');
-const CLI_BACKEND: Record<AiProvider, Backend> = { claude: 'claude-cli', codex: 'codex-cli', gemini: 'gemini-cli' };
-const API_BACKEND: Record<AiProvider, Backend> = { claude: 'anthropic-api', codex: 'openai-api', gemini: 'gemini-api' };
 
 export interface RunRequest {
   runnerId: AgentModelId;
@@ -35,12 +20,36 @@ export interface RunRequest {
   signal?: AbortSignal;
   /** Used by the local fallback to produce a sensible offline answer. */
   fallback?: () => string;
+  /** Whose AI accounts to try first. Defaults to the person making the request. */
+  memberId?: string;
+  /** Optional explicit AI account id (or 'machine' for this computer's default CLI) to try first. */
+  accountId?: string;
+  /** Optional reasoning effort override; falls back to the provider's saved preference. */
+  reasoning?: ReasoningEffort;
+  /** Optional explicit model ID picked by this user in the UI; overrides workspace-wide modelPrefs. */
+  model?: string;
 }
+
+/** One way to reach a provider: a stored account or the machine's default sign-in. */
+interface Attempt {
+  backend: Backend;
+  accountId?: string;
+  key?: string;
+  env?: Record<string, string>;
+}
+
+export const FULL_PERMS_NOTICE = 'Running with full permissions because auto mode is not available.';
 
 export interface RunResult {
   text: string;
   backend: Backend;
   error?: string;
+  /** True when answered by the built-in local placeholder runner (no live model or edits). */
+  simulated?: boolean;
+  /** The stored account that answered, when one did. */
+  accountId?: string;
+  /** Set when a task run had to fall back from auto mode to full permissions. */
+  permissionNotice?: string;
 }
 
 type FetchFn = typeof fetch;
@@ -118,11 +127,59 @@ export class Orchestrator {
     private config: Config,
     private fetchFn: FetchFn = fetch,
     /** Models picked per provider in the model picker, keyed by runner id. */
-    private prefs: () => Promise<Partial<Record<AgentModelId, string>>> = async () => ({})
+    private prefs: () => Promise<Partial<Record<AgentModelId, string>>> = async () => ({}),
+    private accounts?: AccountPool,
+    /** Reasoning effort picked per provider in the model picker, keyed by runner id. */
+    private reasoningPrefs: () => Promise<Partial<Record<AgentModelId, ReasoningEffort>>> = async () => ({})
   ) {}
 
-  /** The picked model wins, then the env override, then the built-in default. Empty means the CLI default. */
-  private async model(id: AgentModelId, kind: 'cli' | 'api') {
+  private async reasoning(id: AgentModelId, override?: ReasoningEffort): Promise<ReasoningEffort> {
+    if (override) return override;
+    const saved = (await this.reasoningPrefs())[id === 'fable' ? 'claude-opus' : id];
+    return saved ?? 'medium';
+  }
+
+  /** Turn a stored account into an attempt, when this machine can use it. */
+  private async attemptFor(a: AiAccount): Promise<Attempt | undefined> {
+    if (a.kind === 'api-key' && a.secret) {
+      return { backend: a.provider === 'claude' ? 'anthropic-api' : a.provider === 'codex' ? 'openai-api' : 'gemini-api', accountId: a.id, key: a.secret };
+    }
+    if (a.kind === 'claude-token' && a.secret && (await this.auth.cli('claude')).ok) return { backend: 'claude-cli', accountId: a.id, env: { CLAUDE_CODE_OAUTH_TOKEN: a.secret } };
+    if (a.kind === 'codex-home' && a.home && (await this.auth.cli('codex')).ok) return { backend: 'codex-cli', accountId: a.id, env: { CODEX_HOME: a.home } };
+    return undefined;
+  }
+
+  /** The person's own accounts, then shared accounts, then the default sign-in. */
+  private async attempts(runnerId: AgentModelId, memberId?: string, preferredAccountId?: string): Promise<Attempt[]> {
+    if (this.config.runnerMode === 'local') return [{ backend: 'local' }];
+    const provider = providerOf(runnerId);
+    const out: Attempt[] = [];
+    const usable = (await this.accounts?.usable(provider, memberId ?? actingMember.getStore())) ?? [];
+    if (preferredAccountId && preferredAccountId !== 'machine') {
+      const picked = usable.find((a) => a.id === preferredAccountId);
+      if (picked) {
+        const at = await this.attemptFor(picked);
+        if (at) out.push(at);
+      }
+    }
+    const def = await this.backendFor(runnerId);
+    if (preferredAccountId === 'machine' && def !== 'local') {
+      out.push({ backend: def });
+    }
+    for (const a of usable) {
+      if (a.id === preferredAccountId) continue;
+      const at = await this.attemptFor(a);
+      if (at) out.push(at);
+    }
+    if (preferredAccountId !== 'machine' && def !== 'local' && (!this.accounts?.defaultLimitedUntil(provider) || !out.length)) {
+      out.push({ backend: def });
+    }
+    return out.length ? out : [{ backend: 'local' }];
+  }
+
+  /** An explicit per-request model wins, then the workspace pref, then env override, then built-in default. */
+  private async model(id: AgentModelId, kind: 'cli' | 'api', override?: string) {
+    if (override?.trim()) return override.trim();
     if (id !== 'fable') {
       const picked = (await this.prefs())[id];
       if (picked) return picked;
@@ -177,35 +234,30 @@ export class Orchestrator {
         const known = new Set(p.models.map((m) => m.id));
         const extra = live.filter((id) => !known.has(id)).map((id) => ({ id, label: modelLabel(id) }));
         const selected = (await this.model(p.runnerId, 'api')) || p.defaultModel;
+        const reasoning = await this.reasoning(p.runnerId);
         const custom = known.has(selected) || live.includes(selected) ? [] : [{ id: selected, label: modelLabel(selected), note: 'Custom' }];
-        return { ...p, models: [...p.models, ...extra, ...custom], live: live.length > 0, selected };
+        return { ...p, models: [...p.models, ...extra, ...custom], live: live.length > 0, selected, reasoning };
       })
     );
   }
 
-  /**
-   * Accounts that can run `id` right now for the person asking: their own first, then shared
-   * ones, then the server's own CLI login if nothing is shared, then the env key.
-   */
-  async candidates(id: AgentModelId, memberId = actingMember.getStore()?.id): Promise<Candidate[]> {
-    if (this.config.runnerMode === 'local') return [];
-    const provider = providerFor(id);
-    const meta = AI_PROVIDERS[provider];
-    const [accounts, cli] = await Promise.all([this.auth.usableAccounts(provider, memberId), this.auth.cli(meta.cli)]);
-    const now = Date.now();
-    const out: Candidate[] = [];
-    for (const a of accounts) {
-      if (a.limitedUntil && a.limitedUntil > now) continue;
-      if (a.method === 'api-key' && a.apiKey) out.push({ backend: API_BACKEND[provider], accountId: a.id, apiKey: a.apiKey });
-      else if (a.method === 'cli' && cli.ok) out.push({ backend: CLI_BACKEND[provider], accountId: a.id, env: a.configDir && meta.dirEnv ? { [meta.dirEnv]: a.configDir } : undefined });
-      else if (a.method === 'token' && cli.ok && meta.tokenEnv && a.apiKey && a.configDir && meta.dirEnv)
-        out.push({ backend: CLI_BACKEND[provider], accountId: a.id, env: { [meta.tokenEnv]: a.apiKey, [meta.dirEnv]: a.configDir } });
+  async backendFor(id: AgentModelId): Promise<Backend> {
+    if (this.config.runnerMode === 'local') return 'local';
+    const provider = id === 'codex' ? 'codex' : id === 'gemini' ? 'gemini' : 'claude';
+    const cred = await this.auth.credential(provider);
+    const key = await this.auth.apiKey(provider);
+    const preferKey = cred?.method === 'api-key';
+    if (provider === 'claude') {
+      if (!preferKey && (await this.auth.cli('claude')).ok) return 'claude-cli';
+      if (key) return 'anthropic-api';
+    } else if (provider === 'codex') {
+      if (!preferKey && (await this.auth.cli('codex')).ok) return 'codex-cli';
+      if (key) return 'openai-api';
+    } else {
+      if (key) return 'gemini-api';
+      if ((await this.auth.cli('gemini')).ok) return 'gemini-cli';
     }
-    // Nothing shared yet: a CLI already signed in on this server still works for everyone.
-    if (!accounts.some((a) => !a.memberId) && cli.ok) out.push({ backend: CLI_BACKEND[provider] });
-    const envKey = this.config.env[meta.keyEnv];
-    if (envKey) out.push({ backend: API_BACKEND[provider], apiKey: envKey });
-    return out;
+    return 'local';
   }
 
   /** The runner as people see it: its static details named after the model it uses now. */
@@ -215,69 +267,103 @@ export class Orchestrator {
   }
 
   async runners(): Promise<AgentRunnerStatus[]> {
-    const now = Date.now();
     return Promise.all(
       Object.values(RUNNERS).map(async (r) => {
-        const [cands, accounts] = await Promise.all([this.candidates(r.id), this.auth.usableAccounts(providerFor(r.id))]);
-        const limited = accounts.length > 0 && accounts.every((a) => a.limitedUntil && a.limitedUntil > now);
+        const attempts = await this.attempts(r.id);
+        const backend = attempts[0].backend;
         const model = (await this.model(r.id, 'api')) || undefined;
-        return { ...r, name: model ? modelLabel(model) : r.name, model, backend: cands[0]?.backend ?? 'local', available: cands.length > 0, accounts: cands.length, limited };
+        const reasoning = await this.reasoning(r.id);
+        return { ...r, name: model ? modelLabel(model) : r.name, model, reasoning, backend, available: backend !== 'local', ...(await this.limits(r.id)) };
       })
     );
   }
 
-  private exec(c: Candidate, req: RunRequest, prompt: string, push: (d: string) => void): Promise<{ final?: string; error?: string }> {
-    switch (c.backend) {
-      case 'claude-cli':
-        return this.claudeCli(req, prompt, push, c.env);
-      case 'codex-cli':
-        return this.codexCli(req, prompt, push, c.env);
-      case 'gemini-cli':
-        return this.geminiCli(req, prompt, push, c.env);
-      case 'anthropic-api':
-        return this.anthropicApi(req, push, c.apiKey ?? '');
-      case 'openai-api':
-        return this.openaiApi(req, push, c.apiKey ?? '');
-      case 'gemini-api':
-        return this.geminiApi(req, push, c.apiKey ?? '');
-      default:
-        return Promise.resolve({ final: this.local(req) });
-    }
+  /** How many accounts can serve this runner, and when the limit lifts if every one is at it. */
+  private async limits(runnerId: AgentModelId): Promise<{ accounts?: number; limitedUntil?: string }> {
+    if (this.config.runnerMode === 'local' || !this.accounts) return {};
+    const provider = providerOf(runnerId);
+    const now = Date.now();
+    const stored = await this.accounts.forStatus(provider, actingMember.getStore());
+    const hasDefault = (await this.backendFor(runnerId)) !== 'local';
+    const accounts = stored.length + (hasDefault ? 1 : 0);
+    if (!accounts) return {};
+    const ends = stored.map((a) => (a.limitedUntil && a.limitedUntil > now ? a.limitedUntil : 0));
+    const defEnd = hasDefault ? (this.accounts.defaultLimitedUntil(provider) ?? 0) : Infinity;
+    const allLimited = ends.every((e) => e > 0) && defEnd > 0;
+    if (!allLimited) return { accounts };
+    const soonest = Math.min(...ends.filter(Boolean), defEnd === Infinity ? Infinity : defEnd);
+    return { accounts, limitedUntil: new Date(soonest).toISOString() };
   }
 
   async run(req: RunRequest): Promise<RunResult> {
     const fullPrompt = req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
+    const provider = providerOf(req.runnerId);
+    const attempts = await this.attempts(req.runnerId, req.memberId, req.accountId);
     let text = '';
     const push = (d: string) => {
+      if (req.signal?.aborted) return;
       text += d;
       req.onDelta?.(d);
     };
-    let lastError: Error | undefined;
-    for (const cand of await this.candidates(req.runnerId)) {
+    let lastError = '';
+    for (let i = 0; i < attempts.length; i++) {
+      if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: attempts[i].backend, error: 'Cancelled' };
+      const at = attempts[i];
+      let error: string | undefined;
       try {
-        const res = await this.exec(cand, req, fullPrompt, push);
-        if (res.error && !text && !res.final) throw new Error(res.error);
-        if (res.final && !text) push(res.final);
-        else if (res.final && res.final.length > text.length) text = res.final;
-        return { text: tidyCopy(text.trim()), backend: cand.backend };
-      } catch (e) {
-        lastError = e as Error;
-        // Out of quota before any output: park this account and continue on the next one.
-        if (!text && cand.accountId && LIMIT_RE.test(lastError.message)) {
-          await this.auth.markLimited(cand.accountId);
-          continue;
+        const res = await this.dispatch(at, req, fullPrompt, push);
+        if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: at.backend, error: 'Cancelled' };
+        if (res.error && !text && !res.final) error = res.error;
+        else {
+          if (res.final && !text) push(res.final);
+          else if (res.final && res.final.length > text.length) text = res.final;
+          return {
+            text: tidyCopy(text.trim()),
+            backend: at.backend,
+            ...(at.backend === 'local' ? { simulated: true } : {}),
+            ...(at.accountId ? { accountId: at.accountId } : {}),
+            ...(res.permissionNotice ? { permissionNotice: res.permissionNotice } : {}),
+          };
         }
-        break;
+      } catch (e) {
+        if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: at.backend, error: 'Cancelled' };
+        error = (e as Error).message;
       }
+      lastError = error ?? 'failed';
+      // A usage limit moves on to the next account, as long as nothing has streamed yet.
+      if (QUOTA_RE.test(lastError) && at.backend !== 'local') await this.accounts?.markLimited(at.accountId, provider, limitEnds(lastError));
+      if (text || !QUOTA_RE.test(lastError)) break;
     }
-    if (!lastError) {
-      push(this.local(req));
-      return { text: tidyCopy(text.trim()), backend: 'local' };
-    }
+    if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: 'local', error: 'Cancelled' };
     // Never leave the user without an answer: fall back to the local runner.
-    const note = `${RUNNERS[req.runnerId]?.name ?? 'Agent'} could not be reached (${lastError.message.slice(0, 160)}). Local fallback answer:\n\n`;
-    if (!text) push(note + this.local(req));
-    return { text: tidyCopy(text.trim()), backend: 'local', error: lastError.message };
+    const fallback = this.local(req);
+    const note = `${req.model ? modelLabel(req.model) : (RUNNERS[req.runnerId]?.name ?? 'Agent')} could not be reached (${lastError.slice(0, 160)}). Local fallback answer:\n\n`;
+    if (!text) push(note + fallback);
+    return { text: tidyCopy(text.trim()), backend: 'local', simulated: true, error: lastError };
+  }
+
+  private async dispatch(
+    at: Attempt,
+    req: RunRequest,
+    fullPrompt: string,
+    push: (d: string) => void
+  ): Promise<{ final?: string; error?: string; permissionNotice?: string }> {
+    switch (at.backend) {
+      case 'claude-cli':
+        return this.claudeCli(req, fullPrompt, push, at.env);
+      case 'codex-cli':
+        return this.codexCli(req, fullPrompt, push, at.env);
+      case 'gemini-cli':
+        return this.geminiCli(req, fullPrompt, push);
+      case 'anthropic-api':
+        return this.anthropicApi(req, push, at.key);
+      case 'openai-api':
+        return this.openaiApi(req, push, at.key);
+      case 'gemini-api':
+        return this.geminiApi(req, push, at.key);
+      default:
+        return { final: this.local(req) };
+    }
   }
 
   private local(req: RunRequest): string {
@@ -287,37 +373,84 @@ export class Orchestrator {
   }
 
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', await this.model(req.runnerId, 'cli')];
-    args.push('--permission-mode', req.mode === 'task' ? 'acceptEdits' : 'plan');
-    let final: string | undefined;
-    let error: string | undefined;
-    const out = await streamLines('claude', args, {
-      cwd: req.cwd,
-      env,
-      input: prompt,
-      signal: req.signal,
-      onLine: (line) => {
-        const r = parseClaudeLine(line);
-        if (r.delta) push(r.delta);
-        if (r.final) final = r.final;
-        if (r.error) error = r.error;
-      },
-    });
-    if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `claude exited with ${out.code}`);
-    return { final, error };
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const model = await this.model(req.runnerId, 'cli', req.model);
+    const runOnce = async (taskModeFlag: 'auto' | 'bypassPermissions') => {
+      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--effort', effort];
+      if (req.mode === 'task') {
+        args.push('--permission-mode', taskModeFlag);
+      } else {
+        // Chat mode stays read-only with tools disabled so Claude never enters plan mode while emitting strata-action blocks.
+        args.push('--tools', '');
+      }
+      let final: string | undefined;
+      let error: string | undefined;
+      let streamed = false;
+      const out = await streamLines('claude', args, {
+        env,
+        cwd: req.cwd,
+        input: prompt,
+        signal: req.signal,
+        onLine: (line) => {
+          const r = parseClaudeLine(line);
+          if (r.delta) {
+            streamed = true;
+            push(r.delta);
+          }
+          if (r.final) final = r.final;
+          if (r.error) error = r.error;
+        },
+      });
+      if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `claude exited with ${out.code}`);
+      return { final, error, code: out.code, streamed };
+    };
+
+    if (req.mode !== 'task') {
+      const r = await runOnce('auto');
+      return { final: r.final, error: r.error };
+    }
+
+    // Task mode: try `--permission-mode auto` first; if the CLI rejects it, fall back to bypassPermissions with a clear notice.
+    const first = await runOnce('auto');
+    const autoRejected =
+      !first.streamed &&
+      !first.final &&
+      first.code !== 0 &&
+      !!first.error &&
+      /auto|permission[- ]mode|invalid|unknown|not available|unsupported|unrecognized/i.test(first.error);
+    if (!autoRejected) {
+      return { final: first.final, error: first.error };
+    }
+    const fallback = await runOnce('bypassPermissions');
+    return { final: fallback.final, error: fallback.error, permissionNotice: FULL_PERMS_NOTICE };
   }
 
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
-    const args = ['exec', '--json', '--skip-git-repo-check', '-s', req.mode === 'task' ? 'workspace-write' : 'read-only'];
-    const model = (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const codexEffort = effort === 'max' ? 'xhigh' : effort;
+    const args = ['exec', '--json', '--skip-git-repo-check', '-c', `model_reasoning_effort=${codexEffort}`];
+    let permissionNotice: string | undefined;
+    if (req.mode === 'task') {
+      if (process.platform === 'win32') {
+        // On Windows, Codex's workspace-write sandbox (including --approve-for-me) hangs npm install indefinitely.
+        args.push('-s', 'danger-full-access');
+        permissionNotice = FULL_PERMS_NOTICE;
+      } else {
+        // On macOS/Linux, --approve-for-me implies workspace-write (and rejects -s workspace-write when passed alongside it).
+        args.push('--approve-for-me', '-c', 'sandbox_workspace_write.network_access=true');
+      }
+    } else {
+      args.push('-s', 'read-only');
+    }
+    const model = req.model?.trim() || (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
     args.push('-');
     let final: string | undefined;
     let error: string | undefined;
     const out = await streamLines('codex', args, {
-      cwd: req.cwd,
       env,
+      cwd: req.cwd,
       input: prompt,
       signal: req.signal,
       onLine: (line) => {
@@ -328,23 +461,34 @@ export class Orchestrator {
       },
     });
     if (out.code !== 0 && !final) error = error ?? (out.stderr.trim().slice(0, 300) || `codex exited with ${out.code}`);
-    return { final, error };
+    return { final, error, ...(permissionNotice ? { permissionNotice } : {}) };
   }
 
-  private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
-    const geminiModel = (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
-    const out = await streamLines('gemini', [...(geminiModel ? ['-m', geminiModel] : []), '-p', '-'], { cwd: req.cwd, env, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
-    return out.code === 0 ? {} : { error: out.stderr.slice(0, 300) || 'gemini failed' };
+  private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void) {
+    const geminiModel = req.model?.trim() || (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
+    const args = [...(geminiModel ? ['-m', geminiModel] : [])];
+    let permissionNotice: string | undefined;
+    if (req.mode === 'task') {
+      args.push('--yolo');
+      permissionNotice = FULL_PERMS_NOTICE;
+    }
+    args.push('-p', '-');
+    const out = await streamLines('gemini', args, { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
+    return out.code === 0 ? { ...(permissionNotice ? { permissionNotice } : {}) } : { error: out.stderr.slice(0, 300) || 'gemini failed' };
   }
 
-  private async anthropicApi(req: RunRequest, push: (d: string) => void, key: string) {
+  private async anthropicApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
+    const key = keyOverride ?? (await this.auth.apiKey('claude'));
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const budget = effort === 'max' ? 16000 : effort === 'high' ? 8000 : effort === 'medium' ? 2048 : 0;
     const res = await this.fetchFn('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       signal: req.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key ?? '', 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: await this.model(req.runnerId, 'api'),
-        max_tokens: 4096,
+        model: await this.model(req.runnerId, 'api', req.model),
+        max_tokens: budget ? budget + 4096 : 4096,
+        ...(budget ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
         stream: true,
         system: req.system,
         messages: [{ role: 'user', content: req.prompt }],
@@ -362,12 +506,20 @@ export class Orchestrator {
     return {};
   }
 
-  private async openaiApi(req: RunRequest, push: (d: string) => void, key: string) {
+  private async openaiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
+    const key = keyOverride ?? (await this.auth.apiKey('codex'));
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
     const res = await this.fetchFn('https://api.openai.com/v1/responses', {
       method: 'POST',
       signal: req.signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: await this.model(req.runnerId, 'api'), instructions: req.system, input: req.prompt, stream: true }),
+      body: JSON.stringify({
+        model: await this.model(req.runnerId, 'api', req.model),
+        reasoning: { effort: effort === 'max' ? 'high' : effort },
+        instructions: req.system,
+        input: req.prompt,
+        stream: true,
+      }),
     });
     if (!res.ok) return { error: `OpenAI API ${res.status}: ${(await res.text()).slice(0, 200)}` };
     for await (const data of sse(res)) {
@@ -381,8 +533,11 @@ export class Orchestrator {
     return {};
   }
 
-  private async geminiApi(req: RunRequest, push: (d: string) => void, key: string) {
-    const model = await this.model(req.runnerId, 'api');
+  private async geminiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
+    const key = keyOverride ?? (await this.auth.apiKey('gemini'));
+    const model = await this.model(req.runnerId, 'api', req.model);
+    const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const thinkingBudget = effort === 'max' ? 16384 : effort === 'high' ? 8192 : effort === 'medium' ? 2048 : 0;
     const res = await this.fetchFn(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {
@@ -392,6 +547,7 @@ export class Orchestrator {
         body: JSON.stringify({
           systemInstruction: req.system ? { parts: [{ text: req.system }] } : undefined,
           contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+          generationConfig: { thinkingConfig: { thinkingBudget } },
         }),
       }
     );

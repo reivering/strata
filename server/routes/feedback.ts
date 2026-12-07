@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { ContextDoc, FeedbackItem, Project, TaskItem } from '../../src/types/strata';
 import { commit, type AppContext } from '../context';
+import { reserveTaskIds } from '../taskIds';
 import { apiKeys } from '../db/schema';
 import { upsert } from '../db/store';
 import { isoDate } from '../util';
@@ -24,7 +25,7 @@ export function feedbackApi(ctx: AppContext) {
     if (!row) return c.json({ error: 'Invalid reporting key' }, 401);
     const body = z.object({ content: z.string().min(1).max(10_000), reporter: z.string().max(120).default('API'), quote: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'content is required' }, 400);
-    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: row.projectId, reporter: body.data.reporter, createdAt: 'Just now', status: 'To process', content: body.data.content, quote: body.data.quote };
+    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: row.projectId, reporter: body.data.reporter, createdAt: new Date().toISOString(), status: 'To process', content: body.data.content, quote: body.data.quote };
     await commit(ctx, [upsert('feedback', item)]);
     return c.json({ id: item.id }, 201);
   });
@@ -49,7 +50,7 @@ export function feedbackRoutes(ctx: AppContext) {
   app.post('/feedback', async (c) => {
     const body = z.object({ projectId: z.string(), reporter: z.string().min(1).max(120), content: z.string().min(1).max(10_000) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid feedback' }, 400);
-    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: body.data.projectId, reporter: body.data.reporter, createdAt: 'Just now', status: 'To process', content: body.data.content };
+    const item: FeedbackItem = { id: await nextId(ctx, 'feedback', 'FB', 100), projectId: body.data.projectId, reporter: body.data.reporter, createdAt: new Date().toISOString(), status: 'To process', content: body.data.content };
     return c.json({ item, changes: await commit(ctx, [upsert('feedback', item)], c.req.header('x-strata-client')) });
   });
 
@@ -59,22 +60,27 @@ export function feedbackRoutes(ctx: AppContext) {
     if (!item) return c.json({ error: 'Feedback not found' }, 404);
     const { assigneeId } = (await c.req.json().catch(() => ({}))) as { assigneeId?: string };
     const project = (await ctx.store.get('projects', item.projectId)) as Project;
-    const task: TaskItem = {
-      id: await nextId(ctx, 'tasks', 'T', 100),
-      projectId: item.projectId,
-      title: (item.quote || item.content).slice(0, 80),
-      milestone: project.milestones[1] ?? project.milestones[0] ?? '',
-      status: 'Ready',
-      assigneeId: (assigneeId ?? 'jaime') as TaskItem['assigneeId'],
-      dueDate: isoDate(10),
-      description: item.content,
-      checklist: [{ id: `ck-${item.id}`, text: `Resolve report ${item.id}`, done: false }],
-      comments: [],
-      startWeek: 4,
-      durationWeeks: 2,
-    };
-    const changes = await commit(ctx, [upsert('tasks', task), upsert('feedback', { ...item, status: 'Processed', linkedTaskId: task.id })], c.req.header('x-strata-client'));
-    return c.json({ taskId: task.id, changes });
+    const { ids, release } = await reserveTaskIds(ctx, 1);
+    try {
+      const task: TaskItem = {
+        id: ids[0],
+        projectId: item.projectId,
+        title: (item.quote || item.content).slice(0, 80),
+        milestone: project.milestones[1] ?? project.milestones[0] ?? '',
+        status: 'Ready',
+        assigneeId: (assigneeId ?? 'jaime') as TaskItem['assigneeId'],
+        dueDate: isoDate(10),
+        description: item.content,
+        checklist: [{ id: `ck-${item.id}`, text: `Resolve report ${item.id}`, done: false }],
+        comments: [],
+        startWeek: 4,
+        durationWeeks: 2,
+      };
+      const changes = await commit(ctx, [upsert('tasks', task), upsert('feedback', { ...item, status: 'Processed', linkedTaskId: task.id })], c.req.header('x-strata-client'));
+      return c.json({ taskId: task.id, changes });
+    } finally {
+      release();
+    }
   });
 
   /** Markdown export of a Context doc, including pending tracked suggestions. */

@@ -45,9 +45,9 @@ describe('live canvas generation', () => {
     expect(await (await t.app.request(find(md.data.node.id).assetUrl)).text()).toMatch(/^# Lore notes/);
   });
 
-  it('room chat with an AI ask generates a card without echoing the prompt twice', async () => {
+  it('room chat with an AI ask replies in chat and never places a card', async () => {
     const t = await makeApp();
-    const before = (await t.get('/api/workspace')).data.roomMessages.length;
+    const before = (await t.get('/api/workspace')).data;
     const res = await t.post('/api/projects/new-project/canvas/room', {
       boardId: 'brd-onb-main',
       text: '@ai draft onboarding checklist',
@@ -58,23 +58,10 @@ describe('live canvas generation', () => {
     expect(res.status).toBe(200);
     await t.settle();
     const snap = (await t.get('/api/workspace')).data;
-    expect(snap.roomMessages.length).toBe(before + 2);
-    const note = snap.nodes.find((n: { generatedByModel?: string; kind: string }) => n.generatedByModel === 'gemini' && n.kind === 'note');
-    expect(note.note).toContain('draft onboarding checklist');
-  });
-
-  it('answers a plain question in Room chat without making a card', async () => {
-    const t = await makeApp();
-    const before = (await t.get('/api/workspace')).data;
-    const res = await t.post('/api/projects/new-project/canvas/room', { boardId: 'brd-onb-main', text: 'hi', senderName: 'Nuha', askModel: 'claude-opus' });
-    expect(res.status).toBe(200);
-    await t.settle();
-    const snap = (await t.get('/api/workspace')).data;
+    expect(snap.roomMessages.length).toBe(before.roomMessages.length + 2);
     expect(snap.nodes.length).toBe(before.nodes.length);
-    const room = snap.roomMessages.filter((m: { boardId: string }) => m.boardId === 'brd-onb-main');
-    expect(room.at(-2)).toMatchObject({ senderType: 'human', text: 'hi' });
-    expect(room.at(-1)).toMatchObject({ senderType: 'agent', modelId: 'claude-opus' });
-    expect(room.at(-1).text).not.toBe('Thinking...');
+    expect(snap.roomMessages.at(-1)).toMatchObject({ senderType: 'agent' });
+    expect(snap.roomMessages.at(-1).status).toBeUndefined();
   });
 
   it('saves a generated file into Files with its bytes on disk', async () => {
@@ -111,16 +98,19 @@ describe('3-step frontier model finalize', () => {
     expect(br.data.brief.title).toBe('OpenWorlds Studio');
     expect(br.data.brief.summary).toContain('OpenWorlds Studio');
     expect(br.data.brief.summary).not.toMatch(/—|!/);
+    const pl = await t.post('/api/projects/new-project/finalize/plan', { boardId: 'brd-onb-main', brief: br.data.brief });
+    expect(pl.data.plan.mode).toBe('setup');
     const fg = await t.post('/api/projects/new-project/finalize/forge', {
       boardId: 'brd-onb-main',
       projectName: 'OpenWorlds Studio',
       answers,
       brief: br.data.brief,
+      plan: pl.data.plan,
       author: 'Jaime',
       assigneeId: 'jaime',
     });
     expect(fg.status).toBe(200);
-    expect(fg.data.createdTaskIds.length).toBe(br.data.brief.scope.length);
+    expect(fg.data.createdTaskIds.length).toBe(pl.data.plan.tasks.length);
     await t.settle();
     const snap = (await t.get('/api/workspace')).data;
     const project = snap.projects.find((p: { id: string }) => p.id === 'new-project');
@@ -146,7 +136,9 @@ describe('3-step frontier model finalize', () => {
     const answers = q.data.questions.map((x: { question: string; options: string[] }) => ({ question: x.question, answer: x.options[0] }));
     const br = await t.post('/api/projects/teenyverse/finalize/brief', { boardId: 'brd-tv-weather', answers });
     expect(br.data.brief.title).toContain('Teenyverse');
-    const fg = await t.post('/api/projects/teenyverse/finalize/forge', { boardId: 'brd-tv-weather', answers, brief: br.data.brief });
+    const pl = await t.post('/api/projects/teenyverse/finalize/plan', { boardId: 'brd-tv-weather', brief: br.data.brief });
+    expect(pl.data.plan.mode).toBe('add');
+    const fg = await t.post('/api/projects/teenyverse/finalize/forge', { boardId: 'brd-tv-weather', answers, brief: br.data.brief, plan: pl.data.plan });
     expect(fg.status).toBe(200);
     await t.settle();
     const after = (await t.get('/api/workspace')).data;

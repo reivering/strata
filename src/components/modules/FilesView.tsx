@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { formatExactTime, formatRelativeTime } from '../../lib/time';
 import {
   Folder,
   FileText,
@@ -15,16 +16,22 @@ import {
   MessageSquare,
   X,
   Link2,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import { CloudMirrorConfig, DriveFileItem, Project } from '../../types/strata';
 import { SyncFolderPicker } from '../SyncFolderPicker';
+import { confirmDialog } from '../../lib/confirm';
 
 interface FilesViewProps {
   project: Project;
   files: DriveFileItem[];
+  selectedId?: string;
   onUploadFiles: (parentId: string | null, files: File[]) => void;
   onCreateFolder: (parentId: string | null, name: string) => void;
   onMoveFileToFolder: (fileId: string, folderId: string | null) => void;
+  onDeleteFile?: (fileId: string) => void;
+  onRenameFile?: (fileId: string, name: string) => void;
   onUpdateCloudMirror: (folderUrl: string) => void;
   onSyncNow: () => void;
   onAskAboutFile: (file: DriveFileItem) => void;
@@ -49,23 +56,53 @@ function formatSize(bytes: number): string {
 export const FilesView: React.FC<FilesViewProps> = ({
   project,
   files,
+  selectedId,
   onUploadFiles,
   onCreateFolder,
   onMoveFileToFolder,
+  onDeleteFile,
+  onRenameFile,
   onUpdateCloudMirror,
   onSyncNow,
   onAskAboutFile,
 }) => {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [layout, setLayout] = useState<'list' | 'grid'>('list');
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(selectedId ?? null);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const hit = files.find((f) => f.id === selectedId);
+    if (!hit) return;
+    if (hit.kind === 'folder') {
+      setCurrentFolderId(hit.id);
+      setSelectedFileId(null);
+    } else {
+      setCurrentFolderId(hit.parentId ?? null);
+      setSelectedFileId(hit.id);
+    }
+  }, [selectedId, files]);
   const [dragActive, setDragActive] = useState(false);
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [folderNameInput, setFolderNameInput] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameInput, setRenameInput] = useState('');
 
   const [mirrorModalOpen, setMirrorModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mirrorModalOpen && !newFolderOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (mirrorModalOpen) setMirrorModalOpen(false);
+        else if (newFolderOpen) setNewFolderOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mirrorModalOpen, newFolderOpen]);
   const [mirrorProvider, setMirrorProvider] = useState<CloudMirrorConfig['provider']>(
     project.cloudMirror.provider === 'none' ? 'local-folder' : project.cloudMirror.provider
   );
@@ -349,7 +386,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
                           </div>
                         </td>
                         <td className="py-2.5 px-4 text-secondary">{item.updatedBy}</td>
-                        <td className="py-2.5 px-4 text-muted">{item.updatedAt}</td>
+                        <td className="py-2.5 px-4 text-muted" title={formatExactTime(item.updatedAt)}>
+                          {formatRelativeTime(item.updatedAt)}
+                        </td>
                         <td className="py-2.5 px-4 font-mono text-[12px] tabular-nums text-muted">
                           {item.sizeLabel}
                         </td>
@@ -399,8 +438,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
                     </div>
                     <div>
                       <div className="text-[13px] font-medium text-primary truncate">{item.name}</div>
-                      <div className="text-[11.5px] text-muted mt-0.5">
-                        {item.updatedBy} · {item.updatedAt}
+                      <div className="text-[11.5px] text-muted mt-0.5" title={formatExactTime(item.updatedAt)}>
+                        {item.updatedBy} · {formatRelativeTime(item.updatedAt)}
                       </div>
                     </div>
                   </div>
@@ -420,6 +459,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <div className="h-11 px-4 border-b border-hairline flex items-center justify-between gap-2">
               <span className="text-[13px] font-medium text-primary truncate">{selectedFile.name}</span>
               <button
+                type="button"
+                aria-label="Close file preview"
                 onClick={() => setSelectedFileId(null)}
                 className="text-muted hover:text-primary cursor-pointer"
               >
@@ -430,7 +471,12 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <div className="space-y-1 text-[12px] text-muted">
                 <div>Type: <span className="text-secondary uppercase font-mono">{selectedFile.kind}</span></div>
                 <div>Size: <span className="text-secondary font-mono">{selectedFile.sizeLabel}</span></div>
-                <div>Updated: <span className="text-secondary">{selectedFile.updatedAt} by {selectedFile.updatedBy}</span></div>
+                <div>
+                  Updated:{' '}
+                  <span className="text-secondary" title={formatExactTime(selectedFile.updatedAt)}>
+                    {formatRelativeTime(selectedFile.updatedAt)} by {selectedFile.updatedBy}
+                  </span>
+                </div>
                 <div>Mirror status: <span className="text-secondary capitalize">{selectedFile.syncState}</span></div>
               </div>
 
@@ -462,12 +508,72 @@ export const FilesView: React.FC<FilesViewProps> = ({
               </a>
 
               <button
+                type="button"
                 onClick={() => onAskAboutFile(selectedFile)}
                 className="w-full h-8 px-3 rounded-[8px] btn-primary flex items-center justify-center gap-1.5 text-[12px] font-medium cursor-pointer"
               >
                 <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span>Ask agent about this file</span>
               </button>
+
+              {(onRenameFile || onDeleteFile) && (
+                <div className="pt-2 border-t border-hairline space-y-2">
+                  {renamingId === selectedFile.id && onRenameFile ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (renameInput.trim() && renameInput.trim() !== selectedFile.name) {
+                          onRenameFile(selectedFile.id, renameInput.trim());
+                        }
+                        setRenamingId(null);
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={renameInput}
+                        onChange={(e) => setRenameInput(e.target.value)}
+                        aria-label="New file name"
+                        className="flex-1 h-8 px-2.5 rounded-[6px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong"
+                      />
+                      <button type="submit" className="h-8 px-2.5 rounded-[6px] btn-primary text-[12px] cursor-pointer">
+                        Save
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      {onRenameFile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingId(selectedFile.id);
+                            setRenameInput(selectedFile.name);
+                          }}
+                          className="flex-1 h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center justify-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>Rename</span>
+                        </button>
+                      )}
+                      {onDeleteFile && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (await confirmDialog(`Delete "${selectedFile.name}"? This cannot be undone.`, 'Delete')) {
+                              onDeleteFile(selectedFile.id);
+                              setSelectedFileId(null);
+                            }
+                          }}
+                          className="flex-1 h-8 px-3 rounded-[8px] bg-surface border border-hairline hover:border-strong flex items-center justify-center gap-1.5 text-[12px] text-secondary hover:text-primary cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </aside>
         )}
@@ -543,6 +649,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="Close mirror modal"
                 onClick={() => setMirrorModalOpen(false)}
                 className="text-muted hover:text-primary cursor-pointer"
               >

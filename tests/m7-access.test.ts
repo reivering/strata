@@ -24,6 +24,9 @@ async function teamWithOwner() {
   expect(claim.status).toBe(200);
   const owner = claim.cookie!;
   expect((await req(t, 'POST', '/api/access/mode', { cookie: owner, body: { mode: 'team' } })).status).toBe(200);
+  // Teammates open Strata at a LAN address in these tests.
+  await t.ctx.store.setSetting('publicUrl', `http://${LAN}`);
+  await t.ctx.store.setSetting('reach', 'server');
   return { t, owner };
 }
 
@@ -35,14 +38,17 @@ describe('access modes, accounts and invites', () => {
     expect(isFromThisComputer('192.168.1.7', 'localhost:8787')).toBe(false);
   });
 
-  it('Just me mode works on this computer and refuses everyone else', async () => {
+  it('before the first account exists only this computer opens Strata, then everyone signs in', async () => {
     const t = await makeApp();
     expect((await req(t, 'GET', '/api/workspace')).status).toBe(200);
     const away = await req(t, 'GET', '/api/workspace', { host: LAN });
     expect(away.status).toBe(403);
-    expect(away.data.code).toBe('local-only');
-    const session = await req(t, 'GET', '/api/access/session', { host: LAN });
-    expect(session.data).toMatchObject({ mode: 'local', blocked: true });
+    expect(away.data.code).toBe('setup');
+    const claim = await req(t, 'POST', '/api/access/claim', { body: OWNER });
+    expect((await req(t, 'GET', '/api/access/session', { cookie: claim.cookie })).data).toMatchObject({ mode: 'local', needsSetup: true });
+    // Solo still asks for sign-in, on this computer too.
+    expect((await req(t, 'GET', '/api/workspace')).status).toBe(401);
+    expect((await req(t, 'GET', '/api/workspace', { cookie: claim.cookie })).status).toBe(200);
   });
 
   it('lets this computer claim ownership once and stores only a password hash', async () => {
@@ -84,6 +90,7 @@ describe('access modes, accounts and invites', () => {
     const invite = await req(t, 'POST', '/api/access/invites', { host: LAN, cookie: owner, body: { role: 'member' } });
     expect(invite.status).toBe(200);
     const token = invite.data.token as string;
+    expect(invite.data.link).toBe(`http://${LAN}/invite/${token}`);
     expect((await req(t, 'GET', `/api/access/invite-info?token=${token}`, { host: LAN })).data).toMatchObject({ valid: true, invitedBy: 'Ana Owner' });
 
     const join = await req(t, 'POST', '/api/access/join', { host: LAN, body: { token, name: 'Ben Builder', email: 'ben@example.com', password: 'another pass' } });
@@ -114,7 +121,7 @@ describe('access modes, accounts and invites', () => {
     expect((await req(t, 'POST', '/api/access/mode', { cookie: owner, body: { mode: 'public' } })).status).toBe(400);
     const server = await makeApp({ config: { env: { STRATA_MODE: 'public' } } });
     expect((await req(server, 'GET', '/api/access/session')).data).toMatchObject({ mode: 'public', modeLocked: true, hasOwner: false });
-    expect((await req(server, 'GET', '/api/workspace')).status).toBe(401);
+    expect((await req(server, 'GET', '/api/workspace', { host: LAN })).status).toBe(403);
   });
 
   it('refuses to share while in Just me mode', async () => {

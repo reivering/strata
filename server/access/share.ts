@@ -155,19 +155,56 @@ export class ShareService {
     }
   }
 
-  async startTailscale(): Promise<void> {
+  async startTailscale(): Promise<string> {
     this.tailscaleError = undefined;
     const info = await this.tailscaleInfo();
     if (!info.running || !info.dnsName) {
       this.tailscaleError = 'Tailscale is not running on this computer. Open Tailscale and sign in first.';
       throw new Error(this.tailscaleError);
     }
-    const res = await run('tailscale', ['serve', '--bg', `http://127.0.0.1:${this.apiPort}`], { timeoutMs: 30_000 });
+    const res = await new Promise<{ code: number; stdout: string; stderr: string; enableUrl?: string }>((resolve) => {
+      const child = spawn('tailscale', ['serve', '--bg', `http://127.0.0.1:${this.apiPort}`], { windowsHide: true });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const finish = (code: number, enableUrl?: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, enableUrl });
+      };
+      const inspect = () => {
+        const combined = `${stdout}\n${stderr}`;
+        const urlMatch = combined.match(/https:\/\/login\.tailscale\.com\/\S+/);
+        if (urlMatch && /not enabled|enable|visit/i.test(combined)) {
+          child.kill();
+          finish(1, urlMatch[0].replace(/[.,)]+$/, ''));
+        }
+      };
+      child.stdout?.on('data', (d) => {
+        stdout += String(d);
+        inspect();
+      });
+      child.stderr?.on('data', (d) => {
+        stderr += String(d);
+        inspect();
+      });
+      child.on('error', (e) => finish(1, undefined));
+      child.on('close', (code) => finish(code ?? 1));
+      const timer = setTimeout(() => {
+        child.kill();
+        finish(1);
+      }, 15_000);
+    });
     if (res.code !== 0) {
-      this.tailscaleError = (res.stderr || res.stdout).trim().slice(0, 300) || 'tailscale serve failed';
-      throw new Error(this.tailscaleError);
+      const raw = (res.stderr || res.stdout).trim().slice(0, 300) || 'tailscale serve failed';
+      this.tailscaleError = res.enableUrl
+        ? 'Tailscale Serve is not enabled on your tailnet yet. Enable it once in Tailscale, or use direct Tailscale HTTP below.'
+        : raw;
+      throw Object.assign(new Error(this.tailscaleError), res.enableUrl ? { enableServeUrl: res.enableUrl } : {});
     }
     this.tailscaleUrl = `https://${info.dnsName}`;
+    return this.tailscaleUrl;
   }
 
   async stopTailscale(): Promise<void> {
