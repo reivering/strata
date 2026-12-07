@@ -1,0 +1,153 @@
+<template>
+  <style>
+  #root { position:absolute; inset:0; overflow:hidden; background:#000000; color:#f5f5f7; font-family:'Inter',-apple-system,sans-serif; -webkit-font-smoothing:antialiased; }
+  #root * { box-sizing:border-box; }
+  .abs { position:absolute; }
+  .center { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  .grad-text { background:linear-gradient(95deg, #5d8bff 0%, #7c66dc 48%, #b18cff 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .kt-big { font-size:82px; font-weight:600; letter-spacing:-0.035em; line-height:1.12; text-align:center; white-space:nowrap; }
+  .kt-med { font-size:66px; font-weight:600; letter-spacing:-0.03em; line-height:1.15; text-align:center; white-space:nowrap; }
+  .glow-frame {
+    background: linear-gradient(180deg, #16161d 0%, #0e0e13 100%);
+    border: 2px solid rgba(132, 126, 255, 0.55);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.08) inset,
+      0 0 42px rgba(93, 139, 255, 0.34),
+      0 0 95px rgba(124, 102, 220, 0.28),
+      0 38px 90px rgba(0,0,0,0.85);
+  }
+  .glow-pill {
+    background: linear-gradient(180deg, #191a24 0%, #111118 100%);
+    border: 2.5px solid rgba(130, 146, 255, 0.78);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.14) inset,
+      0 0 38px rgba(93, 139, 255, 0.55),
+      0 0 95px rgba(124, 102, 220, 0.42),
+      0 26px 64px rgba(0,0,0,0.88);
+  }
+  .stage3d { position:absolute; inset:0; perspective:1500px; transform-style:preserve-3d; display:flex; align-items:center; justify-content:center; }
+  .ambient-bottom {
+    position:absolute; left:-10%; right:-10%; bottom:-260px; height:520px;
+    background: radial-gradient(ellipse at 50% 60%, rgba(112, 102, 240, 0.36) 0%, rgba(77, 124, 255, 0.16) 42%, transparent 72%);
+    pointer-events:none;
+  }
+  .ambient-corner {
+    position:absolute; width:900px; height:900px; border-radius:50%;
+    background: radial-gradient(circle, rgba(124,102,220,0.28) 0%, rgba(93,139,255,0.12) 40%, transparent 70%);
+    pointer-events:none;
+  }
+  .dots { background-image: radial-gradient(rgba(255,255,255,0.09) 1.5px, transparent 1.6px); background-size: 28px 28px; }
+  .cursor { position:absolute; left:0; top:0; z-index:90; pointer-events:none; }
+  .pulse-ring {
+    position:absolute; left:50%; top:50%; width:260px; height:260px; margin:-130px 0 0 -130px;
+    border-radius:50%; border:3px solid rgba(132, 148, 255, 0.75);
+    box-shadow: 0 0 40px rgba(124,102,220,0.65); opacity:0; pointer-events:none;
+  }
+</style>
+  <div id="root" data-composition-id="s8" data-width="1920" data-height="1080">
+    
+    <div id="s8-amb" class="ambient-bottom" style="opacity:0.65"></div>
+
+    <!-- Part A (Google 0:52 Homage!): Morphing Hero Pill "All in one space" -> "Strata" -->
+    <div id="s8-pill-wrap" class="center">
+      <div id="s8-pill" class="glow-pill" style="height:148px;padding:0 56px;border-radius:74px;display:flex;align-items:center;gap:24px">
+        <div  style="width:62px;height:62px;border-radius:16px;background:linear-gradient(160deg, #5d8bff 0%, #7c66dc 55%, #b18cff 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 0 43px rgba(124,102,220,0.55),inset 0 1px 1px rgba(255,255,255,0.35);flex:none">
+    <svg width="36" height="36" viewBox="0 0 16 16" fill="none">
+      <path d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+      <path d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+        <span id="s8-ptxt" style="font-size:58px;font-weight:600;letter-spacing:-0.03em;white-space:nowrap">All in one space</span>
+      </div>
+    </div>
+
+    <!-- Part B (Google 0:55 Homage!): Fast 3D Workspace Swoop -->
+    <div id="s8-hero3d" class="stage3d" style="opacity:0">
+      <div id="s8-desk">
+  <div class="glow-frame" style="width:1340px;height:790px;border-radius:26px;overflow:hidden;position:relative;display:flex">
+    <div style="width:236px;background:#0d0d12;border-right:1px solid rgba(255,255,255,0.08);padding:24px 16px;display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;align-items:center;gap:12px;padding:4px 8px 18px">
+        <div  style="width:34px;height:34px;border-radius:9px;background:linear-gradient(160deg, #5d8bff 0%, #7c66dc 55%, #b18cff 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 0 24px rgba(124,102,220,0.55),inset 0 1px 1px rgba(255,255,255,0.35);flex:none">
+    <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+      <path d="M2 4.5L8 2L14 4.5L8 7L2 4.5Z" fill="white"/>
+      <path d="M2 8L8 10.5L14 8" stroke="white" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 11.2L8 13.7L14 11.2" stroke="white" stroke-opacity="0.6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+        <span style="font-size:22px;font-weight:600;letter-spacing:-0.02em">Strata</span>
+      </div>
+      <div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:600;background:rgba(124,102,220,0.18);color:#fff;border:1px solid rgba(124,102,220,0.38)">Canvas</div><div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:400;background:transparent;color:#8b8b9c;border:1px solid transparent">Agents</div><div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:400;background:transparent;color:#8b8b9c;border:1px solid transparent">Context</div><div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:400;background:transparent;color:#8b8b9c;border:1px solid transparent">Blueprints</div><div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:400;background:transparent;color:#8b8b9c;border:1px solid transparent">Tasks</div><div style="padding:11px 14px;border-radius:10px;font-size:17px;font-weight:400;background:transparent;color:#8b8b9c;border:1px solid transparent">Files</div>
+      <div style="margin-top:auto;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);font-size:14px;color:#9c9cb0">
+        Claude · Codex · Gemini<br><span style="color:#8f9eff">3 agents connected</span>
+      </div>
+    </div>
+    <div class="dots" style="flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px">
+      <div style="position:absolute;top:24px;right:28px;display:flex;gap:10px">
+        <div style="padding:8px 16px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);font-size:14px;color:#d6d6e2">Live sync · 3 online</div>
+      </div>
+      <div class="grad-text" style="font-size:88px;font-weight:600;letter-spacing:-0.04em;line-height:1.08">Hello, team.</div>
+      <div style="font-size:24px;color:#8e8ea2;margin-top:14px">Free & open source · Self-host or Cloud</div>
+      <div style="margin-top:46px;width:720px;padding:18px 22px;border-radius:20px;background:#15151e;border:1.5px solid rgba(130,146,255,0.38);box-shadow:0 0 36px rgba(124,102,220,0.22);display:flex;align-items:center;justify-content:space-between">
+        <span style="font-size:20px;color:#7a7a8e">Ask Claude, Codex or sketch on Canvas...</span>
+        <div style="display:flex;gap:10px;align-items:center">
+          <span style="padding:7px 14px;border-radius:10px;background:rgba(124,102,220,0.2);border:1px solid rgba(124,102,220,0.45);font-size:15px;color:#d8cfff;font-weight:500">Canvas</span>
+          <span style="padding:7px 14px;border-radius:10px;background:rgba(255,255,255,0.06);font-size:15px;color:#b8b8c8">Claude 4.6</span>
+        </div>
+      </div>
+    </div>
+  </div></div>
+    </div>
+
+    <!-- Part C (Google 0:57 Homage!): Razor-Thin Horizontal Light Line -> Final CTA -->
+    <div id="s8-line" class="abs" style="left:0;right:0;top:540px;height:2px;background:linear-gradient(90deg,transparent 0%,rgba(130,146,255,0.85) 30%,rgba(177,140,255,0.95) 50%,rgba(130,146,255,0.85) 70%,transparent 100%);transform:scaleX(0);opacity:0"></div>
+
+    <div id="s8-cta" class="center" style="flex-direction:column;gap:22px;opacity:0">
+      <div class="kt-big" style="font-size:84px">
+        <span>Try&nbsp;</span><span class="grad-text">Strata</span><span>&nbsp;today.</span>
+      </div>
+      <div style="font-size:38px;font-weight:500;letter-spacing:-0.015em;color:#b8b8cc">
+        Free &amp; open source · Self-host or Cloud
+      </div>
+    </div>
+  
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      
+    // Part A: Morphing Pill ("All in one space" -> erase -> "Strata")
+    const pEl = document.getElementById('s8-ptxt');
+    const sA = 'All in one space';
+    const sB = 'Strata';
+    const m1 = { n: sA.length };
+    const m2 = { n: 0 };
+    tl.fromTo('#s8-pill', { scale: 0.72, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.36, ease: 'back.out(1.6)' }, 0.02);
+    // Erase "All in one space" rapidly
+    tl.to(m1, { n: 0, duration: 0.42, ease: 'power2.in', onUpdate: () => { pEl.textContent = sA.slice(0, Math.round(m1.n)); } }, 1.19);
+    // Type "Strata" on the beat!
+    tl.to(m2, { n: sB.length, duration: 0.32, ease: 'power2.out', onUpdate: () => { pEl.textContent = sB.slice(0, Math.round(m2.n)); } }, 1.667);
+    tl.to('#s8-pill', { scale: 1.08, duration: 0.24, ease: 'back.out(1.8)' }, 1.81);
+    tl.to('#s8-pill-wrap', { scale: 0.65, opacity: 0, duration: 0.22, ease: 'power3.in' }, 2.714);
+
+    // Part B: Dramatic 3D Workspace Swoop -> Snap Shut into Horizontal Line
+    tl.set('#s8-hero3d', { opacity: 1 }, 2.857);
+    tl.fromTo('#s8-desk',
+      { rotateY: 20, rotateX: 6, scale: 0.88, opacity: 0 },
+      { rotateY: 0, rotateX: 0, scale: 0.94, opacity: 1, duration: 0.68, ease: 'expo.out' },
+      2.857
+    );
+    // Collapse vertically to razor thin line!
+    tl.to('#s8-desk', { scaleY: 0.005, scaleX: 1.15, opacity: 0, duration: 0.34, ease: 'expo.in' }, 4.405);
+    tl.set('#s8-line', { opacity: 1 }, 4.69);
+    tl.fromTo('#s8-line', { scaleX: 0.15, opacity: 1 }, { scaleX: 1, opacity: 0.85, duration: 0.26, ease: 'expo.out' }, 4.69);
+    tl.to('#s8-line', { opacity: 0, duration: 0.45 }, 5.048);
+
+    // Part C: Final CTA reveals crisply from the light line
+    tl.fromTo('#s8-cta', { opacity: 0, scale: 0.92, y: 12 }, { opacity: 1, scale: 1, y: 0, duration: 0.44, ease: 'expo.out' }, 4.833);
+  
+      window.__timelines["s8"] = tl;
+    })();
+  </script>
+</template>

@@ -19,9 +19,9 @@ Self-hosted. MIT licensed. Runs on the Claude, Codex and Gemini accounts you alr
 
 <br />
 
-<img src="docs/demo.gif" alt="Strata demo: live Canvas, Tasks board with agent handoff, end card" width="880" />
+<img src="docs/demo.gif" alt="Strata demo: copy-pasting between AI agents, then one shared workspace with Canvas, Tasks and the Claude to Codex handoff" width="880" />
 
-<sub>[Watch the full 38 second launch film](launch-video/out/strata-launch-1080p.mp4)</sub>
+<sub>[Watch the full 41 second launch film](launch-video/out/strata-launch-calm-1080p.mp4)</sub>
 
 </div>
 
