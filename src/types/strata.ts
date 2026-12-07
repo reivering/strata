@@ -403,6 +403,8 @@ export interface Project {
   floorplanSlug: string;
   /** Set when the Floorplan was compiled at runtime (served by the Strata server). */
   floorplanUrl?: string;
+  /** Optional scan notice (e.g. when a repo uses a server style without framework route detection). */
+  floorplanNote?: string;
   repoUrl?: string;
   repoPath?: string;
   /** True when Strata created and manages the local git repo in dataDir/repos/. */

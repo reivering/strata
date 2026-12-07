@@ -52,7 +52,7 @@ export function refreshProjectFloorplan(ctx: AppContext, project?: Project): voi
       if (!res.ok || !res.url) return;
       const versionedUrl = `${res.url}?v=${Date.now()}`;
       const out: Change[] = [
-        upsert('projects', { ...latest, floorplanSlug: res.slug, floorplanUrl: versionedUrl }),
+        upsert('projects', { ...latest, floorplanSlug: res.slug, floorplanUrl: versionedUrl, floorplanNote: res.note }),
       ];
       const bps = (await ctx.store.all('blueprints')).filter((b) => b.projectId === latest.id);
       if (bps[0]) {

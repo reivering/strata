@@ -26,6 +26,7 @@ import { confirmDialog } from '../../lib/confirm';
 interface FilesViewProps {
   project: Project;
   files: DriveFileItem[];
+  selectedId?: string;
   onUploadFiles: (parentId: string | null, files: File[]) => void;
   onCreateFolder: (parentId: string | null, name: string) => void;
   onMoveFileToFolder: (fileId: string, folderId: string | null) => void;
@@ -55,6 +56,7 @@ function formatSize(bytes: number): string {
 export const FilesView: React.FC<FilesViewProps> = ({
   project,
   files,
+  selectedId,
   onUploadFiles,
   onCreateFolder,
   onMoveFileToFolder,
@@ -66,7 +68,20 @@ export const FilesView: React.FC<FilesViewProps> = ({
 }) => {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [layout, setLayout] = useState<'list' | 'grid'>('list');
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(selectedId ?? null);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const hit = files.find((f) => f.id === selectedId);
+    if (!hit) return;
+    if (hit.kind === 'folder') {
+      setCurrentFolderId(hit.id);
+      setSelectedFileId(null);
+    } else {
+      setCurrentFolderId(hit.parentId ?? null);
+      setSelectedFileId(hit.id);
+    }
+  }, [selectedId, files]);
   const [dragActive, setDragActive] = useState(false);
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
 

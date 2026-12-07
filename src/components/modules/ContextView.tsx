@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, X, MessageSquare, Download, Save } from 'lucide-react';
+import { ArrowLeft, Check, X, MessageSquare, Download, Save } from 'lucide-react';
 import { ContextDoc, Member } from '../../types/strata';
 import { MentionInput } from '../MentionInput';
 import { formatExactTime, formatRelativeTime, parseIsoTimestamp } from '../../lib/time';
@@ -13,6 +13,7 @@ interface ContextViewProps {
   onResolveSuggestion: (docId: string, suggestionId: string, action: 'accepted' | 'rejected') => void;
   onAddComment: (docId: string, body: string) => void;
   exportHref?: (docId: string) => string;
+  returnLink?: { label: string; onReturn: () => void } | null;
 }
 
 export const ContextView: React.FC<ContextViewProps> = ({
@@ -24,6 +25,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
   onResolveSuggestion,
   onAddComment,
   exportHref,
+  returnLink,
 }) => {
   const [activeId, setActiveId] = useState(selectedId || docs[0]?.id || '');
   const [mode, setMode] = useState<'Editing' | 'Suggesting' | 'Viewing'>('Suggesting');
@@ -242,10 +244,22 @@ export const ContextView: React.FC<ContextViewProps> = ({
         ) : (
           <>
             <div className="min-h-11 px-6 max-md:px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 flex-wrap shrink-0">
-              <div className="text-[12px] text-muted truncate">
-                Updated {formatRelativeTime(active.updatedAt)} by {active.updatedBy}
-                {dirty && <span className="ml-2 text-primary font-medium">· Unsaved changes</span>}
-                {!dirty && saveState === 'saved' && <span className="ml-2 text-secondary">· Saved</span>}
+              <div className="flex items-center gap-3 min-w-0">
+                {returnLink && (
+                  <button
+                    type="button"
+                    onClick={returnLink.onReturn}
+                    className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[12px] text-primary flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>{returnLink.label}</span>
+                  </button>
+                )}
+                <div className="text-[12px] text-muted truncate">
+                  Updated {formatRelativeTime(active.updatedAt)} by {active.updatedBy}
+                  {dirty && <span className="ml-2 text-primary font-medium">· Unsaved changes</span>}
+                  {!dirty && saveState === 'saved' && <span className="ml-2 text-secondary">· Saved</span>}
+                </div>
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">

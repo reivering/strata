@@ -5,6 +5,7 @@ import { RUNNERS } from '../../src/data/mockData';
 import { modelLabel } from '../../src/lib/models';
 import type { AgentModelId, AgentThread, ChatMessage, ContextDoc, InboxItem, InboxPrefs, Project, ReasoningEffort, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
+import { reserveTaskIds } from '../taskIds';
 import { upsert } from '../db/store';
 import { extractJson, projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
@@ -517,25 +518,6 @@ async function defaultContextId(ctx: AppContext, thread: AgentThread): Promise<s
   return (await ctx.store.all('contextDocs')).find((d) => d.projectId === thread.projectId)?.id;
 }
 
-const reservedTaskSeq = new WeakMap<object, number>();
-let taskIdQueue: Promise<unknown> = Promise.resolve();
-
-/** Allocate a strictly unique sequential task ID even when concurrent dispatches race before saving. */
-async function nextTaskId(ctx: AppContext): Promise<string> {
-  const run = taskIdQueue.then(async () => {
-    const dbMax = (await ctx.store.all('tasks')).reduce((max, t) => {
-      const m = t.id.match(/^T-(\d+)$/);
-      return m ? Math.max(max, Number(m[1])) : max;
-    }, 100);
-    const prev = reservedTaskSeq.get(ctx.store) ?? 100;
-    const next = Math.max(dbMax, prev) + 1;
-    reservedTaskSeq.set(ctx.store, next);
-    return `T-${next}`;
-  });
-  taskIdQueue = run.catch(() => undefined);
-  return run;
-}
-
 /** Create the isolated worktree for a task from the project's real repository and record it on the thread. */
 async function prepareWorktree(ctx: AppContext, thread: ThreadRow, task: TaskItem, actor?: string, origin?: string): Promise<ThreadRow> {
   const project = (await ctx.store.get('projects', task.projectId)) as Project;
@@ -619,32 +601,37 @@ export function threadRoutes(ctx: AppContext) {
     let dispatchedTask: TaskItem | undefined;
     if (body.data.dispatch) {
       const project = (await ctx.store.get('projects', thread.projectId)) as Project;
-      taskId = await nextTaskId(ctx);
-      const rawTitle = body.data.text.trim() || body.data.attachments?.[0]?.name || 'New task';
-      dispatchedTask = {
-        id: taskId,
-        projectId: thread.projectId,
-        title: rawTitle.length > 56 ? `${rawTitle.slice(0, 56)}...` : rawTitle,
-        milestone: project.milestones[0] || 'Backlog',
-        status: 'In progress',
-        assigneeId: me,
-        dueDate: isoDate(7),
-        runnerId: runner,
-        ...(reasoning ? { reasoning } : {}),
-        description: body.data.text.trim() || rawTitle,
-        checklist: [{ id: uid('ck'), text: 'Implement and verify changes', done: false }],
-        comments: [],
-        branch: branchFor(taskId),
-        startWeek: 2,
-        durationWeeks: 2,
-      };
-      // Prepare the git worktree BEFORE committing the task as In progress so a failed dispatch never leaves a stuck task.
+      const { ids, release } = await reserveTaskIds(ctx, 1);
       try {
-        thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, dispatchedTask, me, origin);
-      } catch (e) {
-        return c.json({ error: `Could not prepare task worktree: ${(e as Error).message}` }, 500);
+        taskId = ids[0];
+        const rawTitle = body.data.text.trim() || body.data.attachments?.[0]?.name || 'New task';
+        dispatchedTask = {
+          id: taskId,
+          projectId: thread.projectId,
+          title: rawTitle.length > 56 ? `${rawTitle.slice(0, 56)}...` : rawTitle,
+          milestone: project.milestones[0] || 'Backlog',
+          status: 'In progress',
+          assigneeId: me,
+          dueDate: isoDate(7),
+          runnerId: runner,
+          ...(reasoning ? { reasoning } : {}),
+          description: body.data.text.trim() || rawTitle,
+          checklist: [{ id: uid('ck'), text: 'Implement and verify changes', done: false }],
+          comments: [],
+          branch: branchFor(taskId),
+          startWeek: 2,
+          durationWeeks: 2,
+        };
+        // Prepare the git worktree BEFORE committing the task as In progress so a failed dispatch never leaves a stuck task.
+        try {
+          thread = await prepareWorktree(ctx, { ...thread, linkedTaskId: taskId }, dispatchedTask, me, origin);
+        } catch (e) {
+          return c.json({ error: `Could not prepare task worktree: ${(e as Error).message}` }, 500);
+        }
+        changes.push(...(await commit(ctx, [upsert('tasks', dispatchedTask)], origin)));
+      } finally {
+        release();
       }
-      changes.push(...(await commit(ctx, [upsert('tasks', dispatchedTask)], origin)));
     }
     const effectiveTaskId = taskId ?? thread.linkedTaskId;
     // Follow-up messages inside an existing task thread must stay in task mode inside that task's worktree!

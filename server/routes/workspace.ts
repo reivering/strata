@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { CollectionName, ReasoningEffort, WorkspaceSnapshot } from '../../src/types/strata';
+import type { CollectionName, ReasoningEffort, TaskItem, WorkspaceSnapshot } from '../../src/types/strata';
 import { members, users } from '../db/schema';
 import { COLLECTIONS, del, isCollection, upsert } from '../db/store';
 import { commit, type AppContext } from '../context';
+import { claimTaskIdForPut, reserveTaskIds } from '../taskIds';
 import { refreshNativeConnectors } from './connectors';
 
 const entitySchema = z.looseObject({ id: z.string().min(1).max(200) });
@@ -58,12 +59,56 @@ export function workspaceRoutes(ctx: AppContext) {
     return c.json({ runners: await ctx.runners.runners(), providers: await ctx.runners.catalog() });
   });
 
+  /** Create a task with a server-allocated unique ID so concurrent creations never collide. */
+  app.post('/tasks', async (c) => {
+    const body = z
+      .object({
+        projectId: z.string().min(1),
+        title: z.string().trim().min(1).max(200),
+        milestone: z.string().max(120).default(''),
+        status: z.enum(['Backlog', 'Ready', 'In progress', 'In review', 'Done']).default('Ready'),
+        assigneeId: z.string().min(1).max(120),
+        dueDate: z.string().max(40).optional(),
+        description: z.string().max(8000).default('Created on the Tasks board.'),
+        startWeek: z.number().int().min(1).max(52).default(3),
+        durationWeeks: z.number().int().min(1).max(52).default(2),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'Invalid task' }, 400);
+    if (!(await ctx.store.get('projects', body.data.projectId))) return c.json({ error: 'Project not found' }, 404);
+    const { ids, release } = await reserveTaskIds(ctx, 1);
+    try {
+      const task: TaskItem = {
+        id: ids[0],
+        projectId: body.data.projectId,
+        title: body.data.title,
+        milestone: body.data.milestone,
+        status: body.data.status,
+        assigneeId: body.data.assigneeId as TaskItem['assigneeId'],
+        ...(body.data.dueDate ? { dueDate: body.data.dueDate } : {}),
+        description: body.data.description,
+        checklist: [],
+        comments: [],
+        startWeek: body.data.startWeek,
+        durationWeeks: body.data.durationWeeks,
+      };
+      const changes = await commit(ctx, [upsert('tasks', task)], c.req.header('x-strata-client'));
+      return c.json({ task, changes });
+    } finally {
+      release();
+    }
+  });
+
   /** Generic upsert used for simple edits (moving cards, checklists, comments, statuses). */
   app.put('/collections/:collection/:id', async (c) => {
     const name = c.req.param('collection');
     if (!isCollection(name)) return c.json({ error: 'Unknown collection' }, 404);
     const parsed = entitySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success || parsed.data.id !== c.req.param('id')) return c.json({ error: 'Invalid entity' }, 400);
+    if (name === 'tasks') {
+      const claim = await claimTaskIdForPut(ctx, parsed.data.id, c.req.header('x-strata-create') === '1');
+      if (!claim.ok) return c.json({ error: claim.error }, 409);
+    }
     const changes = await commit(ctx, [upsert(name, parsed.data)], c.req.header('x-strata-client'));
     return c.json({ changes });
   });

@@ -26,6 +26,7 @@ import type {
 import { mimeFor } from './app';
 import { assetDir, generateArtifact } from './canvas/generate';
 import { commit, type AppContext } from './context';
+import { reserveTaskIds } from './taskIds';
 import { del, upsert } from './db/store';
 import { kindFor, previewFor, writeStoredFile } from './files/storage';
 import { allMembers, ownerMemberId } from './inbox';
@@ -476,26 +477,29 @@ export async function executeStrataActions(
       } else if (act.action === 'create_task') {
         const title = tidyCopy(String(act.title ?? '')).slice(0, 120);
         if (!title) continue;
-        const allTasks = await ctx.store.all('tasks');
-        const maxN = allTasks.reduce((m, t) => Math.max(m, Number(t.id.match(/^T-(\d+)$/)?.[1] ?? 0)), 100);
         const statuses: TaskStatus[] = ['Backlog', 'Ready', 'In progress', 'In review', 'Done'];
         const status: TaskStatus = statuses.includes(act.status as TaskStatus) ? (act.status as TaskStatus) : 'Ready';
-        const task: TaskItem = {
-          id: `T-${maxN + 1}`,
-          projectId: exec.projectId,
-          title,
-          milestone: (typeof act.milestone === 'string' && act.milestone.trim()) || project.milestones[0] || 'Backlog',
-          status,
-          assigneeId: resolveMember(act.assignee),
-          dueDate: isoDate(7),
-          description: tidyCopy(String(act.description ?? '')).slice(0, 2000),
-          checklist: [],
-          comments: [],
-          startWeek: 1,
-          durationWeeks: 2,
-        };
-        allChanges.push(...(await commit(ctx, [upsert('tasks', task)], exec.origin)));
-        summaries.push(`Created task ${task.id}: "${task.title}"`);
+        const { ids, release } = await reserveTaskIds(ctx, 1);
+        try {
+          const task: TaskItem = {
+            id: ids[0],
+            projectId: exec.projectId,
+            title,
+            milestone: (typeof act.milestone === 'string' && act.milestone.trim()) || project.milestones[0] || 'Backlog',
+            status,
+            assigneeId: resolveMember(act.assignee),
+            dueDate: isoDate(7),
+            description: tidyCopy(String(act.description ?? '')).slice(0, 2000),
+            checklist: [],
+            comments: [],
+            startWeek: 1,
+            durationWeeks: 2,
+          };
+          allChanges.push(...(await commit(ctx, [upsert('tasks', task)], exec.origin)));
+          summaries.push(`Created task ${task.id}: "${task.title}"`);
+        } finally {
+          release();
+        }
       } else if (act.action === 'update_task') {
         const allTasks = (await ctx.store.all('tasks')).filter((t) => t.projectId === exec.projectId);
         const q = String(act.taskId ?? act.title ?? '').trim().toLowerCase();

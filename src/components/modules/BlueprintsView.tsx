@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileCode, ArrowUp, X } from 'lucide-react';
+import { ArrowLeft, FileCode, ArrowUp, X } from 'lucide-react';
 import { BlueprintDoc, Project } from '../../types/strata';
 
 interface BlueprintsViewProps {
@@ -8,6 +8,7 @@ interface BlueprintsViewProps {
   selectedId?: string;
   theme: 'dark' | 'light';
   onAskAboutBlueprint: (question: string, focus?: string) => void;
+  returnLink?: { label: string; onReturn: () => void } | null;
 }
 
 export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
@@ -16,6 +17,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
   selectedId,
   theme,
   onAskAboutBlueprint,
+  returnLink,
 }) => {
   const [tab, setTab] = useState<'floorplan' | 'mermaid' | 'documents'>('floorplan');
   const [activeDocId, setActiveDocId] = useState(selectedId || blueprints[0]?.id || '');
@@ -84,7 +86,18 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
     <div className="h-full flex flex-col overflow-hidden">
       {/* Mode switcher */}
       <div className="h-11 px-6 border-b border-hairline flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-1 bg-subtle p-0.5 rounded-[7px]">
+        <div className="flex items-center gap-3 min-w-0">
+          {returnLink && (
+            <button
+              type="button"
+              onClick={returnLink.onReturn}
+              className="h-7 px-2.5 rounded-[6px] bg-surface border border-hairline hover:border-strong text-[12px] text-primary flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>{returnLink.label}</span>
+            </button>
+          )}
+          <div className="flex items-center gap-1 bg-subtle p-0.5 rounded-[7px]">
           {[
             { id: 'floorplan', label: 'Floorplan' },
             { id: 'mermaid', label: 'Mermaid' },
@@ -100,6 +113,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
               {item.label}
             </button>
           ))}
+          </div>
         </div>
 
         {tab === 'floorplan' && (
@@ -122,7 +136,13 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
 
       {/* 1. Embedded interactive Floorplan map + Floating Fast Ask Bar */}
       {tab === 'floorplan' && (
-        <div data-guide="blueprints-map" className="flex-1 w-full h-full bg-canvas overflow-hidden relative">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {project.floorplanNote && (
+            <div className="px-6 py-2 bg-surface border-b border-hairline text-[12px] text-secondary shrink-0">
+              {project.floorplanNote}
+            </div>
+          )}
+          <div data-guide="blueprints-map" className="flex-1 w-full h-full bg-canvas overflow-hidden relative">
           {!project.floorplanUrl && (!project.floorplanSlug || (project.isOnboarding && project.floorplanSlug === 'canvas-forge')) ? (
             <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
               <div className="text-[14px] font-medium text-primary">No architecture map yet</div>
@@ -190,6 +210,7 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
               </div>
             </>
           )}
+          </div>
         </div>
       )}
 

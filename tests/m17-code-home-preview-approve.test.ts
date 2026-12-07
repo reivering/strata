@@ -1006,4 +1006,115 @@ s.listen(port, '127.0.0.1', () => { console.log('Ready at http://localhost:' + p
     expect(fs.existsSync(path.join(proj.repoPath, 'first.txt'))).toBe(true);
     expect(fs.existsSync(path.join(proj.repoPath, 'extra-uncommitted.txt'))).toBe(true);
   });
+
+  it('prevents silent task loss on mixed board + agent + Humans task creation races, and accurately labels raw node:http repos in Floorplan', async () => {
+    const t = await freshApp();
+    const pA = (await t.post('/api/projects', { name: 'Alpha Race' })).data.project;
+    const pB = (await t.post('/api/projects', { name: 'Beta Race' })).data.project;
+    const thA = (await t.post('/api/threads', { projectId: pA.id, runnerId: 'codex' })).data.thread;
+    const chB = (await t.ctx.store.all('channels')).find((c) => c.projectId === pB.id)!;
+
+    // 1. Agents dispatch in pA overlaps with POST /api/tasks in pB AND raw PUT /api/collections/tasks/T-101
+    const dispatchP = t.post(`/api/threads/${thA.id}/messages`, {
+      text: 'Agent task in Alpha',
+      runnerId: 'codex',
+      dispatch: true,
+      author: { name: 'Nana', memberId: 'owner' },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    // Raw legacy PUT trying to grab T-101 while dispatch owns it must be rejected with 409 (never silent 200 overwrite!)
+    const collidePut = await t.put('/api/collections/tasks/T-101', {
+      id: 'T-101',
+      projectId: pB.id,
+      title: 'Colliding raw PUT',
+      milestone: pB.milestones[0] || 'Backlog',
+      status: 'Ready',
+      assigneeId: 'owner',
+      description: 'Should conflict',
+      checklist: [],
+      comments: [],
+      startWeek: 1,
+      durationWeeks: 1,
+    });
+    // Server-allocated board create via POST /api/tasks gets the next free ID (T-102) cleanly!
+    const boardCreate = await t.post('/api/tasks', {
+      projectId: pB.id,
+      title: 'Manual board task in Beta',
+      milestone: pB.milestones[0] || 'Backlog',
+      assigneeId: 'owner',
+    });
+    // Humans "Send AI to build" also allocates from the same shared sequence (T-103)!
+    const humansActP = t.post(`/api/channels/${chB.id}/act`, {
+      action: 'task',
+      instruction: 'Build decision from Humans chat',
+      runnerId: 'codex',
+      author: { name: 'Nana', memberId: 'owner' },
+    });
+
+    const [dispRes, humRes] = await Promise.all([dispatchP, humansActP]);
+    await t.settle();
+
+    expect(dispRes.status).toBe(200);
+    expect(collidePut.status).toBe(409);
+    expect(boardCreate.status).toBe(200);
+    expect(humRes.status).toBe(200);
+
+    const ids = new Set([dispRes.data.taskId, boardCreate.data.task.id, humRes.data.taskId]);
+    expect(ids.size).toBe(3);
+
+    const allTasks = await t.ctx.store.all('tasks');
+    expect(allTasks.some((tk) => tk.id === dispRes.data.taskId && tk.title.includes('Agent task in Alpha'))).toBe(true);
+    expect(allTasks.some((tk) => tk.id === boardCreate.data.task.id && tk.title === 'Manual board task in Beta')).toBe(true);
+    expect(allTasks.some((tk) => tk.id === humRes.data.taskId && tk.title.includes('Build decision from Humans'))).toBe(true);
+
+    // Normal edit of an existing committed task via PUT still succeeds with 200
+    const editRes = await t.put(`/api/collections/tasks/${boardCreate.data.task.id}`, {
+      ...boardCreate.data.task,
+      status: 'Done',
+    });
+    expect(editRes.status).toBe(200);
+
+    // 2. S-6: Floorplan heuristicArchitecture classifies raw node:http src/ as service and public/ as ui,
+    //    and compileRepo notes undetected framework routes instead of showing a misleading healthy badge.
+    const { heuristicArchitecture, compileRepo } = await import('../server/floorplan/compiler');
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-nodehttp-'));
+    try {
+      fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, 'public'), { recursive: true });
+      fs.mkdirSync(path.join(tmpRepo, 'test'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, 'src', 'server.js'),
+        `import { createServer } from 'node:http';\nexport const server = createServer((req, res) => { res.end('ok'); });\n`
+      );
+      fs.writeFileSync(path.join(tmpRepo, 'src', 'db.js'), `export function openDb() { return {}; }\n`);
+      fs.writeFileSync(path.join(tmpRepo, 'public', 'index.html'), `<!doctype html><html><body>Hi</body></html>\n`);
+      fs.writeFileSync(path.join(tmpRepo, 'public', 'app.js'), `console.log('ui');\n`);
+      fs.writeFileSync(path.join(tmpRepo, 'test', 'core.test.js'), `console.log('test');\n`);
+
+      const files = ['src/server.js', 'src/db.js', 'public/index.html', 'public/app.js', 'test/core.test.js'];
+      const arch = heuristicArchitecture('RawHttp', 'Raw node:http app', files, tmpRepo);
+      const srcNode = arch.nodes.find((n) => n.id === 'src');
+      const pubNode = arch.nodes.find((n) => n.id === 'public');
+      expect(srcNode?.kind).toBe('service');
+      expect(pubNode?.kind).toBe('ui');
+
+      const compiled = await compileRepo({
+        root: t.ctx.config.root,
+        dataDir: t.ctx.config.dataDir,
+        slug: 'raw-http-check',
+        repoPath: tmpRepo,
+        name: 'RawHttp',
+        summary: 'Raw node:http app',
+      });
+      expect(compiled.ok).toBe(true);
+      expect(compiled.note).toMatch(/did not detect framework routes/i);
+      const exportedHtml = fs.readFileSync(compiled.htmlPath!, 'utf8');
+      expect(exportedHtml).toContain('"kind":"service"');
+      expect(exportedHtml).toContain('"kind":"ui"');
+      // Misleading health panel should be omitted when 0 framework endpoints were scanned on raw HTTP server code
+      expect(exportedHtml).not.toContain('"label":"Endpoint sign-in"');
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

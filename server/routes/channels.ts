@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AgentModelId, AgentThread, ContextDoc, HumanChannel, HumanMessage, Project, ReasoningEffort, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
+import { reserveTaskIds } from '../taskIds';
 import { upsert } from '../db/store';
 import { actorId, allMembers, extractMentions, inboxItem, memberName, notify } from '../inbox';
 import { projectContext } from '../projectContext';
@@ -349,8 +350,8 @@ export function channelRoutes(ctx: AppContext) {
 
     // Dispatch a Task + Agent thread in a worktree using the Humans discussion as context.
     const project = (await ctx.store.get('projects', ch.projectId)) as Project;
-    const maxN = (await ctx.store.all('tasks')).reduce((max, t) => Math.max(max, Number(t.id.match(/^T-(\d+)$/)?.[1] ?? 0)), 100);
-    const taskId = `T-${maxN + 1}`;
+    const { ids, release } = await reserveTaskIds(ctx, 1);
+    const taskId = ids[0];
     const branch = branchFor(taskId);
     const title = body.data.instruction.length > 64 ? `${body.data.instruction.slice(0, 64)}...` : body.data.instruction;
     const task: TaskItem = {
@@ -370,47 +371,55 @@ export function channelRoutes(ctx: AppContext) {
       startWeek: 1,
       durationWeeks: 2,
     };
-    const wt = await prepareTaskWorktree(ctx, project, task, me, origin);
-    const runnerInfo = await ctx.runners.runner(body.data.runnerId);
-    const agentMsgId = uid('m');
-    const thread: AgentThread & { worktreePath?: string } = {
-      id: uid('th'),
-      projectId: ch.projectId,
-      title: `${title} (${taskId})`,
-      runnerId: body.data.runnerId,
-      ...(body.data.reasoning ? { reasoning: body.data.reasoning } : {}),
-      linkedTaskId: taskId,
-      branch: wt.branch,
-      worktreePath: wt.path,
-      status: 'active',
-      updatedAt: new Date().toISOString(),
-      messages: [
-        {
-          id: agentMsgId,
-          role: 'agent',
-          senderName: runnerInfo.name,
-          runnerId: body.data.runnerId,
-          timestamp: new Date().toISOString(),
-          text: `Dispatched from #${ch.name} for ${taskId}.`,
-          streaming: true,
-          linkedTaskId: taskId,
-        },
-      ],
-    };
-    const channelNote: HumanMessage = {
-      id: uid('hm'),
-      role: 'agent',
-      senderName: runnerInfo.name,
-      runnerId: body.data.runnerId,
-      timestamp: new Date().toISOString(),
-      text: `Dispatched ${taskId} ("${title}") on branch ${wt.branch} based on this discussion.`,
-      linkedTaskId: taskId,
-    };
-    const changes = await commit(
-      ctx,
-      [upsert('tasks', task), upsert('threads', thread), upsert('channels', { ...ch, updatedAt: new Date().toISOString(), messages: [...ch.messages, channelNote] })],
-      origin
-    );
+    let wt: Awaited<ReturnType<typeof prepareTaskWorktree>>;
+    let thread: AgentThread & { worktreePath?: string };
+    let agentMsgId: string;
+    let changes: import('../../src/types/strata').Change[];
+    try {
+      wt = await prepareTaskWorktree(ctx, project, task, me, origin);
+      const runnerInfo = await ctx.runners.runner(body.data.runnerId);
+      agentMsgId = uid('m');
+      thread = {
+        id: uid('th'),
+        projectId: ch.projectId,
+        title: `${title} (${taskId})`,
+        runnerId: body.data.runnerId,
+        ...(body.data.reasoning ? { reasoning: body.data.reasoning } : {}),
+        linkedTaskId: taskId,
+        branch: wt.branch,
+        worktreePath: wt.path,
+        status: 'active',
+        updatedAt: new Date().toISOString(),
+        messages: [
+          {
+            id: agentMsgId,
+            role: 'agent',
+            senderName: runnerInfo.name,
+            runnerId: body.data.runnerId,
+            timestamp: new Date().toISOString(),
+            text: `Dispatched from #${ch.name} for ${taskId}.`,
+            streaming: true,
+            linkedTaskId: taskId,
+          },
+        ],
+      };
+      const channelNote: HumanMessage = {
+        id: uid('hm'),
+        role: 'agent',
+        senderName: runnerInfo.name,
+        runnerId: body.data.runnerId,
+        timestamp: new Date().toISOString(),
+        text: `Dispatched ${taskId} ("${title}") on branch ${wt.branch} based on this discussion.`,
+        linkedTaskId: taskId,
+      };
+      changes = await commit(
+        ctx,
+        [upsert('tasks', task), upsert('threads', thread), upsert('channels', { ...ch, updatedAt: new Date().toISOString(), messages: [...ch.messages, channelNote] })],
+        origin
+      );
+    } finally {
+      release();
+    }
     streamReply(ctx, {
       threadId: thread.id,
       messageId: agentMsgId,

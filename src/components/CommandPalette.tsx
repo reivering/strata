@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, CornerDownLeft } from 'lucide-react';
-import { BlueprintDoc, ContextDoc, ModuleId, TaskItem } from '../types/strata';
+import { BlueprintDoc, ContextDoc, DriveFileItem, ModuleId, TaskItem } from '../types/strata';
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   tasks: TaskItem[];
+  files?: DriveFileItem[];
   contextDocs: ContextDoc[];
   blueprints: BlueprintDoc[];
   theme: 'dark' | 'light';
@@ -18,6 +19,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   onClose,
   tasks,
+  files = [],
   contextDocs,
   blueprints,
   theme,
@@ -63,6 +65,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         title: `${t.id}  ${t.title}`,
         onSelect: () => onNavigate('tasks', t.id),
       })),
+      ...files
+        .filter((f) => f.kind !== 'folder')
+        .map((f) => ({
+          id: `file-${f.id}`,
+          group: 'Files',
+          title: f.name,
+          onSelect: () => onNavigate('files', f.id),
+        })),
       ...contextDocs.map((doc) => ({
         id: doc.id,
         group: 'Context',
@@ -86,7 +96,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (!query.trim()) return all.slice(0, 9);
     const q = query.toLowerCase();
     return all.filter((i) => i.title.toLowerCase().includes(q) || i.group.toLowerCase().includes(q));
-  }, [query, tasks, contextDocs, blueprints, theme, onNavigate, onToggleTheme, onStartOnboarding]);
+  }, [query, tasks, files, contextDocs, blueprints, theme, onNavigate, onToggleTheme, onStartOnboarding]);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -136,8 +146,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search"
-            aria-label="Search tasks, context, blueprints, and commands"
+            placeholder="Search tasks, files, context, blueprints..."
+            aria-label="Search tasks, files, context, blueprints, and commands"
             className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none"
           />
           <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] bg-subtle text-muted">Esc</kbd>

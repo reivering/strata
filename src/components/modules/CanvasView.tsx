@@ -31,6 +31,7 @@ import {
   Square,
   Reply,
   Unlink,
+  Pencil,
 } from 'lucide-react';
 import {
   AgentModelId,
@@ -66,6 +67,7 @@ interface CanvasViewProps {
   currentUser: Member;
   onMoveNode: (nodeId: string, x: number, y: number) => void;
   onAddNode: (title: string, note: string, kind?: CanvasNodeKind) => void;
+  onUpdateNode?: (nodeId: string, patch: Partial<Pick<CanvasNode, 'title' | 'note'>>) => void;
   onVoteNode: (nodeId: string) => void;
   onCommentNode: (nodeId: string, text: string, modelId?: AgentModelId) => void;
   onConnectNodes: (fromId: string, toId: string) => void;
@@ -104,6 +106,51 @@ interface CanvasViewProps {
 
 /** Opens the New canvas dialog from anywhere, such as the sidebar. */
 export const NEW_CANVAS_EVENT = 'strata:new-canvas';
+
+function pickPreferredRunner(runners: Record<string, AgentRunner & Partial<AgentRunnerStatus>>): AgentModelId {
+  for (const id of ['claude-opus', 'codex', 'gemini'] as const) {
+    if (runners[id]?.available) return id;
+  }
+  return 'claude-opus';
+}
+
+function parseCsvRows(text: string, maxRows = 200): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.replace(/\r$/, ''));
+      if (row.some((v) => v.trim() !== '')) rows.push(row);
+      if (rows.length >= maxRows) return rows;
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell || row.length) {
+    row.push(cell.replace(/\r$/, ''));
+    if (row.some((v) => v.trim() !== '')) rows.push(row);
+  }
+  return rows;
+}
 
 export type FinalizeAnswer = { question: string; answer: string };
 export interface FinalizeApi {
@@ -308,6 +355,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   currentUser,
   onMoveNode,
   onAddNode,
+  onUpdateNode,
   onVoteNode,
   onCommentNode,
   onConnectNodes,
@@ -478,13 +526,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       setUnreadBelow((u) => u + added);
     }
   }, [roomMessages.length, lastRoom?.status]);
-  const [genModel, setGenModel] = useState<AgentModelId>('claude-opus');
-  
-  // Node feedback comment & manual add modal
+  const [genModel, setGenModel] = useState<AgentModelId>(() => pickPreferredRunner(runners));
+  const userPickedGenModelRef = useRef(false);
+
+  // Node feedback comment, inline edit & manual add modal
   const [commentText, setCommentText] = useState('');
   const [addingCard, setAddingCard] = useState(false);
   const [newCardTitle, setNewCardTitle] = useState('');
   const [newCardNote, setNewCardNote] = useState('');
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [expandedFileText, setExpandedFileText] = useState<string | null>(null);
+  const [expandedFileLoading, setExpandedFileLoading] = useState(false);
 
   // 3-step Frontier Model Finalize flow
   const [finalizeOpen, setFinalizeOpen] = useState(false);
@@ -492,7 +546,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [plan, setPlan] = useState<FinalizePlan | null>(null);
   const [planBriefSig, setPlanBriefSig] = useState<string | null>(null);
   const [planBoards, setPlanBoards] = useState<string[]>([]);
-  const [frontierModel, setFrontierModel] = useState<AgentModelId>('claude-opus');
+  const [frontierModel, setFrontierModel] = useState<AgentModelId>(() => pickPreferredRunner(runners));
+
+  // If runners finish loading asynchronously and the default model is unavailable, switch to the first connected one.
+  useEffect(() => {
+    if (userPickedGenModelRef.current) return;
+    if (runners[genModel]?.available) return;
+    const preferred = pickPreferredRunner(runners);
+    if (preferred !== genModel && runners[preferred]?.available) {
+      setGenModel(preferred);
+    }
+  }, [runners, genModel]);
   const [projectNameInput, setProjectNameInput] = useState(
     project.name
   );
@@ -522,10 +586,69 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const frontierIsLocal = runners[frontierModel]?.available === false;
   const frontierLabel = frontierIsLocal ? 'Local template (no AI connected)' : runners[frontierModel]?.name ?? 'The model';
 
+  const startEditNode = (node: CanvasNode) => {
+    setEditingNodeId(node.id);
+    setEditTitle(node.title);
+    setEditNote(node.note);
+  };
+
+  const cancelEditNode = () => {
+    setEditingNodeId(null);
+    setEditTitle('');
+    setEditNote('');
+  };
+
+  const saveEditNode = () => {
+    if (!editingNodeId || !onUpdateNode) return;
+    const nextTitle = editTitle.trim();
+    if (!nextTitle) return;
+    onUpdateNode(editingNodeId, { title: nextTitle, note: editNote.trim() });
+    cancelEditNode();
+  };
+
+  useEffect(() => {
+    if (editingNodeId && editingNodeId !== selectedId && editingNodeId !== expandedId) {
+      cancelEditNode();
+    }
+  }, [selectedId, expandedId, editingNodeId]);
+
+  // Fetch plain-text/CSV/Markdown preview content when expanding a non-HTML/non-PDF file card.
+  useEffect(() => {
+    if (!expandedNode || expandedNode.kind !== 'file' || !expandedNode.assetUrl) {
+      setExpandedFileText(null);
+      setExpandedFileLoading(false);
+      return;
+    }
+    const fmt = expandedNode.fileMeta?.format;
+    const lowerUrl = expandedNode.assetUrl.toLowerCase();
+    const isIframeNative = fmt === 'pdf' || fmt === 'html' || lowerUrl.endsWith('.pdf') || lowerUrl.endsWith('.html') || lowerUrl.endsWith('.htm');
+    if (isIframeNative) {
+      setExpandedFileText(null);
+      setExpandedFileLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setExpandedFileLoading(true);
+    setExpandedFileText(null);
+    fetch(expandedNode.assetUrl, { signal: ctrl.signal })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((txt) => {
+        if (!ctrl.signal.aborted) setExpandedFileText(txt);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setExpandedFileText(expandedNode.fileMeta?.excerpt ?? null);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setExpandedFileLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [expandedNode?.id, expandedNode?.kind, expandedNode?.assetUrl, expandedNode?.fileMeta?.format, expandedNode?.fileMeta?.excerpt]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (expandedId) setExpandedId(null);
+      if (editingNodeId) cancelEditNode();
+      else if (expandedId) setExpandedId(null);
       else if (finalizeOpen && !finalizeBusy) setFinalizeOpen(false);
       else if (newBoardOpen) setNewBoardOpen(false);
       else if (addingCard) setAddingCard(false);
@@ -533,7 +656,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expandedId, finalizeOpen, finalizeBusy, newBoardOpen, addingCard, selectedId]);
+  }, [editingNodeId, expandedId, finalizeOpen, finalizeBusy, newBoardOpen, addingCard, selectedId]);
 
   const runFinalize = async (label: string, fn: () => Promise<void>) => {
     setFinalizeBusy(label);
@@ -723,13 +846,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const openFinalizeFlow = () => {
+    const chosenModel = genModel;
+    setFrontierModel(chosenModel);
     setProjectNameInput(project.name);
     setFinalizeStep('clarify');
     setBrief(null);
     setQuestions([]);
     setServerFeature(null);
     setFinalizeOpen(true);
-    void loadQuestions(frontierModel);
+    void loadQuestions(chosenModel);
   };
 
   const groupedByMilestone = project.milestones.map((ms) => ({
@@ -1224,6 +1349,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 {selectedNode.milestone && <div className="text-[11.5px] text-muted mt-0.5">{selectedNode.milestone}</div>}
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {onUpdateNode && (
+                  <button
+                    type="button"
+                    aria-label="Edit card"
+                    onClick={() => (editingNodeId === selectedNode.id ? cancelEditNode() : startEditNode(selectedNode))}
+                    title="Edit card title and note"
+                    className={`w-6 h-6 rounded-[6px] flex items-center justify-center hover-surface cursor-pointer ${
+                      editingNodeId === selectedNode.id ? 'text-primary bg-subtle' : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Expand card full screen"
@@ -1279,7 +1417,48 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 </button>
               )}
 
-              <p className="text-[12.5px] text-secondary leading-relaxed whitespace-pre-wrap">{selectedNode.note}</p>
+              {editingNodeId === selectedNode.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveEditNode();
+                  }}
+                  className="space-y-2"
+                >
+                  <input
+                    autoFocus
+                    aria-label="Card title"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12.5px] font-medium text-primary outline-none focus:border-strong"
+                  />
+                  <textarea
+                    aria-label="Card note"
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                    rows={5}
+                    className="w-full p-2.5 rounded-[7px] bg-canvas border border-hairline text-[12.5px] text-primary leading-relaxed outline-none focus:border-strong resize-y"
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={cancelEditNode}
+                      className="h-7 px-2.5 rounded-[6px] text-[12px] text-secondary hover:text-primary cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!editTitle.trim()}
+                      className="h-7 px-3 rounded-[6px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p className="text-[12.5px] text-secondary leading-relaxed whitespace-pre-wrap">{selectedNode.note}</p>
+              )}
 
               <div className="border-t border-hairline pt-3 space-y-2">
                 <div className="text-[12px] text-muted">Feedback</div>
@@ -1367,7 +1546,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               <span className="text-[11.5px] text-muted px-1" data-guide="kinds">
                 Say what you want: a note, a wireframe, a visual or a PDF. Questions get an answer in Room chat.
               </span>
-              <ModelMenu value={genModel} onChange={setGenModel} runners={runners} dataGuide="model" />
+              <ModelMenu
+                value={genModel}
+                onChange={(m) => {
+                  userPickedGenModelRef.current = true;
+                  setGenModel(m);
+                }}
+                runners={runners}
+                dataGuide="model"
+              />
             </div>
           </form>
         </div>
@@ -2074,14 +2261,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <h2 className="text-[15px] font-medium text-primary truncate">{expandedNode.title}</h2>
                 <span className="text-[11px] uppercase font-mono px-1.5 py-0.5 rounded bg-subtle text-muted shrink-0">{expandedNode.kind}</span>
               </div>
-              <button
-                type="button"
-                aria-label="Close expanded view"
-                onClick={() => setExpandedId(null)}
-                className="text-muted hover:text-primary cursor-pointer"
-              >
-                <X className="w-4 h-4" strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {onUpdateNode && (
+                  <button
+                    type="button"
+                    onClick={() => (editingNodeId === expandedNode.id ? cancelEditNode() : startEditNode(expandedNode))}
+                    className="h-7 px-2.5 rounded-[7px] bg-surface border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>{editingNodeId === expandedNode.id ? 'Cancel edit' : 'Edit'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Close expanded view"
+                  onClick={() => setExpandedId(null)}
+                  className="text-muted hover:text-primary cursor-pointer"
+                >
+                  <X className="w-4 h-4" strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
               {expandedNode.kind === 'wireframe' && expandedNode.assetUrl && (
@@ -2098,14 +2297,117 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   className="w-full max-h-[65vh] object-contain rounded-[10px] border border-hairline bg-canvas"
                 />
               )}
-              {expandedNode.kind === 'file' && expandedNode.assetUrl && (
-                <iframe
-                  title={expandedNode.fileMeta?.filename ?? expandedNode.title}
-                  src={expandedNode.assetUrl}
-                  className="w-full h-[60vh] rounded-[10px] border border-hairline bg-canvas"
-                />
+              {expandedNode.kind === 'file' && expandedNode.assetUrl && (() => {
+                const fmt = expandedNode.fileMeta?.format;
+                const lowerUrl = expandedNode.assetUrl.toLowerCase();
+                const isIframeNative = fmt === 'pdf' || fmt === 'html' || lowerUrl.endsWith('.pdf') || lowerUrl.endsWith('.html') || lowerUrl.endsWith('.htm');
+                if (isIframeNative) {
+                  return (
+                    <iframe
+                      title={expandedNode.fileMeta?.filename ?? expandedNode.title}
+                      src={expandedNode.assetUrl}
+                      className="w-full h-[60vh] rounded-[10px] border border-hairline bg-canvas"
+                    />
+                  );
+                }
+                const isCsv = fmt === 'csv' || lowerUrl.endsWith('.csv') || (expandedNode.fileMeta?.filename?.toLowerCase().endsWith('.csv') ?? false);
+                const csvRows = isCsv && expandedFileText ? parseCsvRows(expandedFileText) : [];
+                return (
+                  <div className="rounded-[10px] border border-hairline bg-canvas overflow-hidden">
+                    <div className="px-3.5 py-2 border-b border-hairline bg-surface flex items-center justify-between gap-2 text-[12px]">
+                      <span className="font-mono text-primary truncate">
+                        {expandedNode.fileMeta?.filename ?? expandedNode.title}
+                      </span>
+                      <a
+                        href={expandedNode.assetUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-secondary hover:text-primary underline underline-offset-2 shrink-0"
+                      >
+                        Download file
+                      </a>
+                    </div>
+                    {expandedFileLoading ? (
+                      <div className="p-4 text-[12.5px] text-muted">Loading preview...</div>
+                    ) : isCsv && csvRows.length > 0 ? (
+                      <div className="max-h-[55vh] overflow-auto">
+                        <table className="w-full text-left border-collapse text-[12px]">
+                          <thead className="sticky top-0 bg-surface border-b border-hairline">
+                            <tr>
+                              {csvRows[0].map((col, ci) => (
+                                <th key={ci} className="px-3 py-2 font-medium text-primary whitespace-nowrap border-r border-hairline last:border-r-0">
+                                  {col || `Column ${ci + 1}`}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--border-hairline)]">
+                            {csvRows.slice(1).map((r, ri) => (
+                              <tr key={ri} className="hover:bg-subtle/40">
+                                {csvRows[0].map((_, ci) => (
+                                  <td key={ci} className="px-3 py-2 text-secondary align-top border-r border-hairline last:border-r-0 break-words">
+                                    {r[ci] ?? ''}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <pre className="p-4 max-h-[55vh] overflow-auto text-[12px] font-mono text-secondary whitespace-pre-wrap break-words leading-relaxed">
+                        {expandedFileText || expandedNode.fileMeta?.excerpt || 'No preview available.'}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })()}
+              {editingNodeId === expandedNode.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveEditNode();
+                  }}
+                  className="space-y-3"
+                >
+                  <label className="block space-y-1">
+                    <span className="text-[12px] text-muted">Title</span>
+                    <input
+                      autoFocus
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[8px] bg-canvas border border-hairline text-[13.5px] font-medium text-primary outline-none focus:border-strong"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[12px] text-muted">Content</span>
+                    <textarea
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                      rows={8}
+                      className="w-full p-3 rounded-[8px] bg-canvas border border-hairline text-[13.5px] text-primary leading-relaxed outline-none focus:border-strong resize-y"
+                    />
+                  </label>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={cancelEditNode}
+                      className="h-8 px-3 rounded-[8px] text-[12.5px] text-secondary hover:text-primary cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!editTitle.trim()}
+                      className="h-8 px-3.5 rounded-[8px] btn-primary text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
+                    >
+                      Save changes
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="text-[13.5px] text-secondary leading-relaxed whitespace-pre-wrap">{expandedNode.note}</div>
               )}
-              <div className="text-[13.5px] text-secondary leading-relaxed whitespace-pre-wrap">{expandedNode.note}</div>
             </div>
           </div>
         </div>

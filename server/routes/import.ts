@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AgentThread, BlueprintDoc, CanvasBoard, Change, ContextDoc, HumanChannel, InboxItem, Member, Project, TaskItem } from '../../src/types/strata';
 import { background, commit, type AppContext } from '../context';
+import { reserveTaskIds } from '../taskIds';
 import { upsert } from '../db/store';
 import { compileRepo } from '../floorplan/compiler';
 import { MIGRATION_PROMPT, parseBundle, type MigrationBundle } from '../import/bundle';
@@ -210,14 +211,20 @@ export function importRoutes(ctx: AppContext) {
     };
     const board: CanvasBoard = { id: uid('brd'), projectId: id, name: 'Imported codebase', scope: 'initial' };
     const channel: HumanChannel = { id: uid('ch'), projectId: id, name: 'general', topic: `Team dev chat for ${project.name}`, updatedAt: new Date().toISOString(), messages: [] };
-    let n = (await ctx.store.all('tasks')).reduce((m, t) => Math.max(m, Number(t.id.match(/^T-(\d+)$/)?.[1] ?? 0)), 100);
-    const changes: Change[] = [
-      upsert('projects', project),
-      upsert('boards', board),
-      upsert('channels', channel),
-      ...bundleChanges(id, bundle, body.data.author, () => `T-${++n}`, me, membersList, runnerName),
-    ];
-    const out = await commit(ctx, changes, c.req.header('x-strata-client'));
+    const { ids: importedTaskIds, release: releaseImportTasks } = await reserveTaskIds(ctx, bundle.activeTasks.length);
+    let taskCursor = 0;
+    let out: Change[];
+    try {
+      const changes: Change[] = [
+        upsert('projects', project),
+        upsert('boards', board),
+        upsert('channels', channel),
+        ...bundleChanges(id, bundle, body.data.author, () => importedTaskIds[taskCursor++] ?? `T-${Date.now()}`, me, membersList, runnerName),
+      ];
+      out = await commit(ctx, changes, c.req.header('x-strata-client'));
+    } finally {
+      releaseImportTasks();
+    }
     if (body.data.driveUrl?.trim()) await linkMirror(ctx, id, body.data.driveUrl.trim()).catch(() => undefined);
 
     background(ctx, 'Floorplan scan', async () => {
@@ -267,7 +274,7 @@ export function importRoutes(ctx: AppContext) {
         suggestions: [],
       };
       later.push(upsert('contextDocs', overview), upsert('blueprints', bp));
-      if (res.ok && res.url) later.push(upsert('projects', { ...latest, floorplanSlug: res.slug, floorplanUrl: res.url }));
+      if (res.ok && res.url) later.push(upsert('projects', { ...latest, floorplanSlug: res.slug, floorplanUrl: res.url, floorplanNote: res.note }));
       else ctx.hub.notice(`Floorplan scan failed: ${res.error ?? 'unknown error'}`.slice(0, 200));
       await commit(ctx, later);
     });

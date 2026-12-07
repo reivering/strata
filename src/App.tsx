@@ -89,6 +89,9 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   }, [projectId]);
   const [activeModule, setActiveModule] = useState<ModuleId>(() => initialUrl.module || 'canvas');
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(() => initialUrl.item);
+  const [returnLink, setReturnLink] = useState<{ module: ModuleId; itemId?: string; label: string } | null>(null);
+  const hydratedUrlRef = useRef(false);
+  const poppingRef = useRef(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectIdea, setNewProjectIdea] = useState('');
@@ -155,7 +158,22 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     localStorage.setItem('strata.theme', theme);
   }, [theme]);
 
-  // Keep URL query in sync with active project, module, and open item so reload & shared links preserve place.
+  // Restore project, module, and open item on browser Back/Forward.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPop = () => {
+      const st = readUrlState();
+      poppingRef.current = true;
+      if (st.project) setProjectId(st.project);
+      if (st.module) setActiveModule(st.module);
+      setSelectedItemId(st.item);
+      setReturnLink(null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Keep URL query in sync with active project, module, and open item using pushState so Back returns to the prior task/view.
   useEffect(() => {
     if (typeof window === 'undefined' || !projectId) return;
     if (window.location.pathname.startsWith('/invite/') || window.location.pathname === '/claim') return;
@@ -165,9 +183,19 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     if (selectedItemId) params.set('item', selectedItemId);
     else params.delete('item');
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
-    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
-      window.history.replaceState(null, '', nextUrl);
+    const curUrl = `${window.location.pathname}${window.location.search}`;
+    if (poppingRef.current) {
+      poppingRef.current = false;
+      return;
     }
+    if (nextUrl !== curUrl) {
+      if (!hydratedUrlRef.current) {
+        window.history.replaceState(null, '', nextUrl);
+      } else {
+        window.history.pushState(null, '', nextUrl);
+      }
+    }
+    hydratedUrlRef.current = true;
   }, [projectId, activeModule, selectedItemId]);
 
   useEffect(() => {
@@ -353,7 +381,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   const pid = encodeURIComponent(projectId);
 
-  const navigate = (mod: ModuleId, itemId?: string) => {
+  const navigate = (mod: ModuleId, itemId?: string, from?: { module: ModuleId; itemId?: string; label: string }) => {
+    setReturnLink(from ?? null);
     setActiveModule(mod);
     setSelectedItemId(itemId);
   };
@@ -361,6 +390,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const selectProject = (id: ProjectId) => {
     setProjectId(id);
     setSelectedItemId(undefined);
+    setReturnLink(null);
     const firstBoard = canvasBoards.find((b) => b.projectId === id);
     if (firstBoard) setActiveBoardId(firstBoard.id);
     const firstThread = threads.find((t) => t.projectId === id);
@@ -417,6 +447,10 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   // Canvas handlers
   const handleMoveNode = (nodeId: string, x: number, y: number) => {
     setCanvasNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, x, y } : n)));
+  };
+
+  const handleUpdateNode = (nodeId: string, patch: Partial<Pick<CanvasNode, 'title' | 'note'>>) => {
+    setCanvasNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)));
   };
 
   const findOpenCanvasSpot = (existing: CanvasNode[]) => {
@@ -1009,6 +1043,22 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   };
 
   const handleCreateTask = (title: string, milestone: string, assigneeId: MemberId, dueDate?: string) => {
+    if (live) {
+      void call(() =>
+        post<{ task: TaskItem } & WithChanges>('/api/tasks', {
+          projectId,
+          title,
+          milestone,
+          status: 'Ready',
+          assigneeId,
+          ...(dueDate ? { dueDate } : {}),
+          description: 'Created on the Tasks board.',
+          startWeek: 3,
+          durationWeeks: 2,
+        })
+      );
+      return;
+    }
     const task: TaskItem = {
       id: nextTaskId(),
       projectId,
@@ -1214,6 +1264,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         onOpenConnectors={() => setConnectorsOpen(true)}
         activeModule={activeModule}
         onSelectModule={(mod) => {
+          setReturnLink(null);
           setActiveModule(mod);
           setSelectedItemId(undefined);
           if (mod === 'agents' || mod === 'canvas') setAgentDrawerOpen(false);
@@ -1285,6 +1336,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 currentUser={currentUser}
                 onMoveNode={handleMoveNode}
                 onAddNode={handleAddNode}
+                onUpdateNode={handleUpdateNode}
                 onVoteNode={handleVoteNode}
                 onCommentNode={handleCommentNode}
                 onConnectNodes={handleConnectNodes}
@@ -1353,6 +1405,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 onResolveSuggestion={handleResolveSuggestion}
                 onAddComment={handleAddComment}
                 exportHref={live ? (id) => `/api/context/${encodeURIComponent(id)}/export` : undefined}
+                returnLink={
+                  returnLink
+                    ? {
+                        label: returnLink.label,
+                        onReturn: () => navigate(returnLink.module, returnLink.itemId),
+                      }
+                    : null
+                }
               />
             )}
 
@@ -1363,6 +1423,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 selectedId={selectedItemId}
                 theme={theme}
                 onAskAboutBlueprint={handleAskInDrawer}
+                returnLink={
+                  returnLink
+                    ? {
+                        label: returnLink.label,
+                        onReturn: () => navigate(returnLink.module, returnLink.itemId),
+                      }
+                    : null
+                }
               />
             )}
 
@@ -1398,6 +1466,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
               <FilesView
                 project={activeProject}
                 files={projFiles}
+                selectedId={selectedItemId}
                 onUploadFiles={handleUploadFiles}
                 onCreateFolder={handleCreateFolder}
                 onMoveFileToFolder={handleMoveFileToFolder}
@@ -1463,6 +1532,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
         tasks={projTasks}
+        files={projFiles}
         contextDocs={projContextDocs}
         blueprints={projBps}
         theme={theme}

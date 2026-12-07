@@ -59,7 +59,7 @@ interface TasksViewProps {
   onSwitchRunner: (taskId: string, runnerId: AgentModelId) => void;
   onApprovePr: (taskId: string) => void;
   onMergePr: (taskId: string) => void;
-  onNavigate: (mod: ModuleId, itemId?: string) => void;
+  onNavigate: (mod: ModuleId, itemId?: string, from?: { module: ModuleId; itemId?: string; label: string }) => void;
   onSelectTask?: (taskId: string | undefined) => void;
 }
 
@@ -173,7 +173,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [openId]);
 
   useEffect(() => {
-    if (selectedId && tasks.some((w) => w.id === selectedId)) {
+    if (!selectedId) {
+      setOpenIdState(null);
+    } else if (tasks.some((w) => w.id === selectedId)) {
       setOpenIdState(selectedId);
     }
   }, [selectedId, tasks]);
@@ -1106,8 +1108,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 {activeTask.linkedContextId && (
                   <button
                     onClick={() => {
-                      setOpenId(null);
-                      onNavigate('context', activeTask.linkedContextId);
+                      onNavigate('context', activeTask.linkedContextId, {
+                        module: 'tasks',
+                        itemId: activeTask.id,
+                        label: `Back to ${activeTask.id}`,
+                      });
                     }}
                     className="px-2.5 py-1 rounded-[6px] bg-surface border border-hairline hover:border-strong font-mono text-secondary hover:text-primary cursor-pointer"
                   >
@@ -1117,8 +1122,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 {activeTask.linkedBlueprintId && (
                   <button
                     onClick={() => {
-                      setOpenId(null);
-                      onNavigate('blueprints', activeTask.linkedBlueprintId);
+                      onNavigate('blueprints', activeTask.linkedBlueprintId, {
+                        module: 'tasks',
+                        itemId: activeTask.id,
+                        label: `Back to ${activeTask.id}`,
+                      });
                     }}
                     className="px-2.5 py-1 rounded-[6px] bg-surface border border-hairline hover:border-strong font-mono text-secondary hover:text-primary cursor-pointer"
                   >

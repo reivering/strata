@@ -15,6 +15,13 @@ describe('the canvas works out what you want from your words', () => {
     expect(cardKind('a logo for the app')).toEqual({ kind: 'visual' });
     expect(cardKind('a habit tracker for students')).toEqual({ kind: 'note' });
     expect(cardKind('export the pricing as a spreadsheet')).toEqual({ kind: 'file', fileFormat: 'csv' });
+    // S-2: explicit wireframe/visual deliverables beat incidental format words in the subject
+    expect(
+      inferIntent('Generate a wireframe card titled Relay CSV import review, where a rep uploads a contacts CSV and maps email columns')
+    ).toEqual({ action: 'card', kind: 'wireframe' });
+    expect(inferIntent('Sketch a PDF viewer screen with sidebar thumbnails')).toEqual({ action: 'card', kind: 'wireframe' });
+    expect(inferIntent('Create a diagram of the CSV import pipeline')).toEqual({ action: 'card', kind: 'visual' });
+    expect(inferIntent('Generate a wireframe and export it as a PDF')).toEqual({ action: 'card', kind: 'file', fileFormat: 'pdf' });
   });
 
   it('a question in the prompt bar gets an answer in Room chat and no card', async () => {

@@ -19,6 +19,7 @@ import type {
 } from '../../src/types/strata';
 import { upsert, del } from '../db/store';
 import type { AppContext } from '../context';
+import { reserveTaskIds } from '../taskIds';
 import type { Architecture, PlanFile } from '../floorplan/compiler';
 import { extractJson, projectContext } from '../projectContext';
 import { isoDate, slugify, tidyCopy } from '../util';
@@ -494,6 +495,8 @@ export interface ForgeResult {
   impact: PlanImpact;
   /** Started or hand-edited tasks Finalize kept as they were, for the team to look at. */
   flagged: string[];
+  /** Release reserved task IDs after committing changes. */
+  releaseTasks?: () => void;
 }
 
 /** Writes exactly the confirmed plan. Nothing another canvas made is ever changed or removed. */
@@ -504,7 +507,6 @@ export async function forge(
 ): Promise<ForgeResult> {
   const plan: FinalizePlan = { ...opts.plan, mode: b.mode };
   const impact = planImpact(plan, b.project, b.tasks, b.board.id, b.boardIds);
-  const nextTask = await nextNumber(ctx, 'tasks', 'T');
   const nextCtx = await nextNumber(ctx, 'contextDocs', 'CTX');
   const nextBp = await nextNumber(ctx, 'blueprints', 'BP');
   const changes: Change[] = [];
@@ -513,6 +515,14 @@ export async function forge(
   const own = b.tasks.filter((t) => t.sourceBoardId && b.boardIds.includes(t.sourceBoardId));
   const byId = new Map(own.map((t) => [t.id, t]));
   const flagged = own.filter((t) => lockReason(t)).map((t) => t.id);
+  const newTaskCount = plan.tasks.filter((p) => {
+    if (p.locked) return false;
+    const prev = p.existingId ? byId.get(p.existingId) : undefined;
+    return !prev;
+  }).length;
+  const { ids: reservedIds, release: releaseTasks } = await reserveTaskIds(ctx, newTaskCount);
+  let taskCursor = 0;
+  const nextTask = () => reservedIds[taskCursor++] ?? `T-${Date.now()}`;
 
   const docs = (await ctx.store.all('contextDocs')).filter((d) => d.projectId === pid);
   const bps = (await ctx.store.all('blueprints')).filter((d) => d.projectId === pid);
@@ -645,6 +655,7 @@ export async function forge(
     createdTaskIds: created.map((t) => t.id),
     impact,
     flagged,
+    releaseTasks,
     floorplan: b.mode === 'setup' ? { slug: `${pid}-${slugify(name, 30)}`, plan: fpPlan, architecture } : undefined,
   };
 }

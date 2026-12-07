@@ -375,7 +375,12 @@ export function projectRoutes(ctx: AppContext) {
         assigneeId,
         plan: body.data.plan,
       });
-      const changes = await commit(ctx, res.changes, c.req.header('x-strata-client'));
+      let changes: Change[];
+      try {
+        changes = await commit(ctx, res.changes, c.req.header('x-strata-client'));
+      } finally {
+        res.releaseTasks?.();
+      }
       const forgedProject = (await ctx.store.get('projects', b.project.id)) as Project | undefined;
       if (forgedProject && !forgedProject.repoPath) {
         const ensured = await ensureProjectRepoSaved(ctx, forgedProject, assigneeId, c.req.header('x-strata-client'));
