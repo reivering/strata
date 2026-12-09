@@ -1970,11 +1970,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           );
         })()}
 
-        {/* Quiet Obsidian-style Zoom / Pan Reset Controls — clears bottom prompt bar */}
+        {/* Quiet Obsidian-style Zoom / Pan Reset Controls on the right, opposite Astro */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-[122px] @min-[920px]:bottom-5 left-4 z-20 h-8 px-1 rounded-[8px] bg-surface border border-hairline flex items-center gap-0.5 text-[11.5px] font-mono tabular-nums text-secondary"
+          className="absolute bottom-[122px] @min-[920px]:bottom-5 right-4 z-20 h-8 px-1 rounded-[8px] bg-surface border border-hairline flex items-center gap-0.5 text-[11.5px] font-mono tabular-nums text-secondary"
         >
           <button
             type="button"
