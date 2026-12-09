@@ -5,7 +5,7 @@ import type { CollectionName } from '../../src/types/strata';
 const idStr = z.string().min(1).max(200);
 const modelId = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
 const reasoning = z.enum(['low', 'medium', 'high', 'max']);
-const canvasNodeKind = z.enum(['note', 'wireframe', 'visual', 'file']);
+const canvasNodeKind = z.enum(['note', 'wireframe', 'visual', 'file', 'frame']);
 const generatedFileFormat = z.enum(['pdf', 'txt', 'md', 'csv', 'html']);
 const taskStatus = z.enum(['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
 
@@ -178,6 +178,8 @@ export const COLLECTION_SCHEMAS: Record<CollectionName, z.ZodType<Record<string,
     status: z.enum(['generating', 'ready', 'error']).optional(),
     x: z.number().finite(),
     y: z.number().finite(),
+    width: z.number().finite().positive().max(20_000).optional(),
+    height: z.number().finite().positive().max(20_000).optional(),
     votes: z.number().int().min(0).default(0),
     milestone: z.string().max(200).default(''),
     comments: z.array(canvasComment).max(500).default([]),

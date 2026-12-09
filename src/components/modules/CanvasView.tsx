@@ -1464,10 +1464,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {/* Empty state */}
         {nodes.length === 0 && (
           <div
-            className="absolute inset-0 flex flex-col items-center justify-center px-6 pointer-events-none"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 pointer-events-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="max-w-[480px] text-center space-y-3 pointer-events-auto">
+            <div
+              className="max-w-[480px] text-center space-y-3 pointer-events-auto"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
               <h2 className="text-[20px] font-medium text-primary">Start with your idea</h2>
               <p className="text-[14px] text-secondary leading-relaxed">
                 Type what you want to build in the bar below, or pick a starter. The AI drafts it as a card you can move, edit and discuss. Press the question mark at the bottom of the sidebar any time for a guided walkthrough.
