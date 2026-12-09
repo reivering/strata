@@ -8,6 +8,7 @@ import { allMembers, closeItems, inboxItem, memberName, notify, ownerMemberId, p
 import {
   baseBranch,
   branchFor,
+  changedFiles,
   commitWorktree,
   diffBranch,
   ensureProjectRepo,
@@ -25,6 +26,9 @@ import {
   type GitAuthor,
 } from '../runners/worktrees';
 import { uid } from '../util';
+import { runAiReview } from '../agents/review';
+import { recordRunEvent } from '../agents/timeline';
+import { pumpTaskQueue } from '../agents/queue';
 import { GitHubClient, parseRepo } from './github';
 
 type ThreadRow = AgentThread & { worktreePath?: string };
@@ -278,6 +282,22 @@ export async function finalizeTaskRun(
   };
   await commit(ctx, [upsert('tasks', nextTask)], origin);
 
+  if (worktreePath) {
+    const baseForFiles = project.repoPath ? await baseBranch(project.repoPath).catch(() => undefined) : undefined;
+    const files = await changedFiles(worktreePath, baseForFiles).catch(() => []);
+    if (files.length) {
+      await recordRunEvent(ctx.store, nextTask.id, {
+        kind: 'files',
+        summary: `Changed ${files.length} file${files.length === 1 ? '' : 's'}`,
+        files,
+      }).catch(() => undefined);
+    }
+  }
+  await recordRunEvent(ctx.store, nextTask.id, {
+    kind: 'finished',
+    summary: toReview ? 'Task moved to In review' : 'Task run finalized',
+  }).catch(() => undefined);
+
   if (toReview) {
     await notify(ctx, [
       inboxItem({
@@ -290,6 +310,10 @@ export async function finalizeTaskRun(
         threadId: thread.id,
       }),
     ]);
+    const autoReview = project.aiReviewEnabled === true || (project.aiReviewEnabled !== false && ctx.config.runnerMode !== 'local');
+    if (autoReview) {
+      background(ctx, 'AI review', () => runAiReview(ctx, nextTask.id));
+    }
   }
   return nextTask;
 }
@@ -490,6 +514,9 @@ export async function approveTaskMerge(
       );
     }
     refreshProjectFloorplan(ctx, project);
+    background(ctx, 'Pump task queue', async () => {
+      await pumpTaskQueue(ctx, task.projectId).catch(() => undefined);
+    });
     return { ok: true, changes, note: `Merged ${repo.owner}/${repo.repo}#${task.pr.number} on GitHub.`, remote: true };
   }
 
@@ -571,6 +598,9 @@ export async function approveTaskMerge(
     );
   }
   refreshProjectFloorplan(ctx, project);
+  background(ctx, 'Pump task queue', async () => {
+    await pumpTaskQueue(ctx, task.projectId).catch(() => undefined);
+  });
   return { ok: true, changes, note: branch ? `Merged ${branch} into the project repository.` : 'Approved and marked done.', remote: false };
 }
 
@@ -598,6 +628,7 @@ export async function syncProjectPullRequests(
   const out: Change[] = [];
   const inboxNotes: ReturnType<typeof inboxItem>[] = [];
   let matched = 0;
+  let anyMerged = false;
 
   for (const t of tasks) {
     const summary = pulls.find((p) => p.head === t.branch || (t.pr && p.number === t.pr.number));
@@ -721,6 +752,7 @@ export async function syncProjectPullRequests(
     };
 
     const nextStatus = detail.merged ? 'Done' : t.status === 'Done' ? t.status : 'In review';
+    if (detail.merged && t.status !== 'Done') anyMerged = true;
     out.push(upsert('tasks', { ...t, status: nextStatus, pr: nextPr }));
 
     if (thread && (newThreadMsgs.length > 0 || (detail.merged && thread.worktreePath))) {
@@ -736,5 +768,10 @@ export async function syncProjectPullRequests(
 
   const changes = out.length ? await commit(ctx, out, origin) : [];
   if (inboxNotes.length) changes.push(...(await notify(ctx, inboxNotes)));
+  if (anyMerged) {
+    background(ctx, 'Pump task queue', async () => {
+      await pumpTaskQueue(ctx, project.id).catch(() => undefined);
+    });
+  }
   return { matched, changes };
 }

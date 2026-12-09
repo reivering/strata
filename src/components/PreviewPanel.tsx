@@ -9,8 +9,20 @@ export interface PreviewSnapshot {
   state: 'starting' | 'running' | 'exited' | 'failed' | 'stopped';
   command: string;
   url?: string;
+  localUrl?: string;
+  proxyPath?: string;
   exitCode?: number | null;
   logs: string[];
+}
+
+export function isLocalBrowserHost(hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost'): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+}
+
+export function resolvePreviewUrl(snap: PreviewSnapshot | null | undefined): string | undefined {
+  if (!snap) return undefined;
+  if (!isLocalBrowserHost() && snap.proxyPath) return snap.proxyPath;
+  return snap.url || snap.proxyPath;
 }
 
 interface PreviewPanelProps {
@@ -102,6 +114,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   };
 
   const isActive = snap && (snap.state === 'starting' || snap.state === 'running');
+  const openUrl = resolvePreviewUrl(snap);
   const lastLogs = (snap?.logs ?? []).slice(-20);
 
   return (
@@ -119,9 +132,9 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           </button>
         ) : (
           <>
-            {snap.url ? (
+            {openUrl ? (
               <a
-                href={snap.url}
+                href={openUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium inline-flex items-center gap-1.5"

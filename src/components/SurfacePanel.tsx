@@ -9,18 +9,23 @@ import {
   GitBranch,
   GitPullRequest,
   Globe,
+  History,
   Kanban,
   Link2,
   RefreshCw,
   SquareTerminal,
   X,
 } from 'lucide-react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
 import type { AgentThread, ModuleId, TaskItem } from '../types/strata';
 import { api, ApiError, post, wsUrl } from '../lib/api';
 import { DiffBody } from './DiffDrawer';
-import { PreviewPanel, type PreviewSnapshot } from './PreviewPanel';
+import { PreviewPanel, resolvePreviewUrl, type PreviewSnapshot } from './PreviewPanel';
+import { RunTimeline } from './RunTimeline';
 
-type SurfaceId = 'browser' | 'terminal' | 'files' | 'diff' | 'pr' | 'linked';
+type SurfaceId = 'browser' | 'terminal' | 'files' | 'diff' | 'pr' | 'timeline' | 'linked';
 
 const SURFACES: { id: SurfaceId; label: string; key: string; icon: typeof Globe }[] = [
   { id: 'browser', label: 'Browser', key: 'B', icon: Globe },
@@ -28,6 +33,7 @@ const SURFACES: { id: SurfaceId; label: string; key: string; icon: typeof Globe 
   { id: 'files', label: 'Files', key: 'F', icon: Files },
   { id: 'diff', label: 'Diff', key: 'D', icon: FileDiff },
   { id: 'pr', label: 'Pull request', key: 'P', icon: GitPullRequest },
+  { id: 'timeline', label: 'Run timeline', key: 'R', icon: History },
   { id: 'linked', label: 'Linked items', key: 'L', icon: Link2 },
 ];
 
@@ -109,14 +115,14 @@ export const SurfacePanel: React.FC<{
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]')) return;
       const hit = SURFACES.find((s) => s.key.toLowerCase() === e.key.toLowerCase());
-      if (hit && (hit.id === 'browser' || hit.id === 'linked' || hasWorktree)) {
+      if (hit && (hit.id === 'browser' || hit.id === 'linked' || (hit.id === 'timeline' && !!thread.linkedTaskId) || hasWorktree)) {
         e.preventDefault();
         setSurface(hit.id);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [surface, hasWorktree]);
+  }, [surface, hasWorktree, thread.linkedTaskId]);
 
   const current = SURFACES.find((s) => s.id === surface);
 
@@ -177,7 +183,7 @@ export const SurfacePanel: React.FC<{
             <p className="text-[13px] text-primary">Open a surface</p>
             <div className="w-full max-w-[300px] space-y-0.5">
               {SURFACES.map((s) => {
-                const disabled = s.id !== 'browser' && s.id !== 'linked' && !hasWorktree;
+                const disabled = s.id !== 'browser' && s.id !== 'linked' && !(s.id === 'timeline' && !!thread.linkedTaskId) && !hasWorktree;
                 const Icon = s.icon;
                 return (
                   <button
@@ -202,6 +208,7 @@ export const SurfacePanel: React.FC<{
         {surface === 'files' && <FilesSurface threadId={thread.id} />}
         {surface === 'diff' && thread.linkedTaskId && <DiffBody taskId={thread.linkedTaskId} />}
         {surface === 'pr' && <PullRequestSurface git={git} busy={busy === 'pr'} onOpen={() => gitAction('pr')} />}
+        {surface === 'timeline' && <RunTimeline taskId={thread.linkedTaskId} />}
         {surface === 'linked' && (
           <div className="p-4 space-y-2">
             {thread.linkedTaskId ? (
@@ -234,9 +241,12 @@ const BrowserSurface: React.FC<{ thread: AgentThread }> = ({ thread }) => {
       api<{ preview: PreviewSnapshot | null }>(`/api/previews/${encodeURIComponent(targetId)}`)
         .then((r) => {
           if (!active) return;
-          if (r.preview?.state === 'running' && r.preview.url) {
-            setSrc(r.preview.url);
-            if (!editingRef.current) setAddress(r.preview.url);
+          if (r.preview?.state === 'running') {
+            const nextUrl = resolvePreviewUrl(r.preview);
+            if (nextUrl) {
+              setSrc(nextUrl);
+              if (!editingRef.current) setAddress(nextUrl);
+            }
           }
         })
         .catch(() => undefined);
@@ -253,6 +263,12 @@ const BrowserSurface: React.FC<{ thread: AgentThread }> = ({ thread }) => {
     if (!v) {
       setSrc('');
       setUrlError(null);
+      return;
+    }
+    if (v.startsWith('/') && !v.startsWith('//')) {
+      setUrlError(null);
+      setAddress(v);
+      setSrc(v);
       return;
     }
     const candidate = /^https?:\/\//i.test(v) ? v : `http://${v}`;
@@ -316,25 +332,108 @@ const BrowserSurface: React.FC<{ thread: AgentThread }> = ({ thread }) => {
   );
 };
 
+function readXtermTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const isDark = document.documentElement.classList.contains('dark');
+  return {
+    background: v('--bg-canvas', isDark ? '#0a0a0b' : '#fafafa'),
+    foreground: v('--text-primary', isDark ? '#ededef' : '#121215'),
+    cursor: v('--text-primary', isDark ? '#ededef' : '#121215'),
+    cursorAccent: v('--bg-canvas', isDark ? '#0a0a0b' : '#fafafa'),
+    selectionBackground: v('--bg-selected', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.12)'),
+    black: isDark ? '#141416' : '#121215',
+    brightBlack: v('--text-muted', isDark ? '#62626b' : '#868690'),
+    white: v('--text-secondary', isDark ? '#9898a2' : '#56565f'),
+    brightWhite: v('--text-primary', isDark ? '#ededef' : '#121215'),
+    magenta: v('--accent', isDark ? '#7c66dc' : '#654dc4'),
+  };
+}
+
 const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
+  const [mode, setMode] = useState<'connecting' | 'live' | 'exited' | 'fallback'>('connecting');
+  const [sessionKey, setSessionKey] = useState(0);
   const [streamOut, setStreamOut] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [command, setCommand] = useState('');
-  const [mode, setMode] = useState<'connecting' | 'live' | 'fallback'>('connecting');
   const [running, setRunning] = useState(false);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const wsRef = useRef<WebSocket | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    let active = true;
-    setStreamOut('');
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setMode('connecting');
+    setStreamOut('');
+  }, [threadId]);
+
+  useEffect(() => {
+    if (mode === 'fallback') return;
+    const container = containerRef.current;
+    if (!container) return;
+    let active = true;
     let opened = false;
+    setMode('connecting');
+
+    const cs = getComputedStyle(document.documentElement);
+    const fontFamily = cs.getPropertyValue('--font-mono').trim() || "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily,
+      fontSize: 12,
+      lineHeight: 1.35,
+      scrollback: 5000,
+      theme: readXtermTheme(),
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(container);
+    try {
+      fitAddon.fit();
+    } catch {
+      /* container not measured yet */
+    }
+    termRef.current = term;
+
     const sock = new WebSocket(wsUrl(`/ws/terminal/${encodeURIComponent(threadId)}`));
     wsRef.current = sock;
+
+    const sendResize = () => {
+      if (sock.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+        sock.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    };
+
+    const dataDisp = term.onData((data) => {
+      if (sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'input', data }));
+      }
+    });
+
+    const ro = new ResizeObserver(() => {
+      try {
+        fitAddon.fit();
+        sendResize();
+      } catch {
+        /* ignore resize errors while unmounting */
+      }
+    });
+    ro.observe(container);
+
+    const mo = new MutationObserver(() => {
+      term.options.theme = readXtermTheme();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
     sock.onmessage = (ev) => {
       if (!active) return;
       try {
@@ -342,13 +441,20 @@ const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
         if (msg.type === 'ready') {
           opened = true;
           setMode('live');
+          try {
+            fitAddon.fit();
+          } catch {
+            /* ignore */
+          }
+          sendResize();
+          term.focus();
         } else if (msg.type === 'data' && msg.data) {
-          setStreamOut((prev) => (prev + msg.data).slice(-200_000));
+          term.write(msg.data);
         } else if (msg.type === 'error' && msg.message) {
-          setStreamOut((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}${msg.message}\n`);
+          term.writeln(`\r\n\x1b[2m${msg.message}\x1b[0m`);
         } else if (msg.type === 'exit') {
-          setStreamOut((prev) => `${prev}\n[Shell exited with code ${msg.code ?? 0}]\n`);
-          setMode('fallback');
+          term.writeln(`\r\n\x1b[2m[Shell exited with code ${msg.code ?? 0}]\x1b[0m`);
+          setMode('exited');
         }
       } catch {
         /* ignore malformed frame */
@@ -360,24 +466,30 @@ const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
     sock.onclose = () => {
       if (active && !opened) setMode('fallback');
     };
+
     return () => {
       active = false;
-      mountedRef.current = false;
+      dataDisp.dispose();
+      ro.disconnect();
+      mo.disconnect();
       sock.close();
       wsRef.current = null;
+      term.dispose();
+      termRef.current = null;
     };
-  }, [threadId]);
+  }, [threadId, sessionKey, mode === 'fallback']);
 
-  useEffect(() => bottomRef.current?.scrollIntoView({ block: 'end' }), [streamOut]);
+  useEffect(() => {
+    if (mode === 'fallback') bottomRef.current?.scrollIntoView({ block: 'end' });
+  }, [streamOut, mode]);
 
   const sendInterrupt = () => {
-    if (wsRef.current?.readyState === 1) {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'signal', signal: 'SIGINT' }));
-      setStreamOut((prev) => `${prev}^C\n`);
     }
   };
 
-  const runCommand = async () => {
+  const runFallbackCommand = async () => {
     const cmd = command.trim();
     if (!cmd) return;
     if (cmd === 'clear') {
@@ -389,12 +501,6 @@ const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
     setHistory((h) => [...h, cmd]);
     setCommand('');
     setHistoryIdx(-1);
-
-    if (mode === 'live' && wsRef.current?.readyState === 1) {
-      setStreamOut((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`);
-      wsRef.current.send(JSON.stringify({ type: 'input', data: `${cmd}\n` }));
-      return;
-    }
 
     if (running) return;
     setRunning(true);
@@ -423,16 +529,45 @@ const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
     setCommand(history[next]);
   };
 
+  if (mode !== 'fallback') {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col bg-canvas font-mono text-[12px]">
+        <div className="px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 text-[11px] text-muted shrink-0">
+          <span>{mode === 'live' ? 'Interactive shell' : mode === 'exited' ? 'Shell exited' : 'Connecting shell...'}</span>
+          <div className="flex items-center gap-1.5">
+            {mode === 'live' && (
+              <button type="button" onClick={sendInterrupt} className="px-1.5 py-0.5 rounded border border-hairline hover:border-strong text-secondary hover:text-primary cursor-pointer">
+                Ctrl+C
+              </button>
+            )}
+            {mode === 'exited' && (
+              <button
+                type="button"
+                onClick={() => setSessionKey((k) => k + 1)}
+                className="px-1.5 py-0.5 rounded border border-hairline hover:border-strong text-secondary hover:text-primary cursor-pointer"
+              >
+                Restart
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => termRef.current?.clear()}
+              className="px-1.5 py-0.5 rounded border border-hairline hover:border-strong text-secondary hover:text-primary cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        <div ref={containerRef} className="flex-1 min-h-0 p-2 overflow-hidden" />
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-canvas font-mono text-[12px]">
       <div className="px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 text-[11px] text-muted">
-        <span>{mode === 'live' ? 'Interactive shell (live)' : mode === 'connecting' ? 'Connecting shell...' : 'Command runner (60s limit)'}</span>
+        <span>Command runner (60s limit)</span>
         <div className="flex items-center gap-1.5">
-          {mode === 'live' && (
-            <button type="button" onClick={sendInterrupt} className="px-1.5 py-0.5 rounded border border-hairline hover:border-strong text-secondary hover:text-primary cursor-pointer">
-              Ctrl+C
-            </button>
-          )}
           <button
             type="button"
             onClick={() => {
@@ -459,11 +594,7 @@ const TerminalSurface: React.FC<{ threadId: string }> = ({ threadId }) => {
           placeholder={running ? 'Running' : 'npm test'}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void runCommand();
-            if (e.key === 'c' && e.ctrlKey && mode === 'live' && !command) {
-              e.preventDefault();
-              sendInterrupt();
-            }
+            if (e.key === 'Enter') void runFallbackCommand();
             if (e.key === 'ArrowUp') {
               e.preventDefault();
               recall(-1);

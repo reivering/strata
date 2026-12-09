@@ -2,9 +2,10 @@ import { ModelMenu } from '../ModelMenu';
 import { MentionInput } from '../MentionInput';
 import { DiffDrawer } from '../DiffDrawer';
 import { PreviewPanel } from '../PreviewPanel';
-import { post } from '../../lib/api';
+import { AiReviewCard } from '../AiReviewCard';
+import { api, ApiError, post } from '../../lib/api';
 import { formatExactTime, formatRelativeTime } from '../../lib/time';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Kanban,
   Table2,
@@ -22,16 +23,21 @@ import {
   ChevronDown,
   FileCode,
   ExternalLink,
+  Clock,
+  Play,
+  Trash2,
 } from 'lucide-react';
 import {
   AgentModelId,
   AgentRunner,
   AgentRunnerStatus,
+  AgentSchedule,
   Change,
   Member,
   MemberId,
   ModuleId,
   Project,
+  ScheduleCadence,
   TaskItem,
   TaskStatus,
 } from '../../types/strata';
@@ -46,7 +52,9 @@ interface TasksViewProps {
   onUpdateStatus: (taskId: string, status: TaskStatus) => void;
   onUpdateTaskMeta: (
     taskId: string,
-    patch: Partial<Pick<TaskItem, 'title' | 'description' | 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>
+    patch: Partial<
+      Pick<TaskItem, 'title' | 'description' | 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget' | 'blockedBy' | 'autoRun'>
+    >
   ) => void;
   onToggleChecklistItem: (taskId: string, itemId: string) => void;
   onAddChecklistItem: (taskId: string, text: string) => void;
@@ -70,6 +78,43 @@ type SendTarget = 'agent' | 'assignee' | 'none';
 const SEND_LABEL: Record<SendTarget, string> = { agent: 'Send to agent', assignee: 'Send to assignee', none: 'Comment only' };
 
 const COLUMNS: TaskStatus[] = ['Backlog', 'Ready', 'In progress', 'In review', 'Done'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function unresolvedBlockerIds(task: TaskItem, allTasks: TaskItem[]): string[] {
+  if (!task.blockedBy?.length) return [];
+  const byId = new Map(allTasks.map((t) => [t.id, t]));
+  return task.blockedBy.filter((id) => {
+    const b = byId.get(id);
+    return !!b && b.status !== 'Done';
+  });
+}
+
+function wouldCreateCycle(allTasks: TaskItem[], taskId: string, nextBlockedBy: string[]): boolean {
+  if (nextBlockedBy.includes(taskId)) return true;
+  const deps = new Map<string, string[]>();
+  for (const t of allTasks) deps.set(t.id, t.blockedBy ?? []);
+  deps.set(taskId, nextBlockedBy);
+  const visited = new Set<string>();
+  const stack = [...nextBlockedBy];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (cur === taskId) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const dep of deps.get(cur) ?? []) {
+      if (dep === taskId) return true;
+      if (!visited.has(dep)) stack.push(dep);
+    }
+  }
+  return false;
+}
+
+function formatCadence(s: AgentSchedule): string {
+  const hh = String(s.hourUtc ?? 9).padStart(2, '0');
+  if (s.cadence === 'hourly') return 'Hourly';
+  if (s.cadence === 'daily') return `Daily at ${hh}:00 UTC`;
+  return `Weekly on ${WEEKDAYS[s.dayOfWeek ?? 1] ?? 'Monday'} at ${hh}:00 UTC`;
+}
 
 function defaultDueIso(daysFromNow = 7): string {
   const d = new Date();
@@ -165,6 +210,35 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [approveError, setApproveError] = useState<string | null>(null);
   const [mainPreviewOpen, setMainPreviewOpen] = useState(false);
 
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [schedules, setSchedules] = useState<AgentSchedule[]>([]);
+  const [schedulesLoading, setSchedulesLoading] = useState(false);
+  const [schedulesError, setSchedulesError] = useState<string | null>(null);
+  const [schedBusyId, setSchedBusyId] = useState<string | null>(null);
+  const [schedTitle, setSchedTitle] = useState('');
+  const [schedPrompt, setSchedPrompt] = useState('');
+  const [schedRunner, setSchedRunner] = useState<AgentModelId>('codex');
+  const [schedCadence, setSchedCadence] = useState<ScheduleCadence>('daily');
+  const [schedHourUtc, setSchedHourUtc] = useState<number>(9);
+  const [schedDayOfWeek, setSchedDayOfWeek] = useState<number>(1);
+
+  const loadSchedules = useCallback(async () => {
+    setSchedulesLoading(true);
+    setSchedulesError(null);
+    try {
+      const res = await api<{ schedules: AgentSchedule[] }>(`/api/projects/${encodeURIComponent(project.id)}/schedules`);
+      setSchedules(res.schedules);
+    } catch (e) {
+      setSchedulesError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally {
+      setSchedulesLoading(false);
+    }
+  }, [project.id]);
+
+  useEffect(() => {
+    if (schedulesOpen) void loadSchedules();
+  }, [schedulesOpen, loadSchedules]);
+
   // Spec §5: refresh GitHub PR state when Tasks opens.
   useEffect(() => {
     if (!project.repoUrl) return;
@@ -195,17 +269,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [selectedId, tasks]);
 
   useEffect(() => {
-    if (!openId && !addingOpen) return;
+    if (!openId && !addingOpen && !schedulesOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (diffTaskId) return;
-        if (addingOpen) setAddingOpen(false);
+        if (schedulesOpen) setSchedulesOpen(false);
+        else if (addingOpen) setAddingOpen(false);
         else if (openId) setOpenId(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openId, addingOpen, diffTaskId]);
+  }, [openId, addingOpen, schedulesOpen, diffTaskId]);
 
   const filtered = tasks.filter((w) => {
     if (milestoneFilter !== 'all' && w.milestone !== milestoneFilter) return false;
@@ -323,6 +398,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
           )}
           <button
             type="button"
+            onClick={() => setSchedulesOpen(true)}
+            className="h-8 px-3 rounded-[8px] bg-subtle border border-hairline hover:border-strong text-[12px] text-secondary hover:text-primary flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>Schedules</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setNewMilestone(project.milestones[0] || 'Milestone 1');
               setNewAssignee(currentUser.id);
@@ -371,6 +454,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       const assignee = safeMember(members, task.assigneeId);
                       const runner = task.runnerId ? runners[task.runnerId] : null;
                       const doneChecks = task.checklist.filter((c) => c.done).length;
+                      const blockers = unresolvedBlockerIds(task, tasks);
                       return (
                         <div
                           key={task.id}
@@ -400,6 +484,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           </div>
 
                           <div className="text-[13px] font-medium text-primary leading-snug">{task.title}</div>
+
+                          {blockers.length > 0 && (
+                            <div
+                              title={`Blocked by ${blockers.join(', ')}`}
+                              className="inline-flex items-center gap-1.5 text-[11px] text-muted"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-border-strong border border-strong shrink-0" />
+                              <span>Blocked</span>
+                            </div>
+                          )}
 
                           {task.blockedQuestion && (
                             <div className="text-[11.5px] text-secondary flex items-center gap-1.5">
@@ -776,6 +870,82 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 />
                 <span>Ask {activeTask.assigneeId === currentUser.id ? 'me' : members[activeTask.assigneeId]?.name ?? 'the assignee'} before the agent resumes on this task</span>
               </label>
+
+              <label className="sm:col-span-3 flex items-center gap-2 h-7 text-[12px] text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeTask.autoRun === true}
+                  onChange={(e) => onUpdateTaskMeta(activeTask.id, { autoRun: e.target.checked ? true : undefined })}
+                  className="accent-[var(--accent)]"
+                />
+                <span>Run automatically when unblocked</span>
+              </label>
+
+              <div className="sm:col-span-3 space-y-1.5 pt-1 border-t border-hairline">
+                <label className="text-[11px] text-muted" htmlFor="task-blocked-by-select">
+                  Blocked by
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(activeTask.blockedBy ?? []).map((depId) => {
+                    const dep = tasks.find((t) => t.id === depId);
+                    const done = dep?.status === 'Done';
+                    return (
+                      <span
+                        key={depId}
+                        className="inline-flex items-center gap-1.5 h-7 px-2 rounded-[6px] bg-canvas border border-hairline text-[11.5px] text-secondary"
+                      >
+                        <span className={`font-mono ${done ? 'line-through text-muted' : 'text-primary'}`}>{depId}</span>
+                        {dep && <span className="truncate max-w-[140px] text-muted">{dep.title}</span>}
+                        <button
+                          type="button"
+                          aria-label={`Remove blocker ${depId}`}
+                          onClick={() => {
+                            const next = (activeTask.blockedBy ?? []).filter((id) => id !== depId);
+                            onUpdateTaskMeta(activeTask.id, { blockedBy: next.length ? next : undefined });
+                          }}
+                          className="text-muted hover:text-primary cursor-pointer"
+                        >
+                          <X className="w-3 h-3" strokeWidth={1.5} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  {(() => {
+                    const currentDeps = activeTask.blockedBy ?? [];
+                    const available = tasks.filter(
+                      (t) =>
+                        t.id !== activeTask.id &&
+                        !currentDeps.includes(t.id) &&
+                        !wouldCreateCycle(tasks, activeTask.id, [...currentDeps, t.id])
+                    );
+                    if (!available.length) {
+                      return currentDeps.length === 0 ? (
+                        <span className="text-[11.5px] text-muted">No blockers</span>
+                      ) : null;
+                    }
+                    return (
+                      <select
+                        id="task-blocked-by-select"
+                        aria-label="Add blocking task"
+                        value=""
+                        onChange={(e) => {
+                          const depId = e.target.value;
+                          if (!depId) return;
+                          onUpdateTaskMeta(activeTask.id, { blockedBy: [...currentDeps, depId] });
+                        }}
+                        className="h-7 px-2 rounded-[6px] bg-canvas border border-hairline text-[11.5px] text-secondary outline-none cursor-pointer max-w-[220px]"
+                      >
+                        <option value="">Add blocker...</option>
+                        {available.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.id}: {t.title}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+              </div>
             </div>
 
             {activeTask.heldRun && (
@@ -890,6 +1060,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       </button>
                     </div>
                     {activeTask.branch && <PreviewPanel projectId={project.id} taskId={activeTask.id} label="Preview" />}
+                    <AiReviewCard task={activeTask} onApplyChanges={onApplyChanges} />
                   </div>
                 )}
                 {approveError && (
@@ -1259,6 +1430,260 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {schedulesOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Scheduled agents"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setSchedulesOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[560px] max-h-[86vh] overflow-y-auto rounded-[14px] bg-elevated border border-strong p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h2 className="text-[15px] font-medium text-primary">Scheduled agents</h2>
+                <p className="text-[12px] text-muted">
+                  Recurring tasks created automatically in Ready and dispatched by the auto-run queue.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close schedules modal"
+                onClick={() => setSchedulesOpen(false)}
+                className="text-muted hover:text-primary cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            {schedulesError && (
+              <p className="text-[12px] text-red-400 border-l-2 border-red-400 pl-2.5">{schedulesError}</p>
+            )}
+
+            <div className="space-y-2">
+              {schedulesLoading ? (
+                <p className="text-[12px] text-muted py-2">Loading schedules...</p>
+              ) : schedules.length === 0 ? (
+                <p className="text-[12px] text-muted py-2">No schedules yet for this project.</p>
+              ) : (
+                schedules.map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-3 rounded-[10px] bg-surface border border-hairline flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[13px] font-medium truncate ${s.enabled ? 'text-primary' : 'text-muted'}`}>
+                          {s.title}
+                        </span>
+                        <span className="text-[11px] font-mono text-muted shrink-0">
+                          {runners[s.runnerId]?.name ?? s.runnerId}
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-secondary tabular-nums">
+                        {formatCadence(s)} · Next {formatExactTime(s.nextRunAt)}
+                        {s.lastRunAt ? ` · Last ${formatRelativeTime(s.lastRunAt)}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={schedBusyId === s.id}
+                        onClick={async () => {
+                          setSchedBusyId(s.id);
+                          setSchedulesError(null);
+                          try {
+                            const res = await api<{ schedule: AgentSchedule }>(
+                              `/api/projects/${encodeURIComponent(project.id)}/schedules/${encodeURIComponent(s.id)}`,
+                              { method: 'PATCH', json: { enabled: !s.enabled } }
+                            );
+                            setSchedules((prev) => prev.map((x) => (x.id === s.id ? res.schedule : x)));
+                          } catch (e) {
+                            setSchedulesError(e instanceof ApiError ? e.message : (e as Error).message);
+                          } finally {
+                            setSchedBusyId(null);
+                          }
+                        }}
+                        className="h-7 px-2 rounded-[6px] border border-hairline hover:border-strong text-[11.5px] text-secondary hover:text-primary cursor-pointer disabled:opacity-40"
+                      >
+                        {s.enabled ? 'Pause' : 'Enable'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={schedBusyId === s.id}
+                        onClick={async () => {
+                          setSchedBusyId(s.id);
+                          setSchedulesError(null);
+                          try {
+                            const res = await post<{ schedule: AgentSchedule; changes?: Change[] }>(
+                              `/api/projects/${encodeURIComponent(project.id)}/schedules/${encodeURIComponent(s.id)}/run`,
+                              {}
+                            );
+                            setSchedules((prev) => prev.map((x) => (x.id === s.id ? res.schedule : x)));
+                            if (res.changes?.length) onApplyChanges?.(res.changes);
+                          } catch (e) {
+                            setSchedulesError(e instanceof ApiError ? e.message : (e as Error).message);
+                          } finally {
+                            setSchedBusyId(null);
+                          }
+                        }}
+                        title="Run now"
+                        className="h-7 px-2 rounded-[6px] bg-subtle border border-hairline hover:border-strong text-[11.5px] text-primary inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        <Play className="w-3 h-3" strokeWidth={1.5} />
+                        <span>Run now</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={schedBusyId === s.id}
+                        aria-label={`Delete schedule ${s.title}`}
+                        onClick={async () => {
+                          setSchedBusyId(s.id);
+                          setSchedulesError(null);
+                          try {
+                            await api(`/api/projects/${encodeURIComponent(project.id)}/schedules/${encodeURIComponent(s.id)}`, {
+                              method: 'DELETE',
+                            });
+                            setSchedules((prev) => prev.filter((x) => x.id !== s.id));
+                          } catch (e) {
+                            setSchedulesError(e instanceof ApiError ? e.message : (e as Error).message);
+                          } finally {
+                            setSchedBusyId(null);
+                          }
+                        }}
+                        className="h-7 w-7 rounded-[6px] flex items-center justify-center text-muted hover:text-primary cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!schedTitle.trim() || !schedPrompt.trim()) return;
+                setSchedBusyId('create');
+                setSchedulesError(null);
+                try {
+                  const res = await post<{ schedule: AgentSchedule }>(
+                    `/api/projects/${encodeURIComponent(project.id)}/schedules`,
+                    {
+                      title: schedTitle.trim(),
+                      prompt: schedPrompt.trim(),
+                      runnerId: schedRunner,
+                      cadence: schedCadence,
+                      ...(schedCadence !== 'hourly' ? { hourUtc: schedHourUtc } : {}),
+                      ...(schedCadence === 'weekly' ? { dayOfWeek: schedDayOfWeek } : {}),
+                    }
+                  );
+                  setSchedules((prev) => [res.schedule, ...prev]);
+                  setSchedTitle('');
+                  setSchedPrompt('');
+                } catch (err) {
+                  setSchedulesError(err instanceof ApiError ? err.message : (err as Error).message);
+                } finally {
+                  setSchedBusyId(null);
+                }
+              }}
+              className="p-3.5 rounded-[10px] bg-surface border border-hairline space-y-2.5"
+            >
+              <div className="text-[12.5px] font-medium text-primary">New schedule</div>
+              <input
+                value={schedTitle}
+                onChange={(e) => setSchedTitle(e.target.value)}
+                placeholder="Task title (for example: Dependency audit)"
+                aria-label="Schedule title"
+                className="w-full h-8 px-2.5 rounded-[7px] bg-canvas border border-hairline text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-strong"
+              />
+              <textarea
+                value={schedPrompt}
+                onChange={(e) => setSchedPrompt(e.target.value)}
+                rows={3}
+                placeholder="Instructions for the agent"
+                aria-label="Schedule prompt"
+                className="w-full p-2.5 rounded-[7px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong resize-y"
+              />
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-muted" htmlFor="sched-runner">Runner</label>
+                  <select
+                    id="sched-runner"
+                    value={schedRunner}
+                    onChange={(e) => setSchedRunner(e.target.value as AgentModelId)}
+                    className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12px] text-primary outline-none cursor-pointer"
+                  >
+                    {Object.values(runners).map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-muted" htmlFor="sched-cadence">Cadence</label>
+                  <select
+                    id="sched-cadence"
+                    value={schedCadence}
+                    onChange={(e) => setSchedCadence(e.target.value as ScheduleCadence)}
+                    className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12px] text-primary outline-none cursor-pointer"
+                  >
+                    <option value="hourly">Hourly</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                  </select>
+                </div>
+                {schedCadence !== 'hourly' && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted" htmlFor="sched-hour">Hour (UTC)</label>
+                    <input
+                      id="sched-hour"
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={schedHourUtc}
+                      onChange={(e) => setSchedHourUtc(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
+                      className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12px] font-mono tabular-nums text-primary outline-none"
+                    />
+                  </div>
+                )}
+                {schedCadence === 'weekly' && (
+                  <div className="space-y-1 sm:col-span-3">
+                    <label className="text-[11px] text-muted" htmlFor="sched-day">Day of week</label>
+                    <select
+                      id="sched-day"
+                      value={schedDayOfWeek}
+                      onChange={(e) => setSchedDayOfWeek(Number(e.target.value))}
+                      className="w-full h-8 px-2 rounded-[6px] bg-canvas border border-hairline text-[12px] text-primary outline-none cursor-pointer"
+                    >
+                      {WEEKDAYS.map((day, idx) => (
+                        <option key={day} value={idx}>
+                          {day}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={schedBusyId === 'create' || !schedTitle.trim() || !schedPrompt.trim()}
+                  className="h-8 px-3 rounded-[7px] btn-primary text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                >
+                  {schedBusyId === 'create' ? 'Adding...' : 'Add schedule'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

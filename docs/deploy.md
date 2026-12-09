@@ -81,13 +81,28 @@ git pull
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-### Back up
+### Back up and restore
 
-Everything lives in the `strata-data` volume:
+Everything lives in the `strata-data` volume (or `data/` locally). You can download a consistent `.tar.gz` backup from **Settings, Backup** in the app (owner-only), or run the CLI:
+
+```bash
+npm run backup -- strata-backup.tar.gz
+npm run restore -- strata-backup.tar.gz
+```
+
+On Docker:
 
 ```bash
 docker run --rm -v deploy_strata-data:/data -v "$PWD":/backup alpine tar czf /backup/strata-backup.tgz -C /data .
 ```
+
+### Encryption key backup
+
+API keys, OAuth tokens, and SMTP passwords stored in SQLite are encrypted with AES-256-GCM using `STRATA_SECRET_KEY` (if set in the environment) or an auto-generated key stored at `data/.secret.key`.
+
+- If you set `STRATA_SECRET_KEY`, store it in your password manager or secrets vault. Backups created by `npm run backup` or **Settings, Backup** omit `.secret.key` when `STRATA_SECRET_KEY` is set.
+- If you do not set `STRATA_SECRET_KEY`, `data/.secret.key` is included in `.tar.gz` backups, so treat backup archives as sensitive.
+- If the key is lost or changed, Strata displays a notice to the owner so you can restore the original key or re-enter your credentials in Settings.
 
 ## One-click deploy on Render
 

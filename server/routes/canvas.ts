@@ -441,12 +441,13 @@ export function canvasRoutes(ctx: AppContext) {
 
     const pendingId = aiTag ? uid('cm') : undefined;
     const runner = aiTag ? await ctx.runners.runner(targetModel) : undefined;
-    const nextComments = [
-      ...node.comments,
-      comment,
-      ...(pendingId && runner ? [{ id: pendingId, authorId: 'agent', authorName: `${runner.name} (AI)`, text: 'Thinking...' }] : []),
-    ];
-    const changes = await commit(ctx, [upsert('nodes', { ...node, comments: nextComments })], origin);
+    await ctx.store.appendChild('nodes', node.id, 'comments', comment);
+    if (pendingId && runner) {
+      await ctx.store.appendChild('nodes', node.id, 'comments', { id: pendingId, authorId: 'agent', authorName: `${runner.name} (AI)`, text: 'Thinking...' });
+    }
+    const latestNode = await ctx.store.get('nodes', node.id);
+    const changes: Change[] = latestNode ? [upsert('nodes', ctx.store.stripServerOnly('nodes', latestNode))] : [];
+    if (changes.length) ctx.hub.broadcast(changes, origin);
 
     const mentioned = extractMentions(body.data.text, roster, me);
     if (mentioned.length) {
@@ -480,12 +481,9 @@ export function canvasRoutes(ctx: AppContext) {
           if (!reply) return;
           const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
           if (!latest) return;
-          await commit(ctx, [
-            upsert('nodes', {
-              ...latest,
-              comments: [...latest.comments, { id: uid('cm'), authorId: 'agent', authorName: `${m.name}'s AI`, text: reply.text }],
-            }),
-          ]);
+          await ctx.store.appendChild('nodes', node.id, 'comments', { id: uid('cm'), authorId: 'agent', authorName: `${m.name}'s AI`, text: reply.text });
+          const refreshed = await ctx.store.get('nodes', node.id);
+          if (refreshed) ctx.hub.broadcast([upsert('nodes', ctx.store.stripServerOnly('nodes', refreshed))]);
         });
       }
     }
@@ -538,10 +536,15 @@ IMPORTANT:
         }
         const latest = (await ctx.store.get('nodes', node.id)) as CanvasNode | undefined;
         if (!latest) return;
-        const updated = latest.comments.map((cm) =>
-          cm.id === pendingId ? { ...cm, text: replyText, ...(replyAttachments ? { attachments: replyAttachments } : {}) } : cm
-        );
-        await commit(ctx, [upsert('nodes', { ...latest, comments: updated })]);
+        const existing = latest.comments.find((cm) => cm.id === pendingId);
+        if (!existing) return;
+        await ctx.store.updateChild('nodes', node.id, 'comments', pendingId, {
+          ...existing,
+          text: replyText,
+          ...(replyAttachments ? { attachments: replyAttachments } : {}),
+        });
+        const refreshed = await ctx.store.get('nodes', node.id);
+        if (refreshed) ctx.hub.broadcast([upsert('nodes', ctx.store.stripServerOnly('nodes', refreshed))]);
       });
     }
 

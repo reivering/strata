@@ -71,6 +71,7 @@ export function AccountsPanel({
   defaultName?: string;
 }) {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
+  const [usageByAccount, setUsageByAccount] = useState<Record<string, { runs: number; totalTokens: number }>>({});
   const [me, setMe] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,9 +94,17 @@ export function AccountsPanel({
   const [editLabel, setEditLabel] = useState('');
 
   const load = useCallback(async () => {
-    const r = await api<{ accounts: AccountView[]; me: string }>('/api/ai-accounts');
+    const [r, u] = await Promise.all([
+      api<{ accounts: AccountView[]; me: string }>('/api/ai-accounts'),
+      api<{ byAccount?: { key: string; runs: number; totalTokens: number }[] }>('/api/usage').catch(() => null),
+    ]);
     setAccounts(r.accounts);
     setMe(r.me);
+    if (u?.byAccount) {
+      const map: Record<string, { runs: number; totalTokens: number }> = {};
+      for (const b of u.byAccount) map[b.key] = { runs: b.runs, totalTokens: b.totalTokens };
+      setUsageByAccount(map);
+    }
   }, []);
 
   useEffect(() => {
@@ -754,6 +763,16 @@ export function AccountsPanel({
                           <div className="text-[11.5px] text-muted truncate">
                             {kindLabel} · {scopeLabel}
                             {!a.ready ? ' · Not signed in' : a.limitedUntil ? ` · At limit until ${time(a.limitedUntil)}` : ''}
+                            {usageByAccount[a.id] ? (
+                              <span className="tabular-nums">
+                                {' '}
+                                · {usageByAccount[a.id].runs} {usageByAccount[a.id].runs === 1 ? 'run' : 'runs'} ·{' '}
+                                {usageByAccount[a.id].totalTokens >= 1000
+                                  ? `${(usageByAccount[a.id].totalTokens / 1000).toFixed(1)}k`
+                                  : usageByAccount[a.id].totalTokens}{' '}
+                                tokens
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       </div>

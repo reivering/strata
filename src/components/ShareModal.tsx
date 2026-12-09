@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy, User, Users, X } from 'lucide-react';
-import { accessApi, type AccessSession, type AccessUser, type AddressStatus, type InviteSummary } from '../lib/access';
+import { accessApi, type AccessRole, type AccessSession, type AccessUser, type AddressStatus, type InviteSummary } from '../lib/access';
 import { ApiError } from '../lib/api';
 import { AddressPicker } from './access/AddressPicker';
+import { UsagePanel } from './UsagePanel';
+import { BackupPanel } from './BackupPanel';
+import { AuditPanel } from './AuditPanel';
 
-export type SettingsTab = 'workspace' | 'project' | 'team' | 'accounts' | 'agents' | 'email';
+export type SettingsTab = 'workspace' | 'project' | 'team' | 'accounts' | 'agents' | 'usage' | 'backup' | 'email' | 'audit';
 
 interface Props {
   open: boolean;
@@ -85,6 +88,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
   const [inviteCopied, setInviteCopied] = useState(false);
   const [showEmailInvite, setShowEmailInvite] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<AccessRole>('member');
   const [inviteNote, setInviteNote] = useState<string | null>(null);
   const [silencePopups, setSilencePopups] = useState(() => typeof window !== 'undefined' && localStorage.getItem('strata.silencePopups') === 'true');
 
@@ -140,7 +144,10 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
     { id: 'team', label: 'Team and invites' },
     { id: 'accounts', label: 'AI accounts' },
     { id: 'agents', label: 'Agents' },
+    { id: 'usage', label: 'Usage' },
+    { id: 'backup', label: 'Backup' },
     { id: 'email', label: 'Email (optional)' },
+    ...(isOwner ? [{ id: 'audit' as const, label: 'Audit' }] : []),
   ];
 
   return (
@@ -253,6 +260,16 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                     hint="No email setup needed. Generate a link, paste it to your teammate, and they create their account right away (each link works once and expires in 7 days)."
                   >
                     <div className="flex items-center gap-2.5 flex-wrap">
+                      <select
+                        aria-label="Invite role"
+                        value={inviteRole}
+                        onChange={(e) => setInviteRole(e.target.value as AccessRole)}
+                        className="h-8 px-2.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary outline-none focus:border-strong cursor-pointer"
+                      >
+                        <option value="member">Member</option>
+                        <option value="viewer">Viewer</option>
+                        <option value="guest">Guest</option>
+                      </select>
                       <button
                         type="button"
                         className={
@@ -263,7 +280,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                         disabled={busy === 'invite'}
                         onClick={() =>
                           void run('invite', async () => {
-                            const r = await accessApi.invite('member');
+                            const r = await accessApi.invite(inviteRole);
                             setNewInvite(r.link);
                             setInviteNote(null);
                             try {
@@ -303,7 +320,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                           disabled={busy === 'invite-email' || !inviteEmail.trim()}
                           onClick={() =>
                             void run('invite-email', async () => {
-                              const r = await accessApi.invite('member', inviteEmail.trim());
+                              const r = await accessApi.invite(inviteRole, inviteEmail.trim());
                               setNewInvite(r.link);
                               setInviteNote(r.emailed ? `Sent to ${inviteEmail.trim()}. You can also copy the link.` : r.emailError ?? null);
                               if (r.emailed) setInviteEmail('');
@@ -400,6 +417,9 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
             {tab === 'project' && (projectPanel ?? <p className="text-[12.5px] text-secondary">Project settings are not available.</p>)}
             {tab === 'accounts' && (accountsPanel ?? <p className="text-[12.5px] text-secondary">AI accounts are not available.</p>)}
             {tab === 'agents' && (agentsPanel ?? <p className="text-[12.5px] text-secondary">Agent settings are not available.</p>)}
+            {tab === 'usage' && <UsagePanel />}
+            {tab === 'backup' && <BackupPanel isOwner={!session.user || isOwner} />}
+            {tab === 'audit' && isOwner && <AuditPanel />}
           </div>
         </div>
       </div>

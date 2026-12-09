@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { and, eq, gt, isNull, lt } from 'drizzle-orm';
+import type { Project } from '../../src/types/strata';
 import type { Config } from '../config';
 import type { Store } from '../db/store';
 import { invites, members, sessions, users } from '../db/schema';
@@ -15,7 +16,33 @@ const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) =>
  *   public  Public server: sign-in required, served on its own domain over HTTPS.
  */
 export type AccessMode = 'local' | 'team' | 'public';
-export type Role = 'owner' | 'member';
+export type Role = 'owner' | 'member' | 'viewer' | 'guest';
+
+const VALID_ROLES = new Set<Role>(['owner', 'member', 'viewer', 'guest']);
+const ROLE_LABELS: Record<Role, string> = {
+  owner: 'Owner',
+  member: 'Member',
+  viewer: 'Viewer',
+  guest: 'Guest',
+};
+
+/**
+ * Determine whether a signed-in user can view a project.
+ * Owners (and local unauthenticated setup) see every project.
+ * If project.access is set and non-empty, only listed members may see it.
+ * Guests only see projects where they are explicitly listed in project.access.
+ */
+export function canAccessProject(
+  user: Pick<UserView, 'role' | 'memberId'> | undefined,
+  project: Pick<Project, 'id' | 'access'>
+): boolean {
+  if (!user || user.role === 'owner') return true;
+  if (project.access && project.access.length > 0) {
+    return project.access.some((entry) => entry.memberId === user.memberId);
+  }
+  if (user.role === 'guest') return false;
+  return true;
+}
 
 export interface UserView {
   id: string;
@@ -139,7 +166,7 @@ export class AccessService {
     if (taken) throw new AccessError('An account with this email already exists. Sign in instead.', 409);
     const memberId = uid('m');
     const handle = `@${name.split(/\s+/)[0]!.toLowerCase().replace(/[^a-z0-9]/g, '') || 'member'}`;
-    await this.store.db.insert(members).values({ id: memberId, name, handle, role: role === 'owner' ? 'Owner' : 'Member', initials: initialsOf(name) });
+    await this.store.db.insert(members).values({ id: memberId, name, handle, role: ROLE_LABELS[role] ?? 'Member', initials: initialsOf(name) });
     const row = { id: uid('u'), memberId, name, email, passwordHash: await hashPassword(password), role, createdAt: new Date().toISOString() };
     await this.store.db.insert(users).values(row);
     return this.view(row);
@@ -215,7 +242,7 @@ export class AccessService {
   }
 
   async createInvite(createdBy: string, role: Role = 'member'): Promise<{ token: string; expiresAt: number }> {
-    if (role !== 'member' && role !== 'owner') throw new AccessError('Unknown role');
+    if (!VALID_ROLES.has(role)) throw new AccessError('Unknown role');
     const t = token();
     const now = Date.now();
     const expiresAt = now + INVITE_DAYS * 86_400_000;
@@ -267,7 +294,8 @@ export class AccessService {
       .returning({ id: invites.id });
     if (!claimed.length) throw new AccessError('This invite link has expired or was already used. Ask for a new one.', 410);
     try {
-      const user = await this.createUser(input, row.role === 'owner' ? 'owner' : 'member');
+      const targetRole: Role = VALID_ROLES.has(row.role as Role) ? (row.role as Role) : 'member';
+      const user = await this.createUser(input, targetRole);
       await this.store.db.update(invites).set({ usedBy: user.id }).where(eq(invites.id, row.id));
       return user;
     } catch (err) {

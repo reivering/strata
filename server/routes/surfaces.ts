@@ -1,5 +1,4 @@
 /* Surface routes for an agent thread's worktree: file browser, terminal commands and git push, pull and pull request. */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
@@ -8,6 +7,7 @@ import type { AgentThread, Project, TaskItem } from '../../src/types/strata';
 import type { AppContext } from '../context';
 import { requireOwner } from '../access/routes';
 import { actorId, isRunning, ownerMemberId, projectLeadId } from '../inbox';
+import { encodePtyResize, spawnInteractivePty } from '../runners/pty';
 import { authorArgs, baseBranch, commitWorktree, fetchOrigin, gitEnv, pushBranch } from '../runners/worktrees';
 import { finalizeTaskRun, getTaskDiff, githubForProject, memberGitAuthor } from '../integrations/repoFlow';
 import { run, runBounded } from '../util';
@@ -193,7 +193,9 @@ export function surfaceRoutes(ctx: AppContext) {
   return app;
 }
 
-/** Attach an interactive streaming shell session over WebSocket for an agent thread's worktree (owner only). */
+const TERMINAL_IDLE_MS = 30 * 60_000;
+
+/** Attach an interactive streaming PTY shell session over WebSocket for an agent thread's worktree (owner only). */
 export async function attachTerminalSocket(
   ctx: AppContext,
   ws: { send: (data: string) => void; close: (code?: number, reason?: string) => void; on: (ev: string, fn: (data: unknown) => void) => void; readyState: number },
@@ -216,16 +218,20 @@ export async function attachTerminalSocket(
   }
 
   const isWin = process.platform === 'win32';
-  const shellCmd = isWin ? 'cmd.exe' : fs.existsSync('/bin/bash') ? '/bin/bash' : 'sh';
+  const shellCmd = isWin
+    ? 'cmd.exe'
+    : process.env.SHELL && fs.existsSync(process.env.SHELL)
+      ? process.env.SHELL
+      : fs.existsSync('/bin/bash')
+        ? '/bin/bash'
+        : '/bin/sh';
   const shellArgs = isWin ? [] : ['-i'];
   let child;
   try {
-    child = spawn(shellCmd, shellArgs, {
-      cwd: thread.worktreePath,
-      env: { ...sanitizedExecEnv(), TERM: 'dumb', PS1: '' },
-      detached: !isWin,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
+    child = spawnInteractivePty(shellCmd, shellArgs, thread.worktreePath, {
+      ...sanitizedExecEnv(),
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
     });
   } catch (e) {
     send({ type: 'error', message: `Could not start shell: ${(e as Error).message}` });
@@ -250,12 +256,42 @@ export async function attachTerminalSocket(
     }
   };
 
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      send({ type: 'error', message: 'Terminal closed after 30 minutes of inactivity.' });
+      killGroup('SIGTERM');
+      setTimeout(() => killGroup('SIGKILL'), 1000).unref();
+      try {
+        ws.close(1000, 'Idle timeout');
+      } catch {
+        /* closed */
+      }
+    }, TERMINAL_IDLE_MS);
+    idleTimer.unref();
+  };
+  const clearIdle = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  resetIdle();
   send({ type: 'ready', cwd: thread.worktreePath });
   child.stdout?.setEncoding('utf8');
   child.stderr?.setEncoding('utf8');
-  child.stdout?.on('data', (chunk: string) => send({ type: 'data', data: chunk }));
-  child.stderr?.on('data', (chunk: string) => send({ type: 'data', data: chunk }));
+  child.stdout?.on('data', (chunk: string) => {
+    resetIdle();
+    send({ type: 'data', data: chunk });
+  });
+  child.stderr?.on('data', (chunk: string) => {
+    resetIdle();
+    send({ type: 'data', data: chunk });
+  });
   child.on('close', (code) => {
+    clearIdle();
     send({ type: 'exit', code: code ?? 0 });
     try {
       ws.close(1000, 'Shell exited');
@@ -268,24 +304,38 @@ export async function attachTerminalSocket(
   });
 
   ws.on('message', (raw) => {
-    let msg: { type?: string; data?: string; signal?: string };
+    let msg: { type?: string; data?: string; signal?: string; cols?: number; rows?: number };
     try {
       msg = JSON.parse(String(raw));
     } catch {
       return;
     }
-    if (msg.type === 'input' && typeof msg.data === 'string' && msg.data.length <= 8000) {
+    resetIdle();
+    if (msg.type === 'input' && typeof msg.data === 'string' && msg.data.length <= 16_384) {
       try {
         child.stdin?.write(msg.data);
       } catch {
         /* stdin closed */
       }
+    } else if (msg.type === 'resize' && typeof msg.cols === 'number' && typeof msg.rows === 'number') {
+      if (!isWin) {
+        try {
+          child.stdin?.write(encodePtyResize(msg.cols, msg.rows));
+        } catch {
+          /* stdin closed */
+        }
+      }
     } else if (msg.type === 'signal' && msg.signal === 'SIGINT') {
-      killGroup('SIGINT');
+      try {
+        child.stdin?.write('\x03');
+      } catch {
+        killGroup('SIGINT');
+      }
     }
   });
 
   ws.on('close', () => {
+    clearIdle();
     killGroup('SIGTERM');
     setTimeout(() => killGroup('SIGKILL'), 1000).unref();
   });

@@ -9,6 +9,29 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 - Undo for votes, comments and AI-generated cards (currently not undoable; see 2026-12-05 undo entry).
 - Describe the upstream features in `FEATURES.md`.
 
+## 2026-12-10
+
+- Preview proxy & real terminal:
+  - Preview proxy (`server/preview/manager.ts`, `server/app.ts`, `server/index.ts`, `src/components/PreviewPanel.tsx`, `src/components/SurfacePanel.tsx`): injects Vite `--base /preview/<id>/`, routes sub-resources via Referer and `strata_preview` cookie without clobbering Strata routes, proxies authenticated HMR WebSockets, rewrites redirect `Location` headers, and prefers same-origin `proxyPath` for remote browsers.
+  - Real PTY + xterm.js terminal (`server/runners/pty.ts`, `server/routes/surfaces.ts`, `src/components/SurfacePanel.tsx`): interactive PTY shell with `TIOCSWINSZ` resize, xterm.js + FitAddon themed to Strata's graphite tokens, `Ctrl+C`, `Clear`, `Restart`, and 30-minute idle timeout, with `/exec` fallback.
+- Agent workflow:
+  - Task dependencies, auto-run queue & scheduler (`server/agents/queue.ts`, `server/agents/scheduler.ts`, `server/routes/schedules.ts`, `src/components/modules/TasksView.tsx`, `src/components/ProjectRepoPanel.tsx`): cycle-checked `blockedBy` dependencies (409 on blocked dispatch unless forced by owner), `autoRun` queue with owner-configurable `maxConcurrentRuns` cap, and recurring scheduled agents (`hourly`/`daily`/`weekly`) with a Schedules modal in Tasks.
+  - Second-model AI review, run timeline & usage tracking (`server/agents/review.ts`, `server/agents/timeline.ts`, `server/runners/pricing.ts`, `server/routes/agentInsights.ts`, `src/components/AiReviewCard.tsx`, `src/components/RunTimeline.tsx`, `src/components/UsagePanel.tsx`): automatic/manual cross-provider PR review, structured per-run timeline surface (`R` in Surfaces), and token/cost telemetry with a Usage tab in Settings and per-account summaries.
+- Team & collaboration:
+  - Email/Slack digests (`server/notify/digest.ts`, `src/components/InboxPrefsPanel.tsx`): per-member digest preferences (`off`/`immediate`/`daily`), hourly UTC schedule, owner test-send, and Slack channel setting when Composio Slack is connected.
+  - Audit log (`server/audit.ts`, `server/routes/audit.ts`, `src/components/AuditPanel.tsx`): `audit_log` SQLite table recording entity commits and auth events (50k row cap, secret redaction) with an owner-only Audit tab in Settings.
+  - Roles & per-project permissions (`server/access/service.ts`, `server/access/routes.ts`, `server/events.ts`, `src/components/ShareModal.tsx`, `src/components/TopBar.tsx`): added `viewer` and `guest` read-only roles, project-level access filtering on snapshots and WebSocket broadcasts, invite role picker, and TopBar "View only" indicator.
+  - Two-way GitHub issues sync (`server/integrations/issueSync.ts`, `server/integrations/github.ts`): imports open issues as tasks, closes/completes across GitHub and Strata, pushes new tasks when enabled, and runs on the 60s sync loop + `POST /api/projects/:projectId/issues/sync`.
+- Canvas, Context & Blueprints:
+  - Canvas (`src/lib/canvasGeometry.ts`, `src/data/canvasTemplates.ts`, `src/components/modules/CanvasView.tsx`): Shift+drag marquee select, 6px snapping alignment guides (`Alt` to disable), resizable `frame` containers that move contained cards, 4 built-in board templates, and a multi-select bulk action bar (align, distribute, frame, duplicate, delete).
+  - Context (`src/lib/diff.ts`, `server/routes/designExtras.ts`, `src/components/modules/ContextView.tsx`): automatic version history (50 snapshots/doc) with inline LCS line diff and one-click restore, plus Backlinks panel linking Tasks, Blueprints, Canvas cards, and Context docs.
+  - Blueprints (`server/floorplan/drift.ts`, `server/routes/designExtras.ts`, `src/components/modules/BlueprintsView.tsx`): drift detection comparing blueprint paths against `git ls-files` with missing paths, unmapped source directories, and "Ask agent to update the blueprint".
+- Platform & storage:
+  - Bundle splitting (`vite.config.ts`, `src/App.tsx`): `React.lazy` module views and manual vendor chunks brought the main chunk down to 252 KB with zero >500 KB warnings.
+  - Browser E2E (`playwright.config.ts`, `tests/e2e/smoke.spec.ts`): Playwright Chromium suite covering project creation, Canvas note, Finalize, Board task edit, local agent dispatch, and Command Palette (`npm run test:e2e`).
+  - Workspace backup/restore & key UX (`server/backup.ts`, `server/backup-cli.ts`, `server/routes/backup.ts`, `src/components/BackupPanel.tsx`, `src/components/SecretsBanner.tsx`, `docs/deploy.md`): owner-only `.tar.gz` backup/restore via UI and CLI (`npm run backup` / `npm run restore`) plus startup decryption check and owner warning banner.
+  - Incremental message rows & typed collection writes (`server/db/store.ts`, `server/db/collectionSchemas.ts`, `server/routes/workspace.ts`): single-row `appendChild`/`updateChild` for chat/comments and strict per-collection Zod schemas on `PUT /api/collections/:collection/:id`.
+
 ## 2026-12-09
 
 - Hardening and feature upgrades:

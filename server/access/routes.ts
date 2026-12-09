@@ -4,11 +4,13 @@ import { actingMember } from '../runners/accounts';
 import type { IncomingMessage } from 'node:http';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { AccessError, SESSION_COOKIE, type AccessService, type UserView } from './service';
+import { AccessError, SESSION_COOKIE, type AccessService, type Role, type UserView } from './service';
+import { recordAudit } from '../audit';
 import { shareInstallHints, type ShareService } from './share';
 import type { AddressService, Reach } from './address';
 import type { Store } from '../db/store';
 import type { Hub } from '../events';
+import { checkSecretsReadable } from '../crypto';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -66,6 +68,23 @@ export function accessGuard(access: AccessService): MiddlewareHandler {
     const res = await authorize(access, { peer: peerOf(c), host: hostOf(c), cookie: c.req.header('cookie') });
     if (!res.ok) return c.json({ error: res.error, code: res.code }, res.status);
     c.set('who' as never, res.who as never);
+    // Viewers and guests are read-only except for logout, their own inbox prefs, and their own inbox read-state.
+    if (res.who.user && (res.who.user.role === 'viewer' || res.who.user.role === 'guest')) {
+      const method = c.req.method.toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && c.req.path.startsWith('/api/')) {
+        const reqPath = c.req.path;
+        let allowed = reqPath === '/api/inbox/prefs' || reqPath === '/api/access/logout';
+        if (!allowed && method === 'PUT' && /^\/api\/collections\/inbox\/[^/]+$/.test(reqPath)) {
+          const body = (await c.req.raw.clone().json().catch(() => null)) as { recipientId?: string } | null;
+          if (body && body.recipientId === res.who.user.memberId) {
+            allowed = true;
+          }
+        }
+        if (!allowed) {
+          return c.json({ error: 'View-only access. You cannot make changes.' }, 403);
+        }
+      }
+    }
     // Runs started by this request use this person's own AI accounts first.
     return actingMember.run(res.who.user?.memberId, () => next());
   };
@@ -95,7 +114,8 @@ export function accessRoutes(
   address?: AddressService,
   store?: Store,
   mail?: MailService,
-  hub?: Hub
+  hub?: Hub,
+  secretCheck?: { dataDir: string; envSecret?: string }
 ) {
   const app = new Hono();
 
@@ -111,6 +131,11 @@ export function accessRoutes(
     const owner = await access.owner();
     const setupDone = (await store?.getSetting<boolean>('setupDone')) ?? false;
     const addr = address ? await address.info() : null;
+    const isOwnerOrLocal = user?.role === 'owner' || (!owner && local);
+    const secretsUnreadable =
+      store && secretCheck && isOwnerOrLocal
+        ? !(await checkSecretsReadable(store, secretCheck.dataDir, secretCheck.envSecret))
+        : false;
     return c.json({
       mode,
       modeLocked: access.modeLocked,
@@ -125,6 +150,7 @@ export function accessRoutes(
       needsSetup: !!owner && !setupDone,
       workspaceName: (await store?.getSetting<string>('workspaceName')) ?? '',
       address: addr ? { url: addr.url, isLocal: addr.isLocal, locked: addr.locked, reach: addr.reach } : null,
+      ...(secretsUnreadable ? { secretsUnreadable: true } : {}),
     });
   });
 
@@ -140,6 +166,7 @@ export function accessRoutes(
     const body = (await c.req.json().catch(() => ({}))) as Record<string, string>;
     const user = await access.login(body.email ?? '', body.password ?? '', peerOf(c) ?? 'local');
     await signIn(c, access, user);
+    if (store) await recordAudit(store, { actorId: user.memberId, actorName: user.name, action: 'auth.login', entityId: user.id }).catch(() => undefined);
     return c.json({ user });
   });
 
@@ -147,7 +174,10 @@ export function accessRoutes(
     const cookie = getCookie(c, SESSION_COOKIE);
     const user = await access.userForSession(cookie);
     await access.endSession(cookie);
-    if (user) hub?.disconnectUser(user.id);
+    if (user) {
+      hub?.disconnectUser(user.id);
+      if (store) await recordAudit(store, { actorId: user.memberId, actorName: user.name, action: 'auth.logout', entityId: user.id }).catch(() => undefined);
+    }
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
@@ -159,6 +189,7 @@ export function accessRoutes(
     const body = (await c.req.json().catch(() => ({}))) as Record<string, string>;
     const user = await access.acceptInvite(body.token ?? '', body);
     await signIn(c, access, user);
+    if (store) await recordAudit(store, { actorId: user.memberId, actorName: user.name, action: 'auth.invite.accepted', entityId: user.id, detail: `role:${user.role}` }).catch(() => undefined);
     return c.json({ user });
   });
 
@@ -180,12 +211,14 @@ export function accessRoutes(
   app.get('/members', async (c) => c.json({ users: await access.listUsers(), invites: requireOwner(c) ? await access.listInvites() : [] }));
 
   app.post('/mode', async (c) => {
-    if (!requireOwner(c)) return c.json({ error: 'Only the owner can change who can open this workspace' }, 403);
+    const owner = requireOwner(c);
+    if (!owner) return c.json({ error: 'Only the owner can change who can open this workspace' }, 403);
     const { mode } = (await c.req.json().catch(() => ({}))) as { mode?: 'local' | 'team' | 'public' };
     if (mode !== 'local' && mode !== 'team' && mode !== 'public') return c.json({ error: 'Unknown mode' }, 400);
     await access.setMode(mode);
     await onModeChange(mode);
     if (mode === 'local') await share.stopAll();
+    if (store) await recordAudit(store, { actorId: owner.memberId ?? owner.id, actorName: owner.name ?? 'Owner', action: 'auth.mode.changed', detail: `mode:${mode}` }).catch(() => undefined);
     return c.json({ mode });
   });
 
@@ -198,9 +231,10 @@ export function accessRoutes(
     if (addr?.isLocal) {
       return c.json({ error: `Invite links would point at ${addr.url}, which only opens on this computer. Set where your team opens Strata in Settings first.`, code: 'address-local' }, 409);
     }
-    const { role, email } = (await c.req.json().catch(() => ({}))) as { role?: 'member' | 'owner'; email?: string };
+    const { role, email } = (await c.req.json().catch(() => ({}))) as { role?: Role; email?: string };
     if (email !== undefined && !EMAIL_RE.test(email)) return c.json({ error: 'That email address does not look right' }, 400);
     const invite = await access.createInvite(owner.id, role ?? 'member');
+    if (store) await recordAudit(store, { actorId: owner.memberId, actorName: owner.name, action: 'auth.invite.created', detail: `role:${role ?? 'member'}` }).catch(() => undefined);
     const link = `${addr?.url ?? ''}/invite/${invite.token}`;
     let emailed = false;
     let emailError: string | undefined;
@@ -372,13 +406,15 @@ export function accessRoutes(
 
   /** Onboarding choices: solo or team, and the workspace name. */
   app.post('/workspace', async (c) => {
-    if (!requireOwner(c)) return c.json({ error: 'Only the owner can change this' }, 403);
+    const owner = requireOwner(c);
+    if (!owner) return c.json({ error: 'Only the owner can change this' }, 403);
     const body = (await c.req.json().catch(() => ({}))) as { name?: string; mode?: 'local' | 'team'; setupDone?: boolean };
     if (typeof body.name === 'string') await store?.setSetting('workspaceName', body.name.trim().slice(0, 60));
     if (body.mode === 'local' || body.mode === 'team') {
       await access.setMode(body.mode);
       await onModeChange(body.mode);
       if (body.mode === 'local') await share.stopAll();
+      if (store) await recordAudit(store, { actorId: owner.memberId ?? owner.id, actorName: owner.name ?? 'Owner', action: 'auth.mode.changed', detail: `mode:${body.mode}` }).catch(() => undefined);
     }
     if (body.setupDone) await store?.setSetting('setupDone', true);
     return c.json({ ok: true, mode: await access.mode(), workspaceName: (await store?.getSetting<string>('workspaceName')) ?? '' });
@@ -396,6 +432,7 @@ export function accessRoutes(
     const targetId = c.req.param('id');
     await access.removeUser(targetId, owner);
     hub?.disconnectUser(targetId);
+    if (store) await recordAudit(store, { actorId: owner.memberId, actorName: owner.name, action: 'auth.user.removed', entityId: targetId }).catch(() => undefined);
     return c.json({ users: await access.listUsers() });
   });
 

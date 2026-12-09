@@ -31,6 +31,7 @@ import { del, upsert } from './db/store';
 import { kindFor, previewFor, writeStoredFile } from './files/storage';
 import { allMembers, ownerMemberId } from './inbox';
 import { mirrorAfterLocalChange } from './integrations/mirror';
+import { recordRunEvent } from './agents/timeline';
 import { isoDate, sizeLabel, slugify, tidyCopy, uid } from './util';
 
 export const STRATA_ACTIONS_GUIDE = `
@@ -533,6 +534,20 @@ export async function executeStrataActions(
           ...(nextChecklist !== task.checklist ? { checklist: nextChecklist } : {}),
         };
         allChanges.push(...(await commit(ctx, [upsert('tasks', updated)], exec.origin)));
+        if (nextChecklist !== task.checklist) {
+          const newlyDone = nextChecklist.filter((it, idx) => it.done && !task.checklist[idx]?.done).map((it) => it.text);
+          const newlyUndone = nextChecklist.filter((it, idx) => !it.done && task.checklist[idx]?.done).map((it) => it.text);
+          const parts: string[] = [];
+          if (newlyDone.length) parts.push(`Checked: ${newlyDone.join(', ')}`);
+          if (newlyUndone.length) parts.push(`Unchecked: ${newlyUndone.join(', ')}`);
+          if (parts.length) {
+            await recordRunEvent(ctx.store, updated.id, {
+              kind: 'checklist',
+              runnerId: exec.modelId,
+              summary: parts.join(' · '),
+            }).catch(() => undefined);
+          }
+        }
         summaries.push(`Updated task ${updated.id} (${updated.status})`);
       } else if (act.action === 'propose_context') {
         const afterText = String(act.afterText ?? act.text ?? '').trim();

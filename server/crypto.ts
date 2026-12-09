@@ -2,6 +2,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Store } from './db/store';
+import { providerCredentials } from './db/schema';
 
 const PREFIX = 'enc:v1:';
 const keyCache = new Map<string, Buffer>();
@@ -69,3 +71,38 @@ export function decryptSecret(value: string, dataDir: string, envSecret?: string
 }
 
 export const isEncryptedSecret = (value: string | null | undefined): boolean => !!value && value.startsWith(PREFIX);
+
+/** Clear the in-memory key cache (used after restoring a backup or in tests). */
+export function clearKeyCache(): void {
+  keyCache.clear();
+}
+
+/**
+ * Verify that all encrypted secrets currently stored in SQLite can be decrypted with the active key.
+ * Returns false if any stored ciphertext fails authentication (e.g., key rotated or `.secret.key` lost).
+ */
+export async function checkSecretsReadable(
+  store: Store,
+  dataDir: string,
+  envSecret?: string
+): Promise<boolean> {
+  const check = (val: string | null | undefined): boolean => {
+    if (!isEncryptedSecret(val)) return true;
+    return decryptSecret(val!, dataDir, envSecret) !== '';
+  };
+  try {
+    const creds = await store.db.select().from(providerCredentials);
+    for (const row of creds) {
+      if (!check(row.accessToken) || !check(row.refreshToken)) return false;
+    }
+    const accounts = (await store.getSetting<Array<{ secret?: string }>>('aiAccounts')) ?? [];
+    for (const acc of accounts) {
+      if (!check(acc?.secret)) return false;
+    }
+    const smtp = await store.getSetting<{ pass?: string }>('smtp');
+    if (smtp && !check(smtp.pass)) return false;
+  } catch {
+    return true;
+  }
+  return true;
+}

@@ -2,7 +2,7 @@
 
 Living summary of what Strata is and where it stands. Update this file with every change or new feature (see the rule in `CLAUDE.md`).
 
-Last updated: 2026-12-09, branch `fix/model-menu`.
+Last updated: 2026-12-10, branch `fix/model-menu`.
 
 ## What Strata is
 
@@ -76,7 +76,7 @@ All configuration is optional; see `.env.example` and the README configuration t
 
 - Phase 0, Phase 1 (milestones 1 to 6) and Phase 2 (launch film) are done.
 - Up to date with upstream `main`. Typecheck clean, 149 of 149 tests pass.
-- 2026-12-09 walkthrough, hardening, and UX upgrade: fixed path traversal and symlink escapes in Surfaces and Canvas assets, encrypted stored secrets at rest with AES-256-GCM (`server/crypto.ts`), added authenticated `/preview/:targetId/*` reverse proxy and session-checked preview ports, upgraded Surfaces Terminal to a live WebSocket interactive shell (`/ws/terminal/:threadId`) with Ctrl+C support, gated Team-mode host actions (custom preview commands, local imports, MCP servers) to owners, made single-use invites and owner claims atomic, flushed debounced workspace saves on unload/reconnect, added Command Palette module/action shortcuts, Tasks search/assignee filtering and inline title/description editing, Canvas Shift-click multi-select and Fit-all button, and Files full folder breadcrumbs and search. 160 of 160 tests pass.
+- 2026-12-10 major feature & platform pass: fixed preview reverse proxy (Vite `--base` injection, Referer/cookie sub-resource forwarding, HMR WebSocket proxy), upgraded Surfaces Terminal to a real PTY + xterm.js shell with resize and Ctrl+C, added task dependencies (`blockedBy`) with cycle checks, auto-run concurrency queue, scheduled recurring agents, second-model AI PR review, per-run timeline surface, token/cost usage tracking, email/Slack inbox digests, audit log, viewer/guest roles + per-project access filtering, two-way GitHub issues sync, Canvas marquee/alignment guides/frames/templates/bulk actions, Context version history + LCS line diff + backlinks, Blueprints drift detection, `React.lazy` bundle splitting (main chunk 252 KB), Playwright browser E2E tests, tar.gz workspace backup/restore + encryption-key warning banner, incremental child message rows, and typed Zod collection write schemas. 199 of 199 Vitest tests + Playwright E2E pass.
 - Desktop app (`desktop/`, Tauri) built: a connect screen for a self-hosted server URL, then the server's own sign-in, like Jellyfin. It is a thin shell; the server stays TypeScript. Built and launched on Linux only; Windows and macOS builds are untested.
 - Open sign-up added as an owner switch (off by default); invites still work as before. 150 of 150 tests pass.
 - Next: find and fix more bugs by using the app.
