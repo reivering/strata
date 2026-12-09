@@ -228,6 +228,10 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
           summary: bodyRaw || body || '',
           actorId: opts.memberId ?? task.assigneeId,
         });
+      } else if (simulated && !quotaHit && opts.mode === 'task') {
+        // The agent never ran, so the task must not sit "In progress" with nobody working on it.
+        const latest = ((await ctx.store.get('tasks', task.id)) as TaskItem | undefined) ?? task;
+        if (latest.status === 'In progress') await commit(ctx, [upsert('tasks', { ...latest, status: 'Ready' })]);
       }
     }
     return !!question;
@@ -505,7 +509,7 @@ async function maybeAutoAnswer(ctx: AppContext, threadId: string, messageId: str
 
 function localReply(thread: AgentThread, opts: { prompt: string; mode: 'chat' | 'task'; taskId?: string }): string {
   if (opts.mode === 'task') {
-    return `Started ${opts.taskId ?? 'this task'} on branch ${thread.branch ?? 'main'} against your current Context and Blueprints. Local mode is active, so no files were changed. Connect Claude or Codex in Setup guide to run the agent for real.`;
+    return `Did not start ${opts.taskId ?? 'this task'}: no AI could run it, so no files were changed and the task is back in Ready. Connect Claude or Codex in Setup guide, then spawn the agent again.`;
   }
   return `Checked live Context, Files and Floorplan Blueprints for this project. Ready to explain, edit, or dispatch a task. (Local mode: connect a CLI session or API key for full answers.)`;
 }

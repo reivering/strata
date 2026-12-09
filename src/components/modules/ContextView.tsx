@@ -358,7 +358,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
                       <div key={sug.id} className="p-4 rounded-[10px] bg-surface border border-hairline space-y-3">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[12px] text-secondary">
-                            Suggested by <span className="text-primary font-medium">{sug.author}</span> · {sug.createdAt}
+                            Suggested by <span className="text-primary font-medium">{sug.author}</span> · <span title={formatExactTime(sug.createdAt)}>{formatRelativeTime(sug.createdAt)}</span>
                           </span>
                           <div className="flex items-center gap-1.5">
                             <button

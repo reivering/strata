@@ -17,6 +17,9 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 - Tasks: a save can no longer overwrite a task that belongs to another project when two clients pick the same new task ID (409 instead).
 - Tasks created together, for example by Finalize, keep their order on the board. Row sort order is now strictly increasing instead of wrapping after 10 writes in one millisecond.
 - Tests: quote git `--format` arguments so the suite runs on Linux and macOS, not only Windows.
+- Finalize: a first plan no longer drops the milestone of tasks made on the board beforehand, so the milestone filter still shows them.
+- Feedback and Context suggestions show "3m ago" style times instead of raw ISO timestamps.
+- Agents: when no AI can run a task (signed out, expired token), the task goes back to Ready instead of sitting "In progress", and the reply says it did not start.
 
 ## Unreleased: this branch only (fork, 2026-12-05)
 

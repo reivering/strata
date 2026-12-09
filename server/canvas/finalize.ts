@@ -615,9 +615,11 @@ export async function forge(
   for (const t of own) if (!keepIds.has(t.id) && !lockReason(t)) changes.push(del('tasks', t.id));
 
   const used = new Set(plan.tasks.map((t) => t.milestone));
+  // Tasks made outside this canvas keep their milestone, so it must stay in the list or the board filter loses them.
+  const otherMilestones = b.tasks.filter((t) => !own.includes(t) && t.milestone).map((t) => t.milestone);
   const milestones =
     b.mode === 'setup'
-      ? plan.milestones.filter((m) => used.has(m))
+      ? [...new Set([...plan.milestones.filter((m) => used.has(m)), ...otherMilestones])]
       : [...b.project.milestones, ...plan.milestones.filter((m) => used.has(m) && !b.project.milestones.includes(m))];
   changes.push(
     upsert('projects', {
