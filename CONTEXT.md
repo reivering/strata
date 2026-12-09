@@ -75,6 +75,7 @@ All configuration is optional; see `.env.example` and the README configuration t
 ## Current state
 
 - Phase 0, Phase 1 (milestones 1 to 6) and Phase 2 (launch film) are done.
-- Up to date with upstream `main`. Typecheck clean, 148 of 148 tests pass.
+- Up to date with upstream `main`. Typecheck clean, 149 of 149 tests pass.
+- 2026-12-09 walkthrough on a fresh install (sign-up, Canvas, Finalize, Tasks, Files, Feedback, Agents chat, a real Claude task run, Approve and merge): all work. Gaps not yet built: agents never tick task checklist items; Finalize can duplicate a task that already exists on the board.
 - Next: find and fix bugs found by using the app; then a desktop app (Tauri) that asks for a self-hosted server URL and signs in, like Jellyfin.
 - `FEATURES.md` does not yet describe the features that came in from upstream (listed in `CHANGELOG.md`).
