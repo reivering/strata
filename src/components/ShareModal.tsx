@@ -332,6 +332,20 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
                   </Section>
                 )}
 
+                {team && isOwner && (
+                  <Section title="Open sign-up" hint="Let anyone who can reach this server create a member account from the sign-in page, without an invite link.">
+                    <label className="flex items-center gap-2 text-[12.5px] text-secondary cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!!session.openSignup}
+                        disabled={busy === 'signup'}
+                        onChange={(e) => void run('signup', () => accessApi.setOpenSignup(e.target.checked))}
+                      />
+                      Anyone with the address can sign up
+                    </label>
+                  </Section>
+                )}
+
                 <Section
                   title="Where your team opens Strata"
                   hint="Strata uses this address in every invite link. Pick Over Tailscale or your server address so teammates can open the link."

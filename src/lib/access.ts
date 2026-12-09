@@ -18,6 +18,8 @@ export interface AccessSession {
   local: boolean;
   user: AccessUser | null;
   hasOwner: boolean;
+  /** Anyone who can reach the server may create a member account. The owner turns this on. */
+  openSignup?: boolean;
   canClaimHere: boolean;
   /** Just me mode, opened from another device. */
   blocked: boolean;
@@ -76,6 +78,8 @@ export const accessApi = {
   logout: () => post('/api/access/logout'),
   inviteInfo: (token: string) => api<{ valid: boolean; role?: string; invitedBy?: string }>(`/api/access/invite-info?token=${encodeURIComponent(token)}`),
   join: (body: Credentials & { token: string }) => post<{ user: AccessUser }>('/api/access/join', body),
+  signup: (body: Credentials) => post<{ user: AccessUser }>('/api/access/signup', body),
+  setOpenSignup: (open: boolean) => post<{ openSignup: boolean }>('/api/access/signup-setting', { open }),
   members: () => api<{ users: AccessUser[]; invites: InviteSummary[] }>('/api/access/members'),
   setMode: (mode: AccessMode) => post<{ mode: AccessMode }>('/api/access/mode', { mode }),
   invite: (role: 'member' | 'owner' = 'member', email?: string) =>

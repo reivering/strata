@@ -78,5 +78,6 @@ All configuration is optional; see `.env.example` and the README configuration t
 - Up to date with upstream `main`. Typecheck clean, 149 of 149 tests pass.
 - 2026-12-09 walkthrough on a fresh install (sign-up, Canvas, Finalize, Tasks, Files, Feedback, Agents chat, a real Claude task run, Approve and merge): all work. Gaps not yet built: agents never tick task checklist items; Finalize can duplicate a task that already exists on the board.
 - Desktop app (`desktop/`, Tauri) built: a connect screen for a self-hosted server URL, then the server's own sign-in, like Jellyfin. It is a thin shell; the server stays TypeScript. Built and launched on Linux only; Windows and macOS builds are untested.
+- Open sign-up added as an owner switch (off by default); invites still work as before. 150 of 150 tests pass.
 - Next: find and fix more bugs by using the app.
 - `FEATURES.md` does not yet describe the features that came in from upstream (listed in `CHANGELOG.md`).

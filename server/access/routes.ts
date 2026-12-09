@@ -56,7 +56,7 @@ export const peerOfReq = (req: IncomingMessage) => req.socket?.remoteAddress;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const OPEN = [/^\/api\/health$/, /^\/api\/access\/(session|login|logout|claim|join)$/, /^\/api\/access\/invite-info$/, /^\/v2\//];
+const OPEN = [/^\/api\/health$/, /^\/api\/access\/(session|login|logout|claim|join|signup)$/, /^\/api\/access\/invite-info$/, /^\/v2\//];
 
 /** Guard for /api and /floorplans. The access routes themselves are open so people can sign in. */
 export function accessGuard(access: AccessService): MiddlewareHandler {
@@ -115,6 +115,7 @@ export function accessRoutes(
       local,
       user: user ?? null,
       hasOwner: !!owner,
+      openSignup: await access.openSignup(),
       // Without an owner, the person at this computer can claim directly; anyone else needs the claim code.
       canClaimHere: !owner && local,
       blocked: false,
@@ -156,7 +157,21 @@ export function accessRoutes(
     return c.json({ user });
   });
 
+  app.post('/signup', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, string>;
+    const user = await access.signup(body);
+    await signIn(c, access, user);
+    return c.json({ user });
+  });
+
   // Everything below runs behind accessGuard.
+  app.post('/signup-setting', async (c) => {
+    const owner = requireOwner(c);
+    if (!owner || owner.id === 'local') return c.json({ error: 'Only the owner can change sign-up' }, 403);
+    const { open } = (await c.req.json().catch(() => ({}))) as { open?: unknown };
+    await store?.setSetting('openSignup', open === true);
+    return c.json({ openSignup: await access.openSignup() });
+  });
   app.get('/members', async (c) => c.json({ users: await access.listUsers(), invites: requireOwner(c) ? await access.listInvites() : [] }));
 
   app.post('/mode', async (c) => {

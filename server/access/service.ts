@@ -243,6 +243,17 @@ export class AccessService {
     return user;
   }
 
+  /** Off unless the owner turns it on, so a server open to the internet does not let strangers in. */
+  async openSignup(): Promise<boolean> {
+    return (await this.mode()) !== 'local' && ((await this.store.getSetting<boolean>('openSignup')) ?? false);
+  }
+
+  async signup(input: { name?: string; email?: string; password?: string }): Promise<UserView> {
+    if (!(await this.owner())) throw new AccessError('This Strata is not set up yet.', 403);
+    if (!(await this.openSignup())) throw new AccessError('Sign-up is off. Ask the workspace owner for an invite link.', 403);
+    return this.createUser(input, 'member');
+  }
+
   async removeUser(id: string, by: UserView): Promise<void> {
     if (id === by.id) throw new AccessError('You cannot remove yourself');
     const [row] = await this.store.db.select().from(users).where(eq(users.id, id));

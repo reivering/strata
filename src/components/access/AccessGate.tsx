@@ -65,7 +65,7 @@ export function AccessGate({ children }: { children: (session: AccessSession, re
   if (route.kind === 'invite' && !session.user) return <JoinPage token={route.token} onDone={done} />;
   // A new install asks for an account first; after that everyone signs in, solo or team.
   if (!session.hasOwner) return <ClaimPage session={session} code={route.kind === 'claim' ? route.code : ''} onDone={done} />;
-  if (!session.user) return <SignInPage onDone={done} />;
+  if (!session.user) return <SignInPage onDone={done} openSignup={!!session.openSignup} />;
   return <>{children(session, refresh)}</>;
 }
 
@@ -154,19 +154,36 @@ const ErrorLine = ({ error }: { error: string | null }) =>
     </p>
   ) : null;
 
-export function SignInPage({ onDone }: { onDone: () => Promise<void> }) {
+export function SignInPage({ onDone, openSignup = false }: { onDone: () => Promise<void>; openSignup?: boolean }) {
+  const [signingUp, setSigningUp] = useState(false);
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => accessApi.login({ email, password }), onDone);
+  const { busy, error, submit } = useSubmit(() => (signingUp ? accessApi.signup({ name, email, password }) : accessApi.login({ email, password })), onDone);
+  const switchLink = (label: string, to: boolean) => (
+    <button type="button" onClick={() => setSigningUp(to)} className="text-secondary hover:text-primary underline underline-offset-2 cursor-pointer">
+      {label}
+    </button>
+  );
   return (
-    <Shell title="Sign in to Strata" subtitle="Use the email and password you created your account with.">
+    <Shell
+      title={signingUp ? 'Create your account' : 'Sign in to Strata'}
+      subtitle={signingUp ? 'Pick a name, email and password. You join as a member.' : 'Use the email and password you created your account with.'}
+    >
       <form onSubmit={submit} className="space-y-3.5">
-        <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus />
-        <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete="current-password" />
+        {signingUp && <Field label="Name" value={name} onChange={setName} autoComplete="name" autoFocus />}
+        <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus={!signingUp} />
+        <Field label="Password" type="password" value={password} onChange={setPassword} autoComplete={signingUp ? 'new-password' : 'current-password'} />
         <ErrorLine error={error} />
-        <Submit busy={busy} label="Sign in" />
+        <Submit busy={busy} label={signingUp ? 'Create account' : 'Sign in'} />
       </form>
-      <p className="text-[12px] text-muted mt-6 leading-relaxed">No account yet? Ask the workspace owner for an invite link. Forgot your password? The owner can remove you and send a new invite.</p>
+      {signingUp ? (
+        <p className="text-[12px] text-muted mt-6 leading-relaxed">Already have an account? {switchLink('Sign in', false)}</p>
+      ) : openSignup ? (
+        <p className="text-[12px] text-muted mt-6 leading-relaxed">No account yet? {switchLink('Create one', true)}. Forgot your password? The owner can remove you so you can sign up again.</p>
+      ) : (
+        <p className="text-[12px] text-muted mt-6 leading-relaxed">No account yet? Ask the workspace owner for an invite link. Forgot your password? The owner can remove you and send a new invite.</p>
+      )}
     </Shell>
   );
 }

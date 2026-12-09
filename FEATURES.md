@@ -80,6 +80,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 - **Modes.** Just me (no sign-in, this computer only), Team, Public. Every API, Floorplan and WebSocket request is checked against the mode and session.
 - **Accounts.** Owner claims from the host machine or with a one-time code in the server log. Email and password (scrypt), HttpOnly cookies, member removal, `npm run reset-password`.
 - **Invites.** One-time links that expire after 7 days. Optional email invites over SMTP (Gmail, Outlook, Resend presets or any server), verified before saving, with a test send. `SMTP_*` in `.env` overrides the app setting.
+- **Open sign-up.** Off by default. The owner turns it on in Settings, Team ("Anyone with the address can sign up"); the sign-in page then shows Create one, which makes a member account without an invite. Never available in Just me mode.
 - **Reach.** Same Wi-Fi, Tailscale, or a Cloudflare public tunnel, always to Strata's built server.
 
 ## Interface
