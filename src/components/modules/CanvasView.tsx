@@ -99,6 +99,7 @@ interface CanvasViewProps {
   onDeleteNode: (id: string) => void;
   onClearCanvas: () => void;
   onRestoreSampleCanvas: () => void;
+  onDeleteRoomMessage: (messageId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
   /** Add a copy at x, y and return its id. */
@@ -373,6 +374,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   highlightTargetId,
   onClearCanvas,
   onRestoreSampleCanvas,
+  onDeleteRoomMessage,
   onCopyNode,
   onUndo,
   onRedo,
@@ -1749,6 +1751,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                       >
                         <Reply className="w-3 h-3" strokeWidth={1.6} />
                         <span>Reply</span>
+                      </button>
+                    )}
+                    {msg.status !== 'thinking' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (await confirmDialog('Delete this message for everyone in the room?', 'Delete')) onDeleteRoomMessage(msg.id);
+                        }}
+                        aria-label="Delete message"
+                        title="Delete message"
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted hover:text-primary flex items-center cursor-pointer transition-opacity"
+                      >
+                        <Trash2 className="w-3 h-3" strokeWidth={1.6} />
                       </button>
                     )}
                     <span className="text-muted" title={formatExactTime(msg.timestamp, msg.id)}>

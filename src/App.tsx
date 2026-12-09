@@ -1371,6 +1371,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                 highlightTargetId={highlightCanvasTargetId}
                 onClearCanvas={handleClearCanvas}
                 onRestoreSampleCanvas={handleRestoreSampleCanvas}
+                onDeleteRoomMessage={(id) => ws.setRoomMessages((prev) => prev.filter((m) => m.id !== id))}
                 onUndo={() => stepHistory('undo')}
                 onRedo={() => stepHistory('redo')}
                 onCopyNode={(node, x, y) => {

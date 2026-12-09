@@ -1,0 +1,89 @@
+# Changelog
+
+Every change to Strata, newest first. Add an entry with every commit or feature, and move items from Planned to a dated section when they ship.
+
+Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`) and upstream `github.com/vapourdeus/strata` `main`. The two split after `438418d` on 2026-12-05.
+
+## Planned
+
+- Room chat: delete a message for everyone, with a confirmation dialog. In progress, uncommitted on `fix/model-menu`.
+- Merge or rebase this branch onto upstream `main` to pick up the 29 upstream commits listed under "Upstream main only" below.
+- Undo for votes, comments and AI-generated cards (currently not undoable; see 2026-12-05 undo entry).
+
+## Unreleased: this branch only (fork, 2026-12-05)
+
+- `b50f403` Rename a project by clicking its name in the top bar.
+- `56a8996` Canvas undo and redo: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y for your own edits (move, nudge, add, duplicate, paste, cut, delete, clear, link). A drag or a delete with its links is one step; undo restores only the fields you changed, so a teammate's edits survive. History is per canvas, per tab. Votes, comments and AI cards are not undoable. Zoom buttons and keys now share the same stops: 10, 25, 50, 100, 200, 400%.
+- `5b3074b` Canvas Figma keyboard shortcuts and mouse: V and H tools, Space or middle-drag to pan, +/- and Shift+0/1/2 zoom, arrows nudge (Shift for 10), Ctrl/Cmd+C/X/V/D, Delete, Esc, N and Shift+N, T new note, C comment, Ctrl/Cmd+/ search. Scroll pans, Ctrl/Cmd+scroll zooms at the pointer (10% to 400%). Keys are ignored while typing or in a dialog.
+- `c5c2362` Destructive actions confirm through an in-app `<dialog>` (`src/lib/confirm.ts`), because embedded browsers silently answer "no" to `window.confirm`.
+- `38c2c72` Connectors shows only Composio, its connected apps and custom MCP servers. Native GitHub, Drive and SharePoint sign-ins stay in setup and Files.
+- `a8afa71` Connect twelve apps through Composio (GitHub, GitLab, Slack, Google Drive, Notion, Linear, Jira, Gmail, Google Calendar, Figma, Discord, Asana). Hosted sign-in in a new tab, disconnect, owner only. Composio API v3.1.
+- `303db75` Add a Composio API key in the app; verified before saving. `COMPOSIO_API_KEY` in `.env` still wins.
+- `71e1876` Canvas prompt bar has a Chat option, on by default: the agent answers in Room chat with project context. Clearer error when a browser code is pasted instead of the `claude setup-token` token.
+- `12954fd` Zoom controls move above the prompt bar on canvases narrower than 920 px. Empty chats explain what to do.
+- `b9934ed` Model menu switches provider only on click, not hover.
+- `cddcae0` Self-hosting guide in `docs/deploy.md`: AI accounts on a server, SMTP, app install, troubleshooting. Optional `AI_CLIS=true` Docker build arg installs the Claude and Codex CLIs.
+- `e567f8b` Headings and labels use weight 500.
+- `56c0cff` Each person connects their own AI accounts in Team and Public mode (ChatGPT device sign-in, Claude subscription token, API keys). Own accounts first, then owner-shared, then server CLI. `server/access/acting.ts` tracks who a request acts for.
+- `5166abd` Invite emails over SMTP with Gmail, Outlook and Resend presets, connection check and test send. Adds nodemailer.
+- `983c88e` Installable app (PWA): manifest, icons, service worker that caches the shell only.
+- `f0812c2` Responsive layout: sidebar drawer, overlay Room chat, icon-only top bar buttons on small screens.
+- `f40ff41` Delete canvas cards (with links), real browser voice input, real presence.
+- `8ae92f7` Several AI accounts per provider with one-hour parking on usage limits and automatic failover. Fake quota percentages replaced by real status.
+- `cefdce4` Fresh installs start empty; sample projects moved to `tests/fixtures/sample.ts`.
+
+## Upstream main only (vapourdeus/strata, 2026-12-05 to 2026-12-07)
+
+Not yet in this branch.
+
+- 2026-12-07 `d85cd7d` Pilot triage fixes: task ID race, Canvas intent, edit and CSV preview, Finalize model, Blueprint navigation and labels, File search.
+- 2026-12-07 `5d38f79` README and in-app walkthroughs updated for shipped features.
+- 2026-12-07 `980aeef` Launch film recut to a calm 41 second version, new demo GIF.
+- 2026-12-06 `950c48d` Serialize task ID allocation; abort Approve if the final worktree commit fails.
+- 2026-12-06 `4821515` Agents composer overflow fix, Floorplan auto-rescan on merge, live relative timestamps.
+- 2026-12-06 `14b05e2` Running agent indicators, two-way media in Agents and Astro, fixes for locked team onboarding, Git diff and commit errors, failed dispatch.
+- 2026-12-06 `ec0d618` Generated SVGs no longer collapse to 0x0 in chat attachments and the lightbox.
+- 2026-12-06 `04510e6` Built-in connectors restored on fresh installs; push local code to an empty GitHub repo.
+- 2026-12-06 `ed76530` No auto-run on Agents model switch, Stop abort race fixed, per-user model and account honoured.
+- 2026-12-06 `2936f16` Claude setup-token Enter timing fix; accountId kept in the connect UI.
+- 2026-12-06 `b92fca8` Windows preview port collision fix; interactive ConPTY flow for `claude setup-token`.
+- 2026-12-06 `c93b9cf` Never delete the local repo when linking GitHub; refuse when task branches or worktrees exist.
+- 2026-12-06 `67b1385` Worktree path lookup fixed for Preview, Diff and Approve; legacy scratch repos auto-migrated.
+- 2026-12-06 `41ba602` Official `claude setup-token` flow replaces hardcoded Claude OAuth PKCE.
+- 2026-12-06 `cc9979e` Auto task permissions per CLI (Claude auto, Codex approve-for-me, Gemini yolo); task-thread follow-ups stay in task mode.
+- 2026-12-06 `79a5d70` PKCE OAuth, inline chat visuals, WhatsApp-style replies, edge delete, Finalize brief chat and net-new re-finalize, Astro assistant.
+- 2026-12-06 `7a0c077` Real project repos, auto-commit and PR, View changes, real Approve and conflict resume, 60 s GitHub sync, Connect GitHub and Preview.
+- 2026-12-06 `497498e` Task-mode Claude and Codex runs may install packages and run tests.
+- 2026-12-06 `f5e4f00` Claude plan mode off in chat, full context and canvas layout actions, inline media, stop buttons, browser OAuth, selectable card text, Agents preferences.
+- 2026-12-06 `77f3db9` Universal AI workspace actions, semantic chat context, drag and scroll fixes, OAuth setup, popup notifications.
+- 2026-12-06 `6229c6c` Smart chat scroll with unread jump arrow and typing signal; tag-only AI chat.
+- 2026-12-06 `9ee6b03` Cancel canvas runs, re-add deleted suggested cards, AI card comments, named AI account switcher, optional member AI onboarding.
+- 2026-12-06 `b0e1c54` `@codex`, `@claude`, `@gemini` routing, Shift+Enter multiline, drag-and-drop media, resizable Room chat, error toasts, copy tick.
+- 2026-12-06 `81accb2` One-click Copy invite link.
+- 2026-12-06 `3ff14ed` Tailscale onboarding: dynamic port, auto HTTPS via Tailscale Serve, HTTP fallback.
+- 2026-12-06 `d8f0421` Humans tab, AI delegate boundaries, reasoning effort, UX, accessibility and security fixes.
+- 2026-12-06 `952839f`, `4942025` README "built by Multiverse Systems" badge.
+- 2026-12-05 `bec55ce` Sign-in first, Inbox (agent questions routed to people, let my AI answer, held runs, reviews), multiple AI accounts, invite emails, phone layout. Folds in several of this branch's features.
+
+## Shared history
+
+### 2026-12-05
+
+- `438418d` Blank projects, guided walkthroughs from the sidebar question mark, provider-then-model picker (Anthropic, OpenAI, Google, live model lists, custom model id). Fix: cards failed to save in a project with no milestones.
+- `0b89dfc` Team mode: Just me, Team and Public; owner claim; email and password accounts; invite links; Same Wi-Fi, Tailscale and Cloudflare tunnel sharing; `deploy/` with Docker, Caddy and Render; mirroring through Google Drive for desktop and OneDrive folders.
+- `1dbcbc2` Show the GitHub username for `gh` CLI connections.
+- `8e0e52b` README: Windows PowerShell note.
+- `b47b4d3` Track `src/data` so fresh clones run.
+- `d668f5d` README with walkthrough, screenshots and demo GIF.
+
+### 2026-12-04
+
+- `85ba1c5` Phase 2: 38.5 s launch film with HyperFrames, rendered at 4K, delivered as 1080p H.264, frame-audited.
+- `cf79670` Milestone 6: `.env.example`, Dockerfile, docker-compose, README, Phase 1 gate (typecheck clean, 48 tests, build, smoke test).
+- `d326689` Milestone 5: frontend wired to the live API and WebSocket, import flow, feedback API, server-driven finalize, streaming replies, safe file serving.
+- `51c9f02` Milestone 5 server: existing project import, migration bundles, feedback API, Markdown export.
+- `afc00fc` Milestone 4: Files storage, two-way Drive and SharePoint mirror, GitHub, MCP and Composio connectors.
+- `6d518b9` Milestone 3: agent runner bridge, worktrees, inline questions, quota handoff.
+- `98ed8af` Milestone 2: live canvas generation, multi-media assets, 3-step finalize.
+- `8aa76ed` Milestone 1: SQLite and Drizzle store, seed, provider auth, Hono server.
+- `fcb641e` Baseline: UI shell, vendored Floorplan, specs.

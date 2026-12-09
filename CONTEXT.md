@@ -1,0 +1,79 @@
+# Strata context
+
+Living summary of what Strata is and where it stands. Update this file with every change or new feature (see the rule in `CLAUDE.md`).
+
+Last updated: 2026-12-08, branch `fix/model-menu`.
+
+## What Strata is
+
+Strata is an open-source (MIT), self-hosted workspace where a team designs software together with AI on a live canvas, turns that design into docs, an architecture map and tasks, and then has coding agents (Claude, Codex, Gemini, Fable) build it. It runs on the AI accounts people already have (signed-in CLIs or API keys), so there is no new subscription.
+
+The flow in one line: sketch on **Canvas**, click **Finalize design**, get **Context** docs, a **Blueprints** map and **Tasks**, dispatch tasks to **Agents** that work in their own git worktrees and open pull requests.
+
+## The seven modules
+
+Names are fixed by `CLAUDE.md`. Details for each are in `FEATURES.md`.
+
+| Module | Job |
+| --- | --- |
+| Canvas | Live multiplayer board: notes, AI-made wireframes, visuals and files, room chat, finalize flow |
+| Agents | Chat threads with the models, task dispatch, inline questions, model handoff |
+| Context | Product and feature docs with tracked suggestions, comments, Markdown export |
+| Blueprints | Floorplan architecture map with an Ask bar wired to the agent, plus Mermaid and documents |
+| Tasks | Kanban board (default), Table and Roadmap; dispatch, PR status, merge |
+| Files | Drag-and-drop explorer with two-way mirror to Google Drive, OneDrive or SharePoint |
+| Feedback | Inbox fed by an HTTP API, themes, one-click task creation |
+
+Around them: onboarding and AI account setup, Connectors (Composio and MCP), Share and invite (access modes), import of an existing project, guided tours, command palette.
+
+## Tech stack
+
+- **Frontend:** React 19, Tailwind 4, Vite 6, Lucide icons. `src/`. Single app shell in `src/App.tsx`; one view per module in `src/components/modules/`. Live state through `src/lib/useWorkspace.ts` (snapshot load, WebSocket changes, debounced per-item persistence).
+- **Backend:** Hono on Node (`server/index.ts`, `server/app.ts`), WebSockets (`ws`) for live sync and presence, Drizzle ORM on SQLite/libSQL at `./data/strata.db`, zod for validation, nodemailer for invites.
+- **Runners:** `server/runners/orchestrator.ts` runs each model through its CLI first (`claude`, `codex`, `gemini`), then API key, then a local offline fallback. Several accounts per provider with failover on usage limits. `server/runners/worktrees.ts` gives every dispatched task its own git worktree and branch.
+- **Floorplan:** `vendor/floorplan` (MIT, Hayden Smith) compiled by `server/floorplan/compiler.ts`.
+- **Tests:** Vitest, fully offline, `tests/m1` to `tests/m10` plus fixtures in `tests/fixtures/sample.ts`.
+- **Deploy:** `Dockerfile`, `docker-compose.yml` (Team mode), `deploy/` (Docker + Caddy auto HTTPS), `render.yaml`. PWA manifest and service worker.
+- **Launch film:** `launch-video/` built with HyperFrames, rendered to `launch-video/out/strata-launch-1080p.mp4`.
+
+## Data model
+
+SQLite tables (`server/db/schema.ts`): `projects`, `members`, `canvas_boards`, `canvas_edges`, `canvas_comments`, `canvas_room_messages`, `drive_files`, `connectors`, `agent_threads`, `context_docs`, `blueprints`, `doc_suggestions`, `doc_comments`, `tasks`, `feedback_items`, `feedback_themes`, `api_keys`, `provider_credentials`, `ai_accounts`, `settings`, `users`, `sessions`, `invites`. Canvas nodes are stored through the generic collections API. Files, worktrees, clones and Floorplan builds live under `STRATA_DATA_DIR` (default `./data`).
+
+## Access and sharing
+
+- Three modes: **Just me** (no sign-in, localhost only), **Team** and **Public**. Set in the app or with `STRATA_MODE`.
+- Owner claims the account from the host machine or with a one-time code in the server log. Email and password accounts (scrypt), HttpOnly session cookies, invite links that work once and expire after 7 days, optional email invites over SMTP.
+- Sharing from a laptop: Same Wi-Fi forwarder, Tailscale serve, or a Cloudflare quick tunnel, always to Strata's own server, never the Vite dev server.
+- Each person connects their own AI accounts in Team and Public mode; their own accounts run first, then owner-shared ones, then the server's CLI login. `server/access/acting.ts` tracks who a request acts for.
+
+## How to run
+
+```bash
+npm install
+npm run dev            # web on 5173, API on 8787
+STRATA_RUNNERS=local npm run dev   # no external AI calls
+npm run typecheck && npm test && npm run build
+npm run seed -- --reset            # wipe the database
+```
+
+All configuration is optional; see `.env.example` and the README configuration table.
+
+## Project rules (from CLAUDE.md)
+
+- Minimal graphite UI, dark by default with a light toggle. Purple `#7c66dc` only on the logo mark and small selection indicators.
+- No gradients, glows, emoji, rainbow pills, uppercase tracked headers, em dashes, exclamation marks or meta commentary. Sentence case, 4px grid, `tabular-nums` on figures.
+- `Board` stays the default Tasks view. Floorplan stays integrated in Blueprints with its Ask bar and `#tour=0&ask=host` wired to agent chat.
+- Planning docs: `SPEC.md` (architecture), `TASKS.md` (phased build order), `LAUNCH_VIDEO.md` (Phase 2 film).
+
+## Repositories and branches
+
+- **Upstream:** `origin` = `github.com/vapourdeus/strata`, `main`.
+- **Fork:** `fork` = `github.com/reivering/strata`. Work happens on feature branches (`feat/*`, `fix/*`) pushed to the fork.
+- This branch and upstream `main` split after commit `438418d` (2026-12-05). Upstream has 29 commits this branch does not have; this branch has 19 commits upstream does not have as-is (some were folded into upstream's `bec55ce`). See `CHANGELOG.md`.
+
+## Current state
+
+- Phase 0, Phase 1 (milestones 1 to 6) and Phase 2 (launch film) are done.
+- Work in progress on `fix/model-menu` (uncommitted): delete a Room chat message for everyone, with confirmation (`src/components/modules/CanvasView.tsx`, `src/App.tsx`).
+- Open item: bring this branch up to date with upstream `main` (see "Planned" in `CHANGELOG.md`).
