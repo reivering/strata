@@ -185,6 +185,9 @@ export async function createApp(opts: CreateOptions = {}) {
 export function attachStatic(app: Hono, distDir: string) {
   app.get('*', (c) => {
     const rel = decodeURIComponent(c.req.path);
-    return serveFrom(distDir, rel === '/' ? 'index.html' : rel) ?? serveFrom(distDir, 'index.html') ?? c.notFound();
+    const hit = serveFrom(distDir, rel === '/' ? 'index.html' : rel);
+    // A missing build file must 404: answering with index.html makes the browser (and the service worker cache) treat HTML as the app's code.
+    if (hit || rel.startsWith('/assets/')) return hit ?? c.notFound();
+    return serveFrom(distDir, 'index.html') ?? c.notFound();
   });
 }

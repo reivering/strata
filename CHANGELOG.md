@@ -20,6 +20,7 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 - Finalize: a first plan no longer drops the milestone of tasks made on the board beforehand, so the milestone filter still shows them.
 - Feedback and Context suggestions show "3m ago" style times instead of raw ISO timestamps.
 - Agents: when no AI can run a task (signed out, expired token), the task goes back to Ready instead of sitting "In progress", and the reply says it did not start.
+- Installed app: no more blank page after a server update or restart. Missing build files now return 404 instead of the page itself, the page reloads when its code fails to load, and the offline cache is renamed to `strata-shell-v2` so bad v1 copies are dropped.
 
 ## Unreleased: this branch only (fork, 2026-12-05)
 
