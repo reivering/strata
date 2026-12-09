@@ -11,6 +11,7 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 
 ## 2026-12-09
 
+- Dropdowns (like All milestones in Tasks) use the app's dark or light theme instead of showing up white in the Linux desktop app.
 - Open sign-up: the owner can let anyone who reaches the server create a member account from the sign-in page. Off by default, switched in Settings, Team.
 - Desktop app in `desktop/` (Tauri, Rust). It asks for your Strata server address, checks it answers as a Strata server, then opens it so you sign in there. It remembers the server and connects on the next launch. Switch with Server, then Change server (Ctrl+Shift+K). `npm run desktop:dev` runs it, `npm run desktop:build` makes installers.
 - Branch moved onto `fork/fix/model-menu`, which already holds upstream `main` and every earlier commit of this branch. Old local history kept on `backup/model-menu-local`.
