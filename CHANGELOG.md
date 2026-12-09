@@ -11,6 +11,7 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 
 ## 2026-12-10
 
+- Desktop app v0.2.0 (`desktop/`, `.github/workflows/release-desktop.yml`): bumped version to `0.2.0`, added recent-server quick switching on the connect screen, and added a GitHub Actions workflow to build and publish Linux and Windows installers to GitHub Releases.
 - Onboarding polish (`src/components/access/Welcome.tsx`, `src/components/OnboardingModal.tsx`): locked `STRATA_MODE` cards now render clearly disabled with a "Locked" badge and unlock hint; the "Connect your AI" step maps providers dynamically from `/api/auth/status` + `/api/ai-accounts` and offers an **OAuth / API key** button alongside **Use CLI session**.
 - Preview proxy & real terminal:
   - Preview proxy (`server/preview/manager.ts`, `server/app.ts`, `server/index.ts`, `src/components/PreviewPanel.tsx`, `src/components/SurfacePanel.tsx`): injects Vite `--base /preview/<id>/`, routes sub-resources via Referer and `strata_preview` cookie without clobbering Strata routes, proxies authenticated HMR WebSockets, rewrites redirect `Location` headers, and prefers same-origin `proxyPath` for remote browsers.

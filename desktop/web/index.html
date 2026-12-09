@@ -19,6 +19,9 @@
   button { width: 100%; margin-top: 12px; padding: 8px 12px; border-radius: 8px; border: 0; background: var(--text); color: var(--bg); font: inherit; font-weight: 500; cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
   #error { color: var(--error); font-size: 13px; margin-top: 12px; min-height: 20px; }
+  .recent { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .recent button { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; font-weight: 400; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+  .recent button:hover { color: var(--text); border-color: var(--muted); }
   small { display: block; color: var(--faint); margin-top: 24px; font-size: 12px; }
 </style>
 </head>
@@ -33,14 +36,17 @@
     <button id="go" type="submit">Connect</button>
     <div id="error" role="alert"></div>
   </form>
-  <small>Use Server, then Change server in the menu to switch later.</small>
+  <div id="recent" class="recent"></div>
+  <small>Strata Desktop v0.2.0 · Use Server, then Change server (Ctrl+Shift+K) to switch later.</small>
 </main>
 <script>
   const KEY = 'strata.server';
+  const RECENT_KEY = 'strata.recentServers';
   const form = document.getElementById('form');
   const input = document.getElementById('url');
   const go = document.getElementById('go');
   const error = document.getElementById('error');
+  const recentEl = document.getElementById('recent');
 
   // Adds http:// when no scheme is typed, and drops trailing slashes and paths.
   function normalize(raw) {
@@ -49,12 +55,35 @@
     return url.origin;
   }
 
+  function loadRecent() {
+    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
+  }
+
+  function saveRecent(url) {
+    try {
+      const next = [url, ...loadRecent().filter((u) => u !== url)].slice(0, 4);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function renderRecent() {
+    recentEl.innerHTML = '';
+    for (const url of loadRecent()) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = url.replace(/^https?:\/\//, '');
+      btn.addEventListener('click', () => { input.value = url; connect(url); });
+      recentEl.appendChild(btn);
+    }
+  }
+
   async function connect(url) {
     go.disabled = true;
     error.textContent = '';
     try {
       await window.__TAURI__.core.invoke('check_server', { url });
       try { localStorage.setItem(KEY, url); } catch {}
+      saveRecent(url);
       location.replace(url);
     } catch (e) {
       error.textContent = String(e);
@@ -69,6 +98,7 @@
     connect(url);
   });
 
+  renderRecent();
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch {}
   if (saved) {
