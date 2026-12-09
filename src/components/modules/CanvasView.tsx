@@ -393,6 +393,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  // The pointerdown that finished a link is followed by a click; that click must not start a new link or open anything.
+  const justLinkedRef = useRef(false);
   const [glowId, setGlowId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<{ id: string; senderName: string; text: string } | null>(null);
   const now = useRelativeTimeTick();
@@ -824,16 +826,18 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent, node: CanvasNode) => {
-    if (handMode || e.button !== 0 || (e.target as HTMLElement).closest('button, [data-selectable-text]')) return;
-    e.stopPropagation();
-
+    justLinkedRef.current = false;
+    if (handMode || e.button !== 0) return;
+    // While linking, a click anywhere on the target card links it, including its text and buttons.
     if (linkingFromId) {
-      if (linkingFromId !== node.id) {
-        onConnectNodes(linkingFromId, node.id);
-      }
+      e.stopPropagation();
+      if (linkingFromId !== node.id) onConnectNodes(linkingFromId, node.id);
       setLinkingFromId(null);
+      justLinkedRef.current = true;
       return;
     }
+    if ((e.target as HTMLElement).closest('button, [data-selectable-text]')) return;
+    e.stopPropagation();
 
     dragRef.current = {
       id: node.id,
@@ -1244,6 +1248,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               data-node-id={node.id}
               style={{ transform: `translate(${node.x}px, ${node.y}px)` }}
               onPointerDown={(e) => handlePointerDown(e, node)}
+              onClickCapture={(e) => {
+                if (!justLinkedRef.current) return;
+                justLinkedRef.current = false;
+                e.stopPropagation();
+                e.preventDefault();
+              }}
               onClick={(e) => e.stopPropagation()}
               className={`group absolute top-0 left-0 ${widthClass} rounded-[12px] bg-surface p-3.5 cursor-grab active:cursor-grabbing transition-all space-y-2.5 ${
                 glowId === node.id
