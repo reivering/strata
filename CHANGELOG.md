@@ -11,6 +11,7 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 
 ## 2026-12-09
 
+- Desktop app: Server, then Reload (Ctrl+R) reloads the page, since the webview has no reload shortcut of its own. Needed to pick up a server update without restarting the app.
 - Canvas: linking cards works. After Link, clicking anywhere on the other card (its title, text or buttons) links it; before, only the card's empty edges counted.
 - Dropdowns (like All milestones in Tasks) use the app's dark or light theme instead of showing up white in the Linux desktop app.
 - Open sign-up: the owner can let anyone who reaches the server create a member account from the sign-in page. Off by default, switched in Settings, Team.

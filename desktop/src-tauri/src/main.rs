@@ -34,13 +34,20 @@ fn main() {
         .setup(|app| {
             let menu = Menu::default(app.handle())?;
             let change = MenuItemBuilder::with_id("change-server", "Change server").accelerator("CmdOrCtrl+Shift+K").build(app)?;
-            menu.append(&SubmenuBuilder::new(app, "Server").item(&change).build()?)?;
+            // The webview has no built-in reload shortcut, so the app gives one to pick up server updates.
+            let reload = MenuItemBuilder::with_id("reload", "Reload").accelerator("CmdOrCtrl+R").build(app)?;
+            menu.append(&SubmenuBuilder::new(app, "Server").item(&reload).item(&change).build()?)?;
             app.set_menu(menu)?;
             app.on_menu_event(|app, event| {
-                if event.id() == "change-server" {
-                    if let Some(w) = app.get_webview_window("main") {
+                let Some(w) = app.get_webview_window("main") else { return };
+                match event.id().as_ref() {
+                    "change-server" => {
                         let _ = w.navigate(CONNECT_PAGE.parse().unwrap());
                     }
+                    "reload" => {
+                        let _ = w.eval("location.reload()");
+                    }
+                    _ => {}
                 }
             });
             Ok(())
