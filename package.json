@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "seed": "tsx server/db/seed-cli.ts",
     "floorplans": "node scripts/build-floorplans.mjs",
-    "reset-password": "tsx server/access/reset-password-cli.ts"
+    "reset-password": "tsx server/access/reset-password-cli.ts",
+    "desktop:dev": "cd desktop && tauri dev",
+    "desktop:build": "cd desktop && tauri build"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -34,6 +36,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.1.4",

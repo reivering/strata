@@ -7,11 +7,11 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 ## Planned
 
 - Undo for votes, comments and AI-generated cards (currently not undoable; see 2026-12-05 undo entry).
-- Desktop app (Tauri) that asks for a self-hosted server URL, then signs in to that server.
 - Describe the upstream features in `FEATURES.md`.
 
 ## 2026-12-09
 
+- Desktop app in `desktop/` (Tauri, Rust). It asks for your Strata server address, checks it answers as a Strata server, then opens it so you sign in there. It remembers the server and connects on the next launch. Switch with Server, then Change server (Ctrl+Shift+K). `npm run desktop:dev` runs it, `npm run desktop:build` makes installers.
 - Branch moved onto `fork/fix/model-menu`, which already holds upstream `main` and every earlier commit of this branch. Old local history kept on `backup/model-menu-local`.
 - Room chat: delete a message for everyone, with a confirmation dialog. The delete is saved on the server and reaches every client.
 - Tasks: a save can no longer overwrite a task that belongs to another project when two clients pick the same new task ID (409 instead).

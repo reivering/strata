@@ -96,6 +96,13 @@ Live, shared infinite dot-grid board per project. A project can have several can
 - `docker compose up --build` (Team mode, data in the `strata-data` volume).
 - `deploy/` for a server with Caddy and automatic HTTPS, `render.yaml` for one-click Render. Optional `AI_CLIS=true` build arg installs the Claude and Codex CLIs. Full guide in `docs/deploy.md`.
 
+## Desktop app
+
+- `desktop/` holds a Tauri app. It opens on a connect screen: enter the address of a Strata server, it checks `/api/health` from Rust, then loads that server in the window, where you sign in as usual.
+- The last server is remembered and reconnects on launch. If it is unreachable, the connect screen shows the error with the address filled in.
+- Server, then Change server (Ctrl+Shift+K) goes back to the connect screen. Only the local connect page can call the app's Rust code; remote servers get no app access.
+- `npm run desktop:dev` runs it; `npm run desktop:build` makes installers for the current OS (needs Rust and the Tauri system packages).
+
 ## Launch film
 
 - `launch-video/` HyperFrames project using the app's real tokens, logo and copy. Output `launch-video/out/strata-launch-1080p.mp4`.

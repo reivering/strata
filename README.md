@@ -203,6 +203,14 @@ Or deploy in one click:
 
 The server prints a one-time claim link on first start, so only you can create the owner account. Add `SMTP_*` to `deploy/.env` to email invites, and `AI_CLIS=true` so each teammate can sign in with ChatGPT or their Claude subscription. See [docs/deploy.md](docs/deploy.md) for AI accounts on a server, email, installing the app, updates, backups, other hosts and troubleshooting.
 
+### Desktop app
+
+Teammates can use the desktop app instead of a browser tab. It asks for your server address, then shows your server's sign-in. Build it with Rust installed:
+
+```bash
+npm run desktop:build    # installers land in desktop/src-tauri/target/release/bundle
+```
+
 ## What's inside
 
 | Module | What it does |
