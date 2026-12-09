@@ -44,7 +44,10 @@ interface TasksViewProps {
   currentUser: Member;
   selectedId?: string;
   onUpdateStatus: (taskId: string, status: TaskStatus) => void;
-  onUpdateTaskMeta: (taskId: string, patch: Partial<Pick<TaskItem, 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>) => void;
+  onUpdateTaskMeta: (
+    taskId: string,
+    patch: Partial<Pick<TaskItem, 'title' | 'description' | 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>
+  ) => void;
   onToggleChecklistItem: (taskId: string, itemId: string) => void;
   onAddChecklistItem: (taskId: string, text: string) => void;
   onAddTaskComment: (taskId: string, body: string, target: SendTarget) => void;
@@ -122,6 +125,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
 }) => {
   const [view, setView] = useState<'board' | 'table' | 'roadmap'>('board');
   const [milestoneFilter, setMilestoneFilter] = useState<string>('all');
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editingTitle, setEditingTitle] = useState<string | null>(null);
+  const [editingDesc, setEditingDesc] = useState<string | null>(null);
   const [openId, setOpenIdState] = useState<string | null>(selectedId || null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -170,6 +177,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   useEffect(() => {
     setApproveError(null);
+    setChangesNote(null);
+    setHeldEdit(null);
+    setSendMenu(false);
+    setNewCheckText('');
+    setNewCommentText('');
+    setEditingTitle(null);
+    setEditingDesc(null);
   }, [openId]);
 
   useEffect(() => {
@@ -184,17 +198,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (!openId && !addingOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (diffTaskId) return;
         if (addingOpen) setAddingOpen(false);
         else if (openId) setOpenId(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openId, addingOpen]);
+  }, [openId, addingOpen, diffTaskId]);
 
-  const filtered = tasks.filter((w) =>
-    milestoneFilter === 'all' ? true : w.milestone === milestoneFilter
-  );
+  const filtered = tasks.filter((w) => {
+    if (milestoneFilter !== 'all' && w.milestone !== milestoneFilter) return false;
+    if (assigneeFilter !== 'all' && w.assigneeId !== assigneeFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (q && !w.title.toLowerCase().includes(q) && !w.id.toLowerCase().includes(q) && !(w.description || '').toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
 
   const activeTask = tasks.find((w) => w.id === openId) || null;
   const sendTarget: SendTarget = activeTask?.sendTarget ?? 'agent';
@@ -265,6 +286,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </option>
             ))}
           </select>
+
+          <select
+            aria-label="Filter by assignee"
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
+            className="h-8 px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-secondary outline-none cursor-pointer max-w-[150px]"
+          >
+            <option value="all">All assignees</option>
+            {Object.values(members).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter tasks..."
+            aria-label="Filter tasks"
+            className="h-8 w-[160px] px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+          />
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -335,6 +379,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           aria-label={`${task.id}: ${task.title}, ${task.status}, assigned to ${assignee.name}`}
                           draggable
                           onDragStart={() => setDraggedId(task.id)}
+                          onDragEnd={() => setDraggedId(null)}
                           onClick={(e) => openTask(task.id, e.currentTarget)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
@@ -486,15 +531,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <div className="text-[13px] font-medium text-primary truncate">{task.title}</div>
                   </div>
                   <div className="col-span-8 h-11 flex items-center px-2">
-                    <div
-                      style={{
-                        marginLeft: `${((task.startWeek - 1) / 8) * 100}%`,
-                        width: `${(task.durationWeeks / 8) * 100}%`,
-                      }}
-                      className="h-6 rounded-[6px] bg-subtle border border-strong px-2.5 flex items-center text-[11.5px] text-primary truncate"
-                    >
-                      {task.status}
-                    </div>
+                    {(() => {
+                      const start = Math.max(1, Math.min(8, task.startWeek));
+                      const dur = Math.max(1, Math.min(9 - start, task.durationWeeks));
+                      return (
+                        <div
+                          style={{
+                            marginLeft: `${((start - 1) / 8) * 100}%`,
+                            width: `${(dur / 8) * 100}%`,
+                          }}
+                          className="h-6 rounded-[6px] bg-subtle border border-strong px-2.5 flex items-center text-[11.5px] text-primary truncate"
+                        >
+                          {task.status}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               ))}
@@ -615,7 +666,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <span>·</span>
                   <span>{activeTask.milestone}</span>
                 </div>
-                <h2 className="text-[18px] font-medium text-primary leading-snug">{activeTask.title}</h2>
+                {editingTitle !== null ? (
+                  <input
+                    autoFocus
+                    value={editingTitle}
+                    onChange={(e) => setEditingTitle(e.target.value)}
+                    onBlur={() => {
+                      const next = editingTitle.trim();
+                      if (next && next !== activeTask.title) onUpdateTaskMeta(activeTask.id, { title: next });
+                      setEditingTitle(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setEditingTitle(null);
+                      }
+                    }}
+                    className="w-full text-[18px] font-medium text-primary leading-snug bg-canvas border border-strong rounded-[6px] px-2 py-0.5 outline-none"
+                  />
+                ) : (
+                  <h2
+                    onClick={() => setEditingTitle(activeTask.title)}
+                    title="Click to edit title"
+                    className="text-[18px] font-medium text-primary leading-snug cursor-text hover:text-secondary transition-colors"
+                  >
+                    {activeTask.title}
+                  </h2>
+                )}
               </div>
               <button
                 type="button"
@@ -868,7 +946,47 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
             {/* Agent Dispatch Row */}
             <div className="flex items-center justify-between gap-2 flex-wrap" data-guide="task-dispatch">
-              <span className="text-[12.5px] text-secondary">{activeTask.description}</span>
+              {editingDesc !== null ? (
+                <div className="space-y-2">
+                  <textarea
+                    autoFocus
+                    rows={3}
+                    value={editingDesc}
+                    onChange={(e) => setEditingDesc(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setEditingDesc(null);
+                      }
+                    }}
+                    className="w-full px-2.5 py-2 rounded-[7px] bg-canvas border border-strong text-[12.5px] text-primary outline-none resize-y"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button type="button" onClick={() => setEditingDesc(null)} className="h-7 px-2.5 rounded-[6px] text-[12px] text-muted hover:text-primary cursor-pointer">
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateTaskMeta(activeTask.id, { description: editingDesc.trim() });
+                        setEditingDesc(null);
+                      }}
+                      className="h-7 px-2.5 rounded-[6px] btn-primary text-[12px] font-medium cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingDesc(activeTask.description || '')}
+                  title="Click to edit description"
+                  className="text-left text-[12.5px] text-secondary hover:text-primary leading-relaxed cursor-text w-full"
+                >
+                  {activeTask.description || 'Add a description...'}
+                </button>
+              )}
               <div className="flex items-center gap-2 shrink-0">
                 <ModelMenu value={chosenRunner} onChange={setChosenRunner} runners={runners} showStatus />
                 <button
@@ -902,15 +1020,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   </div>
                   <div className="text-[12px] text-muted">{activeTask.handoffNote.summary}</div>
                 </div>
-                {!activeTask.handoffNote.switchedTo && (
-                  <button
-                    onClick={() => onSwitchRunner(activeTask.id, 'codex')}
-                    className="h-8 px-3 rounded-[8px] bg-subtle hover-surface border border-strong text-[12px] text-primary flex items-center gap-1.5 shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span>Switch to Codex</span>
-                  </button>
-                )}
+                {!activeTask.handoffNote.switchedTo && (() => {
+                  const fallback = (['codex', 'claude-opus', 'gemini-pro'] as AgentModelId[]).find(
+                    (id) => id !== activeTask.handoffNote!.fromRunner && runners[id]
+                  );
+                  if (!fallback) return null;
+                  return (
+                    <button
+                      onClick={() => onSwitchRunner(activeTask.id, fallback)}
+                      className="h-8 px-3 rounded-[8px] bg-subtle hover-surface border border-strong text-[12px] text-primary flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Switch to {runners[fallback]?.name ?? fallback}</span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
 

@@ -387,8 +387,9 @@ export class Store {
     const d = DESCS[name];
     const entity = item as Row;
     const row = d.toRow(entity);
-    // Keep server-only columns when a browser sends the entity back without them.
-    for (const k of SERVER_ONLY[name] ?? []) if (row[k] === null) delete row[k];
+    // Keep server-only columns when a browser sends the entity back without them,
+    // while allowing internal server callers to explicitly clear them (e.g. `{ ...t, worktreePath: undefined }`).
+    for (const k of SERVER_ONLY[name] ?? []) if (row[k] === null && !(k in entity)) delete row[k];
     const { id: _id, ...updateSet } = row;
     const stmts: any[] = [
       this.db

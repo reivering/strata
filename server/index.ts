@@ -2,6 +2,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { attachStatic, createApp } from './app';
+import { attachTerminalSocket } from './routes/surfaces';
 import { authorize, peerOfReq } from './access/routes';
 import { loadDotEnv } from './config';
 import { syncProjectPullRequests } from './integrations/repoFlow';
@@ -44,15 +45,42 @@ const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', async (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const m = url.pathname.match(/^\/ws(?:\/canvas\/([^/]+)\/([^/]+))?\/?$/);
-  const allowed = m && (await authorize(ctx.access, { peer: peerOfReq(req), host: req.headers.host, cookie: req.headers.cookie }).catch(() => ({ ok: false }))).ok;
-  if (!m || !allowed) {
+  const termMatch = url.pathname.match(/^\/ws\/terminal\/([^/]+)\/?$/);
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  let originOk = true;
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host;
+      originOk = originHost === host || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(originHost);
+    } catch {
+      originOk = false;
+    }
+  }
+  const auth = (m || termMatch) && originOk
+    ? await authorize(ctx.access, { peer: peerOfReq(req), host: req.headers.host, cookie: req.headers.cookie }).catch(() => ({ ok: false as const }))
+    : { ok: false as const };
+  if ((!m && !termMatch) || !originOk || !auth.ok) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
+  if (termMatch) {
+    const isOwner = auth.who.local || auth.who.user?.role === 'owner';
+    if (!isOwner) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const threadId = decodeURIComponent(termMatch[1]);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      void attachTerminalSocket(ctx, ws, threadId);
+    });
+    return;
+  }
   wss.handleUpgrade(req, socket, head, (ws) => {
     const clientId = url.searchParams.get('client') || uid('c');
-    const client = ctx.hub.join(ws, clientId, m[1] && decodeURIComponent(m[1]), m[2] && decodeURIComponent(m[2]));
+    const client = ctx.hub.join(ws, clientId, m![1] && decodeURIComponent(m![1]), m![2] && decodeURIComponent(m![2]), auth.who.user?.id);
     ws.on('message', (data) => ctx.hub.receive(client, String(data)));
     ws.on('close', () => ctx.hub.leave(client));
   });

@@ -81,7 +81,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       setCurrentFolderId(hit.parentId ?? null);
       setSelectedFileId(hit.id);
     }
-  }, [selectedId, files]);
+  }, [selectedId]);
   const [dragActive, setDragActive] = useState(false);
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
 
@@ -112,6 +112,12 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const [mirrorFolderName, setMirrorFolderName] = useState(
     project.cloudMirror.folderName || project.name
   );
+
+  useEffect(() => {
+    setMirrorProvider(project.cloudMirror.provider === 'none' ? 'local-folder' : project.cloudMirror.provider);
+    setMirrorUrl(project.cloudMirror.provider === 'local-folder' ? '' : project.cloudMirror.folderUrl);
+    setMirrorFolderName(project.cloudMirror.folderName || project.name);
+  }, [project.id, project.cloudMirror.provider, project.cloudMirror.folderUrl, project.cloudMirror.folderName, project.name]);
 
   const visibleItems = files
     .filter((f) => f.parentId === currentFolderId)
@@ -469,7 +475,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             </div>
             <div className="p-4 flex-1 overflow-y-auto space-y-4">
               <div className="space-y-1 text-[12px] text-muted">
-                <div>Type: <span className="text-secondary uppercase font-mono">{selectedFile.kind}</span></div>
+                <div>Type: <span className="text-secondary font-mono">{selectedFile.kind}</span></div>
                 <div>Size: <span className="text-secondary font-mono">{selectedFile.sizeLabel}</span></div>
                 <div>
                   Updated:{' '}
@@ -487,10 +493,18 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   className="w-full rounded-[8px] border border-hairline bg-canvas"
                 />
               )}
-              {(selectedFile.kind === 'pdf' || selectedFile.kind === 'html') && selectedFile.storagePath && (
+              {selectedFile.kind === 'pdf' && selectedFile.storagePath && (
                 <iframe
                   title={selectedFile.name}
                   src={`/api/files/${selectedFile.id}/content`}
+                  className="w-full h-[260px] rounded-[8px] border border-hairline bg-canvas"
+                />
+              )}
+              {selectedFile.kind === 'html' && selectedFile.storagePath && (
+                <iframe
+                  title={selectedFile.name}
+                  src={`/api/files/${selectedFile.id}/content`}
+                  sandbox="allow-scripts"
                   className="w-full h-[260px] rounded-[8px] border border-hairline bg-canvas"
                 />
               )}

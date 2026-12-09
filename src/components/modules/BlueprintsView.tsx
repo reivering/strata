@@ -30,10 +30,14 @@ export const BlueprintsView: React.FC<BlueprintsViewProps> = ({
     if (selectedId && blueprints.some((b) => b.id === selectedId)) {
       setActiveDocId(selectedId);
       setTab('documents');
-    } else if (!blueprints.some((b) => b.id === activeDocId)) {
+    }
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!blueprints.some((b) => b.id === activeDocId)) {
       setActiveDocId(blueprints[0]?.id || '');
     }
-  }, [selectedId, blueprints, activeDocId]);
+  }, [blueprints, activeDocId]);
 
   useEffect(() => {
     try {

@@ -27,9 +27,17 @@ export function applyOps<T extends Item>(list: T[], ops: Ops<T>, direction: 'und
     if (!to) out = out.filter((x) => x.id !== id);
     else if (!from) out = out.some((x) => x.id === id) ? out : [...out, to];
     else {
-      const changed = Object.entries(to).filter(([k, v]) => v !== (from as Record<string, unknown>)[k]);
+      const toRec = to as Record<string, unknown>;
+      const fromRec = from as Record<string, unknown>;
+      const changed = Object.entries(toRec).filter(([k, v]) => v !== fromRec[k]);
+      const removed = Object.keys(fromRec).filter((k) => !(k in toRec));
       // A card a teammate has since deleted stays deleted.
-      out = out.map((x) => (x.id === id ? { ...x, ...Object.fromEntries(changed) } : x));
+      out = out.map((x) => {
+        if (x.id !== id) return x;
+        const next: Record<string, unknown> = { ...x, ...Object.fromEntries(changed) };
+        for (const k of removed) delete next[k];
+        return next as T;
+      });
     }
   }
   return out;

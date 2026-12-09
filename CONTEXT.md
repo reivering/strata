@@ -2,7 +2,7 @@
 
 Living summary of what Strata is and where it stands. Update this file with every change or new feature (see the rule in `CLAUDE.md`).
 
-Last updated: 2026-12-08, branch `fix/model-menu`.
+Last updated: 2026-12-09, branch `fix/model-menu`.
 
 ## What Strata is
 
@@ -17,7 +17,7 @@ Names are fixed by `CLAUDE.md`. Details for each are in `FEATURES.md`.
 | Module | Job |
 | --- | --- |
 | Canvas | Live multiplayer board: notes, AI-made wireframes, visuals and files, room chat, finalize flow |
-| Agents | Chat threads with the models, task dispatch, inline questions, model handoff |
+| Agents | Chat threads with the models, task dispatch, inline questions, model handoff, surfaces panel (browser, terminal, files, diff, pull request, git push and pull) |
 | Context | Product and feature docs with tracked suggestions, comments, Markdown export |
 | Blueprints | Floorplan architecture map with an Ask bar wired to the agent, plus Mermaid and documents |
 | Tasks | Kanban board (default), Table and Roadmap; dispatch, PR status, merge |
@@ -76,7 +76,7 @@ All configuration is optional; see `.env.example` and the README configuration t
 
 - Phase 0, Phase 1 (milestones 1 to 6) and Phase 2 (launch film) are done.
 - Up to date with upstream `main`. Typecheck clean, 149 of 149 tests pass.
-- 2026-12-09 walkthrough on a fresh install (sign-up, Canvas, Finalize, Tasks, Files, Feedback, Agents chat, a real Claude task run, Approve and merge): all work. Gaps not yet built: agents never tick task checklist items; Finalize can duplicate a task that already exists on the board.
+- 2026-12-09 walkthrough and security/bug audit: fixed path traversal and symlink escapes in Surfaces and Canvas assets, hardened generic collection upserts against overwriting server-controlled fields, gated workspace-wide OAuth and shared AI accounts properly, fixed Inbox actions not applying changes locally, sandboxed HTML preview iframes, fixed Finalize duplicating existing tasks, added agent checklist ticking via `update_task`, and cleaned up UI copy rules (em dashes and uppercase labels). 157 of 157 tests pass.
 - Desktop app (`desktop/`, Tauri) built: a connect screen for a self-hosted server URL, then the server's own sign-in, like Jellyfin. It is a thin shell; the server stays TypeScript. Built and launched on Linux only; Windows and macOS builds are untested.
 - Open sign-up added as an owner switch (off by default); invites still work as before. 150 of 150 tests pass.
 - Next: find and fix more bugs by using the app.

@@ -99,6 +99,13 @@ export function workspaceRoutes(ctx: AppContext) {
     }
   });
 
+  /** Fields controlled by dedicated server endpoints that generic client upserts must never overwrite. */
+  const CLIENT_IMMUTABLE: Partial<Record<string, string[]>> = {
+    threads: ['worktreePath'],
+    files: ['storagePath'],
+    projects: ['repoPath', 'repoManaged', 'previewCommand', 'cloudMirror'],
+  };
+
   /** Generic upsert used for simple edits (moving cards, checklists, comments, statuses). */
   app.put('/collections/:collection/:id', async (c) => {
     const name = c.req.param('collection');
@@ -109,7 +116,16 @@ export function workspaceRoutes(ctx: AppContext) {
       const claim = await claimTaskIdForPut(ctx, parsed.data.id, c.req.header('x-strata-create') === '1', parsed.data.projectId);
       if (!claim.ok) return c.json({ error: claim.error }, 409);
     }
-    const changes = await commit(ctx, [upsert(name, parsed.data)], c.req.header('x-strata-client'));
+    const sanitized: Record<string, unknown> = { ...parsed.data };
+    const protectedKeys = CLIENT_IMMUTABLE[name];
+    if (protectedKeys?.length) {
+      const existing = (await ctx.store.get(name, parsed.data.id)) as Record<string, unknown> | undefined;
+      for (const k of protectedKeys) {
+        if (existing && k in existing) sanitized[k] = existing[k];
+        else delete sanitized[k];
+      }
+    }
+    const changes = await commit(ctx, [upsert(name, sanitized as typeof parsed.data)], c.req.header('x-strata-client'));
     return c.json({ changes });
   });
 

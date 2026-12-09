@@ -145,24 +145,34 @@ export class AccessService {
     return this.view(row);
   }
 
+  private claimLock: Promise<unknown> = Promise.resolve();
+
   /** Create the owner. Allowed from this computer, or anywhere with the claim code from the server log. */
   async claim(input: { name?: string; email?: string; password?: string; code?: string }, fromThisComputer: boolean): Promise<UserView> {
-    if (await this.owner()) throw new AccessError('This workspace already has an owner. Sign in instead.', 409);
-    if (!fromThisComputer) {
-      const code = (input.code ?? '').trim();
-      const expected = this.claimCode;
-      if (!expected || code.length !== expected.length || !timingSafeEqual(Buffer.from(code), Buffer.from(expected))) {
-        throw new AccessError('That claim code is not valid. Copy the claim link from the server log.', 403);
+    const runClaim = async () => {
+      if (await this.owner()) throw new AccessError('This workspace already has an owner. Sign in instead.', 409);
+      if (!fromThisComputer) {
+        const code = (input.code ?? '').trim();
+        const expected = this.claimCode;
+        if (!expected || code.length !== expected.length || !timingSafeEqual(Buffer.from(code), Buffer.from(expected))) {
+          throw new AccessError('That claim code is not valid. Copy the claim link from the server log.', 403);
+        }
       }
-    }
-    const user = await this.createUser(input, 'owner');
-    this.claimCode = null;
-    return user;
+      const user = await this.createUser(input, 'owner');
+      this.claimCode = null;
+      return user;
+    };
+    const next = this.claimLock.catch(() => undefined).then(runClaim);
+    this.claimLock = next;
+    return next;
   }
 
   /** Very small rate limit for password guesses: 10 attempts per key per 10 minutes. */
   private throttle(key: string) {
     const now = Date.now();
+    if (this.attempts.size > 500) {
+      for (const [k, v] of this.attempts) if (now - v.at > 10 * 60_000) this.attempts.delete(k);
+    }
     const a = this.attempts.get(key);
     if (!a || now - a.at > 10 * 60_000) {
       this.attempts.set(key, { count: 1, at: now });
@@ -236,11 +246,34 @@ export class AccessService {
   }
 
   async acceptInvite(t: string, input: { name?: string; email?: string; password?: string }): Promise<UserView> {
-    const [row] = await this.store.db.select().from(invites).where(eq(invites.id, sha256(t)));
-    if (!row || row.usedAt || row.expiresAt < Date.now()) throw new AccessError('This invite link has expired or was already used. Ask for a new one.', 410);
-    const user = await this.createUser(input, row.role === 'owner' ? 'owner' : 'member');
-    await this.store.db.update(invites).set({ usedAt: Date.now(), usedBy: user.id }).where(eq(invites.id, row.id));
-    return user;
+    const inviteId = sha256(t);
+    const now = Date.now();
+    const [row] = await this.store.db.select().from(invites).where(eq(invites.id, inviteId));
+    if (!row || row.usedAt || row.expiresAt < now) throw new AccessError('This invite link has expired or was already used. Ask for a new one.', 410);
+    // Validate input and atomically claim the single-use invite before creating the user so concurrent calls cannot reuse it.
+    const name = (input.name ?? '').trim();
+    const email = (input.email ?? '').trim().toLowerCase();
+    const password = input.password ?? '';
+    if (!name || name.length > 80) throw new AccessError('Enter your name');
+    if (!EMAIL_RE.test(email)) throw new AccessError('Enter a valid email address');
+    if (password.length < 8) throw new AccessError('Use a password of at least 8 characters');
+    const [existing] = await this.store.db.select({ id: users.id }).from(users).where(eq(users.email, email));
+    if (existing) throw new AccessError('An account with that email already exists', 409);
+
+    const claimed = await this.store.db
+      .update(invites)
+      .set({ usedAt: now })
+      .where(and(eq(invites.id, row.id), isNull(invites.usedAt), gt(invites.expiresAt, now)))
+      .returning({ id: invites.id });
+    if (!claimed.length) throw new AccessError('This invite link has expired or was already used. Ask for a new one.', 410);
+    try {
+      const user = await this.createUser(input, row.role === 'owner' ? 'owner' : 'member');
+      await this.store.db.update(invites).set({ usedBy: user.id }).where(eq(invites.id, row.id));
+      return user;
+    } catch (err) {
+      await this.store.db.update(invites).set({ usedAt: null }).where(eq(invites.id, row.id)).catch(() => undefined);
+      throw err;
+    }
   }
 
   /** Off unless the owner turns it on, so a server open to the internet does not let strangers in. */

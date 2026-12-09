@@ -592,8 +592,11 @@ IMPORTANT:
     if (!node?.fileMeta) return c.json({ error: 'This card has no file to save' }, 400);
     const project = (await ctx.store.get('projects', node.projectId)) as Project;
     const { updatedBy } = (await c.req.json().catch(() => ({}))) as { updatedBy?: string };
-    const src = node.assetUrl ? path.join(assetDir(ctx.config.dataDir, node.projectId), decodeURIComponent(node.assetUrl.split('/').pop() ?? '')) : '';
-    const data = src && fs.existsSync(src) ? fs.readFileSync(src) : Buffer.from(node.fileMeta.excerpt);
+    const rawAsset = node.assetUrl ? path.basename(decodeURIComponent(node.assetUrl.split('/').pop() ?? '')) : '';
+    const dir = path.resolve(assetDir(ctx.config.dataDir, node.projectId));
+    const src = rawAsset ? path.resolve(dir, rawAsset) : '';
+    const safeSrc = src && src.startsWith(dir + path.sep) && fs.existsSync(src) ? src : '';
+    const data = safeSrc ? fs.readFileSync(safeSrc) : Buffer.from(node.fileMeta.excerpt);
     const id = uid('fl');
     const storagePath = writeStoredFile(ctx.config.dataDir, node.projectId, id, node.fileMeta.filename, data);
     const mirrored = project.cloudMirror.provider !== 'none';
@@ -661,10 +664,21 @@ IMPORTANT:
   });
 
   app.get('/assets/:projectId/:file', (c) => {
-    const dir = assetDir(ctx.config.dataDir, c.req.param('projectId'));
+    const projectId = c.req.param('projectId');
+    if (!/^[\w-]+$/.test(projectId)) return c.notFound();
+    const dir = path.resolve(assetDir(ctx.config.dataDir, projectId));
     const name = path.basename(c.req.param('file'));
-    const abs = path.join(dir, name);
-    if (!fs.existsSync(abs)) return c.notFound();
+    const abs = path.resolve(dir, name);
+    if (!abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) return c.notFound();
+    let realAbs: string;
+    let realDir: string;
+    try {
+      realDir = fs.realpathSync(dir);
+      realAbs = fs.realpathSync(abs);
+    } catch {
+      return c.notFound();
+    }
+    if (!realAbs.startsWith(realDir + path.sep)) return c.notFound();
     const headers: Record<string, string> = { 'content-type': mimeFor(abs), 'cache-control': 'no-cache' };
     // Generated HTML and SVG run sandboxed: no scripts, no same-origin access.
     if (/\.(html|svg)$/i.test(name)) headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";

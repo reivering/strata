@@ -805,7 +805,7 @@ export function threadRoutes(ctx: AppContext) {
     };
     thread.messages = [agent];
     const changes = await commit(ctx, [upsert('tasks', { ...task, runnerId: runner, ...(reasoning ? { reasoning } : {}), status: 'In progress', branch }), upsert('threads', thread)], origin);
-    const checklist = task.checklist.map((i) => `- [${i.done ? 'x' : ' '}] ${i.text}`).join('\n');
+    const checklist = task.checklist.map((i) => `- [${i.done ? 'x' : ' '}] (${i.id}) ${i.text}`).join('\n');
     streamReply(ctx, {
       threadId: thread.id,
       messageId: agent.id,

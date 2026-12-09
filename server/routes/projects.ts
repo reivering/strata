@@ -6,6 +6,7 @@ import { del } from '../db/store';
 import { actorId, ownerMemberId } from '../inbox';
 import { planImpact } from '../../src/lib/plan';
 import { background, commit, type AppContext } from '../context';
+import { requireOwner } from '../access/routes';
 import { upsert } from '../db/store';
 import { compilePlan } from '../floorplan/compiler';
 import { ensureProjectRepoSaved, githubForProject } from '../integrations/repoFlow';
@@ -88,6 +89,9 @@ export function projectRoutes(ctx: AppContext) {
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Invalid project update' }, 400);
+    if (body.data.previewCommand !== undefined && !requireOwner(c)) {
+      return c.json({ error: 'Only the workspace owner can change the preview start command' }, 403);
+    }
     const next: Project = {
       ...project,
       ...(body.data.name ? { name: body.data.name } : {}),

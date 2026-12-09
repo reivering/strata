@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Change, ConnectorItem } from '../../src/types/strata';
 import { INITIAL_CONNECTORS } from '../../src/data/mockData';
 import { commit, type AppContext } from '../context';
+import { requireOwner } from '../access/routes';
 import { del, upsert } from '../db/store';
 import { requireOwner } from '../access/routes';
 import { COMPOSIO_APPS, ComposioBridge } from '../integrations/composio';
@@ -74,8 +75,20 @@ export function connectorRoutes(ctx: AppContext) {
 
   /** Add an open-source MCP server by URL: handshake, list its tools, save it. */
   app.post('/connectors/mcp', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can add MCP servers' }, 403);
     const body = z.object({ url: z.string().url().max(500), name: z.string().max(60).optional(), token: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Enter a valid MCP server URL' }, 400);
+    const parsedUrl = new URL(body.data.url);
+    const host = parsedUrl.hostname.toLowerCase();
+    if (
+      (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host === 'metadata.goog' ||
+      host.startsWith('169.254.')
+    ) {
+      return c.json({ error: 'This MCP server address is not allowed' }, 400);
+    }
     const headers: Record<string, string> = body.data.token ? { authorization: `Bearer ${body.data.token}` } : {};
     let connector: ConnectorItem;
     try {

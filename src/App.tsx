@@ -125,6 +125,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const [reportingKey, setReportingKey] = useState<string | undefined>(undefined);
 
   const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showNotice = useCallback((msg: string, action?: { label: string; run: () => void }, tone: 'info' | 'success' | 'error' = 'info') => {
     const inferredTone =
       tone !== 'info'
@@ -132,10 +133,14 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         : /^(failed|error|could not|cannot|unable|invalid|unauthorized|forbidden)/i.test(msg.trim())
           ? 'error'
           : 'info';
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     setNotice(msg);
     setNoticeTone(inferredTone);
     setNoticeAction(action ?? null);
-    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), inferredTone === 'error' ? 7500 : action ? 6000 : 3500);
+    noticeTimerRef.current = setTimeout(() => {
+      setNotice((cur) => (cur === msg ? null : cur));
+      setNoticeAction((cur) => (cur === (action ?? null) ? null : cur));
+    }, inferredTone === 'error' ? 7500 : action ? 6000 : 3500);
   }, []);
 
   const ws = useWorkspace(projectId, activeModule === 'canvas' ? activeBoardId : undefined, showNotice);
@@ -265,7 +270,12 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   // Popup notification whenever a new Inbox item arrives for the signed-in user (unless silenced in Settings).
   const seenInboxRef = useRef<Set<string> | null>(null);
+  const seenInboxUserRef = useRef<string | null>(null);
   useEffect(() => {
+    if (seenInboxUserRef.current !== currentUserId) {
+      seenInboxUserRef.current = currentUserId;
+      seenInboxRef.current = null;
+    }
     if (ws.status !== 'live') return;
     const mine = cols.inbox.filter((i) => i.recipientId === currentUserId && !i.doneAt);
     if (seenInboxRef.current === null) {
@@ -309,10 +319,16 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
 
   useEffect(() => {
     if (!live || activeModule !== 'feedback' || !activeProject) return;
+    let active = true;
     setReportingKey(undefined);
     api<{ key: string }>(`/api/projects/${encodeURIComponent(activeProject.id)}/reporting-key`)
-      .then((r) => setReportingKey(r.key))
+      .then((r) => {
+        if (active) setReportingKey(r.key);
+      })
       .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [live, activeModule, activeProject?.id]);
 
   const projBoards = useMemo(() => canvasBoards.filter((b) => b.projectId === projectId), [canvasBoards, projectId]);
@@ -474,7 +490,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   };
 
   const handleUpdateNode = (nodeId: string, patch: Partial<Pick<CanvasNode, 'title' | 'note'>>) => {
-    setCanvasNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)));
+    editNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)), `edit:${nodeId}`);
   };
 
   const findOpenCanvasSpot = (existing: CanvasNode[]) => {
@@ -645,30 +661,22 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   const handleDeleteNode = (id: string) => {
     const node = canvasNodes.find((n) => n.id === id);
     if (!node) return;
-    const links = cols.edges.filter((e) => e.from === id || e.to === id);
     editNodes((prev) => prev.filter((n) => n.id !== id), `delete:${id}`);
     editEdges((prev) => prev.filter((e) => e.from !== id && e.to !== id), `delete:${id}`);
     showNotice(`Deleted "${node.title.length > 40 ? `${node.title.slice(0, 40)}...` : node.title}"`, {
       label: 'Undo',
-      run: () => {
-        editNodes((prev) => [...prev, node]);
-        editEdges((prev) => [...prev, ...links]);
-      },
+      run: () => stepHistory('undo'),
     });
   };
 
   const handleClearCanvas = () => {
     if (!activeBoard) return;
     const gone = canvasNodes.filter((n) => n.boardId === activeBoard.id);
-    const goneEdges = cols.edges.filter((e) => e.boardId === activeBoard.id);
     editNodes((prev) => prev.filter((n) => n.boardId !== activeBoard.id), 'clear');
     editEdges((prev) => prev.filter((e) => e.boardId !== activeBoard.id), 'clear');
     showNotice(`Cleared ${gone.length} cards`, {
       label: 'Undo',
-      run: () => {
-        editNodes((prev) => [...prev, ...gone]);
-        editEdges((prev) => [...prev, ...goneEdges]);
-      },
+      run: () => stepHistory('undo'),
     });
   };
 
@@ -1012,7 +1020,10 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     setTasks((prev) => prev.map((w) => (w.id === taskId ? { ...w, status } : w)));
   };
 
-  const handleUpdateTaskMeta = (taskId: string, patch: Partial<Pick<TaskItem, 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>) => {
+  const handleUpdateTaskMeta = (
+    taskId: string,
+    patch: Partial<Pick<TaskItem, 'title' | 'description' | 'assigneeId' | 'dueDate' | 'reviewerId' | 'askBeforeResume' | 'sendTarget'>>
+  ) => {
     setTasks((prev) => prev.map((w) => (w.id === taskId ? { ...w, ...patch } : w)));
   };
 
@@ -1119,7 +1130,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
       const isLocal = runners[runnerId]?.available === false;
       showNotice(
         isLocal
-          ? `Simulated local run for ${task.id} (no AI connected — no files changed)`
+          ? `Simulated local run for ${task.id} (no AI connected, no files changed)`
           : `${runners[runnerId]?.name ?? 'Agent'} started ${task.id} in an isolated worktree`
       );
     }
@@ -1568,6 +1579,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onStartOnboarding={startOnboardingDemo}
+        onOpenInbox={() => setInboxOpen(true)}
+        onOpenSettings={() => setShareOpen(true)}
         onNavigate={navigate}
       />
 
@@ -1655,7 +1668,13 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           navigate('humans', channelId);
           setInboxOpen(false);
         }}
+        onApplyChanges={ws.apply}
         onOpenCanvas={(pidTo, boardId, targetId) => openCanvasTarget(pidTo, boardId, targetId)}
+        onOpenContext={(pidTo, contextId) => {
+          if (pidTo !== projectId) selectProject(pidTo);
+          navigate('context', contextId);
+          setInboxOpen(false);
+        }}
       />
 
       {/* New Project Modal */}
@@ -1703,7 +1722,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
                   rows={3}
                   value={newProjectIdea}
                   onChange={(e) => setNewProjectIdea(e.target.value)}
-                  placeholder="Describe what you're building in a sentence or two — Strata drops it on the canvas."
+                  placeholder="Describe what you're building in a sentence or two. Strata drops it on the canvas."
                   className="w-full p-3 rounded-[8px] bg-canvas border border-hairline text-[13px] text-primary outline-none focus:border-strong resize-none"
                 />
               </label>

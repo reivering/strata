@@ -174,6 +174,7 @@ const AssetFrame: React.FC<{ url: string; title: string }> = ({ url, title }) =>
     <iframe
       title={title}
       src={url}
+      sandbox="allow-scripts"
       loading="lazy"
       className="absolute top-0 left-0 w-[400%] h-[400%] origin-top-left scale-[0.25] pointer-events-none border-0"
     />
@@ -309,7 +310,7 @@ const FileCardPreview: React.FC<{
   <div className="rounded-[8px] bg-canvas border border-hairline p-2.5 space-y-2 select-none">
     <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono">
       <span className="text-primary truncate">{meta.filename}</span>
-      <span className="text-muted uppercase shrink-0">
+      <span className="text-muted shrink-0">
         {meta.format} · {meta.sizeLabel}
       </span>
     </div>
@@ -1963,7 +1964,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 currentUserId={currentUser.id}
                 includeAi
                 ariaLabel="Canvas room chat message"
-                placeholder="Message chat — tag @ai, @claude, @codex, @gemini or @teammate"
+                placeholder="Message chat. Tag @ai, @claude, @codex, @gemini or @teammate"
                 className="w-full min-h-8 max-h-[180px] px-2.5 py-1.5 rounded-[8px] bg-canvas border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
               />
               <button
@@ -2387,7 +2388,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <div className="h-12 px-5 border-b border-hairline flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0 flex items-center gap-2">
                 <h2 className="text-[15px] font-medium text-primary truncate">{expandedNode.title}</h2>
-                <span className="text-[11px] uppercase font-mono px-1.5 py-0.5 rounded bg-subtle text-muted shrink-0">{expandedNode.kind}</span>
+                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-subtle text-muted shrink-0">{expandedNode.kind}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {onUpdateNode && (
@@ -2415,6 +2416,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 <iframe
                   title={`${expandedNode.title} full wireframe`}
                   src={expandedNode.assetUrl}
+                  sandbox="allow-scripts"
                   className="w-full h-[62vh] rounded-[10px] border border-hairline bg-canvas"
                 />
               )}
@@ -2428,12 +2430,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               {expandedNode.kind === 'file' && expandedNode.assetUrl && (() => {
                 const fmt = expandedNode.fileMeta?.format;
                 const lowerUrl = expandedNode.assetUrl.toLowerCase();
-                const isIframeNative = fmt === 'pdf' || fmt === 'html' || lowerUrl.endsWith('.pdf') || lowerUrl.endsWith('.html') || lowerUrl.endsWith('.htm');
-                if (isIframeNative) {
+                const isPdf = fmt === 'pdf' || lowerUrl.endsWith('.pdf');
+                const isHtml = fmt === 'html' || lowerUrl.endsWith('.html') || lowerUrl.endsWith('.htm');
+                if (isPdf || isHtml) {
                   return (
                     <iframe
                       title={expandedNode.fileMeta?.filename ?? expandedNode.title}
                       src={expandedNode.assetUrl}
+                      {...(isHtml ? { sandbox: 'allow-scripts' } : {})}
                       className="w-full h-[60vh] rounded-[10px] border border-hairline bg-canvas"
                     />
                   );

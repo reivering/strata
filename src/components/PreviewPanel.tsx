@@ -37,9 +37,13 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   // Load any already-running preview for this target
   useEffect(() => {
     let active = true;
+    setSnap(null);
+    setError(null);
+    setNeedsCmd(false);
+    setShowLogs(false);
     api<{ preview: PreviewSnapshot | null }>(`/api/previews/${encodeURIComponent(targetId)}`)
       .then((res) => {
-        if (active && res.preview) setSnap(res.preview);
+        if (active) setSnap(res.preview ?? null);
       })
       .catch(() => undefined);
     return () => {
@@ -50,11 +54,15 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   // Poll live status & logs while starting or running
   useEffect(() => {
     if (!snap || (snap.state !== 'starting' && snap.state !== 'running')) return;
+    let active = true;
     const t = setInterval(async () => {
       const res = await api<{ preview: PreviewSnapshot | null }>(`/api/previews/${encodeURIComponent(targetId)}`).catch(() => null);
-      if (res?.preview) setSnap(res.preview);
+      if (active && res) setSnap(res.preview ?? null);
     }, 1200);
-    return () => clearInterval(t);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
   }, [snap?.state, targetId]);
 
   const start = async (command?: string) => {

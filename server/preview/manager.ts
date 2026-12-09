@@ -157,14 +157,11 @@ export function detectStartCommand(cwd: string, savedCommand?: string): string |
 export async function killProcessTree(proc: ChildProcess | undefined): Promise<void> {
   if (!proc?.pid) return;
   const pid = proc.pid;
-  if (proc.exitCode !== null || proc.killed) {
-    // Still attempt tree kill on Windows because cmd.exe wrapper can exit while children stay alive
-    if (process.platform !== 'win32') return;
-  }
   if (process.platform === 'win32') {
     await run('taskkill', ['/PID', String(pid), '/T', '/F'], { timeoutMs: 10_000 }).catch(() => undefined);
     return;
   }
+  // Even if the shell wrapper exited, detached grandchild dev servers can still be alive in process group -pid.
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
@@ -184,6 +181,7 @@ export async function killProcessTree(proc: ChildProcess | undefined): Promise<v
 
 export class PreviewManager {
   private items = new Map<string, ActivePreview>();
+  private locks = new Map<string, Promise<unknown>>();
   private idleTimer: ReturnType<typeof setInterval>;
 
   constructor(
@@ -191,6 +189,7 @@ export class PreviewManager {
       isTeam: () => Promise<boolean>;
       teamHost: () => Promise<string>;
       bindHost?: string;
+      authorizeCookie?: (cookieHeader?: string) => Promise<boolean>;
     }
   ) {
     this.idleTimer = setInterval(() => {
@@ -228,6 +227,13 @@ export class PreviewManager {
     return this.snapshot(p);
   }
 
+  targetAddress(targetId: string): { host: string; port: number } | undefined {
+    const p = this.items.get(targetId);
+    if (!p || !p.targetPort || (p.state !== 'running' && p.state !== 'starting')) return undefined;
+    p.lastActivityAt = Date.now();
+    return { host: p.targetHost || '127.0.0.1', port: p.targetPort };
+  }
+
   list(projectId?: string): PreviewSnapshot[] {
     return [...this.items.values()]
       .filter((p) => !projectId || p.projectId === projectId)
@@ -235,6 +241,23 @@ export class PreviewManager {
   }
 
   async start(args: {
+    targetId: string;
+    projectId: string;
+    taskId?: string;
+    cwd: string;
+    command: string;
+  }): Promise<PreviewSnapshot> {
+    const prev = this.locks.get(args.targetId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() => this.startUnlocked(args));
+    this.locks.set(args.targetId, next);
+    try {
+      return await next;
+    } finally {
+      if (this.locks.get(args.targetId) === next) this.locks.delete(args.targetId);
+    }
+  }
+
+  private async startUnlocked(args: {
     targetId: string;
     projectId: string;
     taskId?: string;
@@ -358,7 +381,15 @@ export class PreviewManager {
       for (const it of this.items.values()) {
         if (it.proxyPort) used.add(it.proxyPort);
       }
-      const proxy = http.createServer((req, res) => {
+      const proxy = http.createServer(async (req, res) => {
+        if (this.opts.authorizeCookie) {
+          const ok = await this.opts.authorizeCookie(req.headers.cookie).catch(() => false);
+          if (!ok) {
+            res.writeHead(401, { 'content-type': 'text/plain' });
+            res.end('Sign in to Strata to view this preview.');
+            return;
+          }
+        }
         entry.lastActivityAt = Date.now();
         const upstreamHost = entry.targetHost || '127.0.0.1';
         const fwdHeaders: http.IncomingHttpHeaders = { ...req.headers, host: `${upstreamHost}:${port}` };
@@ -386,7 +417,15 @@ export class PreviewManager {
       });
 
       // Forward WebSockets (for Vite HMR / game room sockets)
-      proxy.on('upgrade', (req, clientSocket, head) => {
+      proxy.on('upgrade', async (req, clientSocket, head) => {
+        if (this.opts.authorizeCookie) {
+          const ok = await this.opts.authorizeCookie(req.headers.cookie).catch(() => false);
+          if (!ok) {
+            clientSocket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+            clientSocket.destroy();
+            return;
+          }
+        }
         entry.lastActivityAt = Date.now();
         const upstreamHost = entry.targetHost || '127.0.0.1';
         const upstream = net.connect(port, upstreamHost, () => {

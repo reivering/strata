@@ -8,6 +8,7 @@ import { AccessError, SESSION_COOKIE, type AccessService, type UserView } from '
 import { shareInstallHints, type ShareService } from './share';
 import type { AddressService, Reach } from './address';
 import type { Store } from '../db/store';
+import type { Hub } from '../events';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -93,7 +94,8 @@ export function accessRoutes(
   onModeChange: (mode: string) => Promise<void> = async () => undefined,
   address?: AddressService,
   store?: Store,
-  mail?: MailService
+  mail?: MailService,
+  hub?: Hub
 ) {
   const app = new Hono();
 
@@ -142,7 +144,10 @@ export function accessRoutes(
   });
 
   app.post('/logout', async (c) => {
-    await access.endSession(getCookie(c, SESSION_COOKIE));
+    const cookie = getCookie(c, SESSION_COOKIE);
+    const user = await access.userForSession(cookie);
+    await access.endSession(cookie);
+    if (user) hub?.disconnectUser(user.id);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
@@ -388,7 +393,9 @@ export function accessRoutes(
   app.delete('/users/:id', async (c) => {
     const owner = requireOwner(c);
     if (!owner || owner.id === 'local') return c.json({ error: 'Only the owner can remove people' }, 403);
-    await access.removeUser(c.req.param('id'), owner);
+    const targetId = c.req.param('id');
+    await access.removeUser(targetId, owner);
+    hub?.disconnectUser(targetId);
     return c.json({ users: await access.listUsers() });
   });
 

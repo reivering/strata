@@ -29,6 +29,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 - **Dispatch as task.** A task runs in its own git worktree and branch (`server/runners/worktrees.ts`), so agents never collide. Progress streams onto the task card.
 - **Inline questions.** When an agent needs a decision it asks with clickable options. Your answer is written back into Context so every other agent sees it, and the task unblocks.
 - **Handoff.** If a model nears its limit, **Continue with** moves the thread and branch to another model with context kept.
+- **Surfaces panel.** A right-hand panel beside a thread with Browser (the task preview or any address), Terminal (one command at a time in the worktree, owner only), Files (browse and read the worktree), Diff, Pull request (state, checks, approvals, or open one) and Linked items. Its git bar shows the branch, PR and changes, with Pull and Push.
 - **Ask agent drawer.** A slide-over to ask about the current file, node or task from any module.
 
 ## Context
@@ -46,7 +47,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 ## Tasks
 
 - **Board (default).** Kanban columns Backlog, Ready, In progress, In review, Done, with drag and drop and milestone filter. Also Table and Roadmap views.
-- **Task detail.** Due date, assignee, checklist with progress bar on the card, threaded comments, linked Context and Blueprints.
+- **Task detail.** Due date, assignee, checklist with progress bar on the card (agents can tick completed items during runs via `update_task`), threaded comments, linked Context and Blueprints.
 - **Agent work.** Dispatch to a model, see pull request and CI status on the card, merge from the card when checks pass (GitHub via `GITHUB_TOKEN`, OAuth app or `gh` CLI).
 
 ## Files

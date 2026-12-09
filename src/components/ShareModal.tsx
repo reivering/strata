@@ -388,7 +388,7 @@ export function ShareModal({ open, session, onClose, onChanged, tab: initialTab 
               <div className="space-y-4">
                 <div className="p-3 rounded-[10px] bg-surface border border-hairline flex items-center justify-between gap-3">
                   <span className="text-[12.5px] text-secondary">
-                    Email is optional — you can invite teammates with a one-click link right now without configuring SMTP.
+                    Email is optional. You can invite teammates with a one-click link right now without configuring SMTP.
                   </span>
                   <button type="button" className={ghostBtn} onClick={() => setTab('team')}>
                     Get invite link

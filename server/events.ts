@@ -2,6 +2,7 @@ import type { Change } from '../src/types/strata';
 
 export interface Socket {
   send(data: string): void;
+  close?(code?: number, reason?: string): void;
   readonly readyState: number;
 }
 
@@ -19,6 +20,7 @@ interface Client {
   projectId?: string;
   boardId?: string;
   name?: string;
+  userId?: string;
 }
 
 export type ServerEvent =
@@ -38,12 +40,25 @@ export class Hub {
   /** Test hook: every broadcast is also recorded here. */
   readonly log: ServerEvent[] = [];
 
-  join(socket: Socket, clientId: string, projectId?: string, boardId?: string): Client {
-    const client: Client = { socket, clientId, projectId, boardId };
+  join(socket: Socket, clientId: string, projectId?: string, boardId?: string, userId?: string): Client {
+    const client: Client = { socket, clientId, projectId, boardId, userId };
     this.clients.add(client);
     this.sendTo(client, { type: 'hello', clientId });
     if (boardId) this.sendTo(client, { type: 'presence', boardId, cursors: this.boardCursors(boardId), here: this.boardHere(boardId) });
     return client;
+  }
+
+  disconnectUser(userId: string): void {
+    for (const c of [...this.clients]) {
+      if (c.userId === userId) {
+        try {
+          c.socket.close?.(4001, 'Session ended');
+        } catch {
+          /* already closed */
+        }
+        this.leave(c);
+      }
+    }
   }
 
   leave(client: Client): void {
@@ -78,6 +93,7 @@ export class Hub {
   notice(text: string): void {
     const event: ServerEvent = { type: 'notice', text };
     this.log.push(event);
+    if (this.log.length > 200) this.log.shift();
     for (const c of this.clients) this.sendTo(c, event);
   }
 

@@ -77,7 +77,7 @@ export const CONFLICT_RESUME_PROMPT =
   'The base branch moved. Merge it into your branch, fix the conflicts and run the tests.';
 
 export const TASK_WORKTREE_INSTRUCTION = (branch: string) =>
-  `You work in a git worktree on branch ${branch}. Install dependencies and run the tests yourself. Never ask the user to run commands: they test your work with the Preview button in Strata. Do not push or open pull requests: Strata does that. If the app needs a start command that is not in package.json, write it on its own line as \`Start command: <command>\`.`;
+  `You work in a git worktree on branch ${branch}. Install dependencies and run the tests yourself. Never ask the user to run commands: they test your work with the Preview button in Strata. Do not push or open pull requests: Strata does that. As you complete items in the task checklist, mark them done by emitting a strata-action block: \`\`\`strata-action\n{"action":"update_task","taskId":"<taskId>","checkItems":["<item-id-or-text>"]}\n\`\`\`. If the app needs a start command that is not in package.json, write it on its own line as \`Start command: <command>\`.`;
 
 export function extractStartCommand(text: string): string | undefined {
   const m = text.match(/^Start command:\s*(.+)$/im);
@@ -89,7 +89,7 @@ export function extractStartCommand(text: string): string | undefined {
 export async function memberGitAuthor(ctx: AppContext, memberId?: string): Promise<GitAuthor> {
   if (memberId) {
     const users = await ctx.access.listUsers().catch(() => []);
-    const u = users.find((x) => x.id === memberId);
+    const u = users.find((x) => x.memberId === memberId || x.id === memberId);
     if (u?.name && u?.email) return { name: u.name, email: u.email };
     const roster = await allMembers(ctx).catch(() => []);
     const m = roster.find((x) => x.id === memberId);

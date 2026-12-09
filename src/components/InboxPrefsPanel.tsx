@@ -189,7 +189,7 @@ export function InboxPrefsPanel({ isTeam }: { isTeam: boolean }) {
             >
               {REASONING_LEVELS.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.label} — {r.hint}
+                  {r.label}: {r.hint}
                 </option>
               ))}
             </select>

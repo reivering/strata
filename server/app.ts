@@ -21,6 +21,7 @@ import { projectRoutes } from './routes/projects';
 import { threadRoutes } from './routes/threads';
 import { channelRoutes } from './routes/channels';
 import { inboxRoutes } from './routes/inbox';
+import { surfaceRoutes } from './routes/surfaces';
 import { accountRoutes } from './routes/accounts';
 import { fileRoutes } from './routes/files';
 import { connectorRoutes } from './routes/connectors';
@@ -101,6 +102,12 @@ export async function createApp(opts: CreateOptions = {}) {
       return 'localhost';
     },
     bindHost: process.env.HOST === '127.0.0.1' ? '0.0.0.0' : process.env.HOST || '0.0.0.0',
+    authorizeCookie: async (cookieHeader) => {
+      if ((await access.mode()) === 'local') return true;
+      const m = cookieHeader?.match(/(?:^|;\s*)strata_session=([^;]+)/);
+      if (!m) return false;
+      return !!(await access.userForSession(decodeURIComponent(m[1])));
+    },
   });
   ctx = {
     config,
@@ -119,7 +126,7 @@ export async function createApp(opts: CreateOptions = {}) {
       async () => (await store.getSetting<Record<string, 'low' | 'medium' | 'high' | 'max'>>('reasoningPrefs')) ?? {}
     ),
     accounts,
-    mail: new MailService(store, config.env, opts.mailTransport),
+    mail: new MailService(store, config.env, opts.mailTransport, config.dataDir),
     previews,
     fetch: fetchFn,
     jobs: new Set(),
@@ -153,9 +160,42 @@ export async function createApp(opts: CreateOptions = {}) {
   // Sign-in and Just me checks for everything except health, sign-in itself and the bearer-key feedback API.
   app.use('/api/*', accessGuard(ctx.access));
   app.use('/floorplans/*', accessGuard(ctx.access));
+  app.use('/preview/*', accessGuard(ctx.access));
+
+  // Authenticated same-origin reverse proxy for running previews (works over single-port tunnels too).
+  app.all('/preview/:targetId/*', async (c) => {
+    const targetId = c.req.param('targetId');
+    const addr = previews.targetAddress(targetId);
+    if (!addr) return c.text('Preview is not running', 404);
+    const url = new URL(c.req.url);
+    const prefix = `/preview/${encodeURIComponent(targetId)}`;
+    const rawPrefix = `/preview/${targetId}`;
+    const rest = url.pathname.startsWith(prefix)
+      ? url.pathname.slice(prefix.length) || '/'
+      : url.pathname.startsWith(rawPrefix)
+        ? url.pathname.slice(rawPrefix.length) || '/'
+        : '/';
+    const upstream = `http://${addr.host}:${addr.port}${rest}${url.search}`;
+    const headers = new Headers(c.req.raw.headers);
+    headers.set('host', `${addr.host}:${addr.port}`);
+    headers.delete('cookie');
+    try {
+      const res = await fetchFn(upstream, {
+        method: c.req.method,
+        headers,
+        body: c.req.method === 'GET' || c.req.method === 'HEAD' ? undefined : await c.req.raw.arrayBuffer(),
+        redirect: 'manual',
+      });
+      const outHeaders = new Headers(res.headers);
+      outHeaders.delete('content-encoding');
+      return new Response(res.body, { status: res.status, headers: outHeaders });
+    } catch (e) {
+      return c.text(`Preview backend unavailable: ${(e as Error).message}`, 502);
+    }
+  });
 
   app.get('/api/health', (c) => c.json({ ok: true, runnerMode: config.runnerMode, instance: ctx.address.instanceId }));
-  app.route('/api/access', accessRoutes(ctx.access, ctx.share, undefined, ctx.address, store, ctx.mail));
+  app.route('/api/access', accessRoutes(ctx.access, ctx.share, undefined, ctx.address, store, ctx.mail, ctx.hub));
   app.route('/api', workspaceRoutes(ctx));
   app.route('/api/auth', authRoutes(auth, store, config));
   app.route('/api', canvasRoutes(ctx));
@@ -168,6 +208,7 @@ export async function createApp(opts: CreateOptions = {}) {
   app.route('/api', connectorRoutes(ctx));
   app.route('/api', importRoutes(ctx));
   app.route('/api', previewRoutes(ctx));
+  app.route('/api', surfaceRoutes(ctx));
   app.route('/api', astroRoutes(ctx));
   app.route('/api', feedbackRoutes(ctx));
   app.route('/v2', feedbackApi(ctx));

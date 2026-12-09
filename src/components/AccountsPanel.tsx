@@ -102,18 +102,27 @@ export function AccountsPanel({
     void load().catch((e) => setError(errText(e)));
   }, [load]);
 
+  // Return to list if the account being managed was removed
+  useEffect(() => {
+    if (view.screen === 'manage' && !accounts.some((a) => a.id === view.accountId)) {
+      setView({ screen: 'list' });
+    }
+  }, [view, accounts]);
+
   // Auto-poll CLI sign-ins (Codex device-auth & Claude setup-token) while waiting on the connect screen
   useEffect(() => {
     if (view.screen !== 'connect' || !view.accountId || login.state !== 'waiting') return;
     if (view.provider !== 'codex' && view.provider !== 'claude') return;
+    let active = true;
     const accountId = view.accountId;
     const endpoint = view.provider === 'claude' ? `/api/ai-accounts/${accountId}/claude-login` : `/api/ai-accounts/${accountId}/codex-login`;
     const t = setInterval(async () => {
       const l = await api<LoginState>(endpoint).catch(() => null);
-      if (!l) return;
+      if (!active || !l) return;
       if (l.state === 'done') {
         setLogin(l);
         await load();
+        if (!active) return;
         window.dispatchEvent(new Event(ACCOUNTS_EVENT));
         setView({ screen: 'list' });
       } else if (l.state === 'failed') {
@@ -122,7 +131,10 @@ export function AccountsPanel({
         setLogin((cur) => ({ ...cur, ...l }));
       }
     }, 2000);
-    return () => clearInterval(t);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
   }, [view, login.state, load]);
 
   const openConnect = async (provider: Provider, existing?: AccountView) => {
@@ -573,7 +585,6 @@ export function AccountsPanel({
   if (view.screen === 'manage') {
     const acct = accounts.find((a) => a.id === view.accountId);
     if (!acct) {
-      setView({ screen: 'list' });
       return null;
     }
     const ownerName = acct.memberId ? memberNames[acct.memberId] || 'Personal' : 'Team';

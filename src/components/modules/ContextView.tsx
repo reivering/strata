@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, X, MessageSquare, Download, Save } from 'lucide-react';
 import { ContextDoc, Member } from '../../types/strata';
 import { MentionInput } from '../MentionInput';
@@ -43,10 +43,14 @@ export const ContextView: React.FC<ContextViewProps> = ({
   useEffect(() => {
     if (selectedId && docs.some((r) => r.id === selectedId)) {
       setActiveId(selectedId);
-    } else if (!docs.some((r) => r.id === activeId)) {
+    }
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!docs.some((r) => r.id === activeId)) {
       setActiveId(docs[0]?.id || '');
     }
-  }, [selectedId, docs, activeId]);
+  }, [docs, activeId]);
 
   const filtered = docs
     .filter((r) => r.title.toLowerCase().includes(filterText.toLowerCase()))
@@ -64,16 +68,21 @@ export const ContextView: React.FC<ContextViewProps> = ({
   const active = docs.find((r) => r.id === activeId) || filtered[0];
   const pendingSuggestions = active ? active.suggestions.filter((s) => s.status === 'pending') : [];
 
+  const lastDocIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!active) {
+      lastDocIdRef.current = undefined;
       setDraftBlocks([]);
       setDirty(false);
       return;
     }
+    const switched = lastDocIdRef.current !== active.id;
+    lastDocIdRef.current = active.id;
+    if (!switched && dirty) return;
     setDraftBlocks(active.blocks.map((b) => ({ ...b })));
     setDirty(false);
     setSaveState('idle');
-  }, [active?.id, active?.blocks]);
+  }, [active?.id, active?.blocks, dirty]);
 
   const saveDraft = (blocksToSave = draftBlocks) => {
     if (!active) return;
@@ -169,7 +178,7 @@ export const ContextView: React.FC<ContextViewProps> = ({
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-5">
           {navOrder === 'Tree' ? (
-            (['Product Overview', 'Feature Context'] as const).map((sec) => {
+            Array.from(new Set(['Product Overview', 'Feature Context', ...filtered.map((r) => r.section)])).map((sec) => {
               const list = filtered.filter((r) => r.section === sec);
               if (list.length === 0) return null;
               return (

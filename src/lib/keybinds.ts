@@ -60,8 +60,8 @@ export function fitView(rects: { x: number; y: number; w: number; h: number }[],
   if (!rects.length) return { x: 0, y: 0, zoom: 1 };
   const left = Math.min(...rects.map((r) => r.x));
   const top = Math.min(...rects.map((r) => r.y));
-  const width = Math.max(...rects.map((r) => r.x + r.w)) - left;
-  const height = Math.max(...rects.map((r) => r.y + r.h)) - top;
+  const width = Math.max(1, Math.max(...rects.map((r) => r.x + r.w)) - left);
+  const height = Math.max(1, Math.max(...rects.map((r) => r.y + r.h)) - top);
   const zoom = clampZoom(Math.min(1, (w - 120) / width, (h - 200) / height));
   return { zoom, x: (w - width * zoom) / 2 - left * zoom, y: (h - height * zoom) / 2 - top * zoom };
 }

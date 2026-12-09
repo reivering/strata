@@ -243,7 +243,7 @@ export function JoinPage({ token, onDone }: { token: string; onDone: () => Promi
           <div>
             <h1 className="text-[20px] font-semibold text-primary">Connect your AI accounts (optional)</h1>
             <p className="text-[13px] text-secondary mt-1.5 leading-relaxed">
-              Welcome, {first}. You can sign in with your own ChatGPT, Claude, or Gemini account so your runs use your login (and switch between logins anytime on Canvas) — or skip and use the team’s shared AI.
+              Welcome, {first}. You can sign in with your own ChatGPT, Claude, or Gemini account so your runs use your login (and switch between logins anytime on Canvas), or skip and use the team’s shared AI.
             </p>
           </div>
           <div className="p-4 rounded-[12px] bg-surface border border-hairline max-h-[55vh] overflow-y-auto">
