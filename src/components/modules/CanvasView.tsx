@@ -391,6 +391,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onCursorMove,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
@@ -589,7 +590,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [zoom, setZoom] = useState(1);
   const [isPanning, setIsPanning] = useState(false);
 
-  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    shiftKey: boolean;
+    group: { id: string; x: number; y: number }[];
+    moved: boolean;
+  } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
   const selectedNode = nodes.find((n) => n.id === selectedId) || null;
@@ -658,6 +668,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   }, [expandedNode?.id, expandedNode?.kind, expandedNode?.assetUrl, expandedNode?.fileMeta?.format, expandedNode?.fileMeta?.excerpt]);
 
   useEffect(() => {
+    setSelectedId(null);
+    setSelectedIds([]);
+    setSelectedEdgeId(null);
+    setExpandedId(null);
+    setLinkingFromId(null);
+  }, [activeBoard.id]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (editingNodeId) cancelEditNode();
@@ -665,11 +683,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       else if (finalizeOpen && !finalizeBusy) setFinalizeOpen(false);
       else if (newBoardOpen) setNewBoardOpen(false);
       else if (addingCard) setAddingCard(false);
-      else if (selectedId) setSelectedId(null);
+      else if (selectedId || selectedIds.length) {
+        setSelectedId(null);
+        setSelectedIds([]);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editingNodeId, expandedId, finalizeOpen, finalizeBusy, newBoardOpen, addingCard, selectedId]);
+  }, [editingNodeId, expandedId, finalizeOpen, finalizeBusy, newBoardOpen, addingCard, selectedId, selectedIds.length]);
 
   const runFinalize = async (label: string, fn: () => Promise<void>) => {
     setFinalizeBusy(label);
@@ -737,9 +758,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       const cmd = figmaCommand(e);
       if (!cmd) return;
       const node = nodes.find((n) => n.id === selectedId);
+      const multi = selectedIds.length > 1 ? nodes.filter((n) => selectedIds.includes(n.id)) : node ? [node] : [];
       if (typeof cmd === 'object') {
-        if (!node) return;
-        onMoveNode(node.id, node.x + cmd.nudge[0], node.y + cmd.nudge[1]);
+        if (!multi.length) return;
+        for (const n of multi) onMoveNode(n.id, n.x + cmd.nudge[0], n.y + cmd.nudge[1]);
       } else if (cmd === 'undo') onUndo();
       else if (cmd === 'redo') onRedo();
       else if (cmd === 'move' || cmd === 'hand') setTool(cmd);
@@ -747,10 +769,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       else if (cmd === 'zoomOut') zoomTo(stepZoom(zoom, -1));
       else if (cmd === 'zoom100') zoomTo(1);
       else if (cmd === 'zoomFit') fit(nodes);
-      else if (cmd === 'zoomSelection') fit(node ? [node] : nodes);
+      else if (cmd === 'zoomSelection') fit(multi.length ? multi : nodes);
       else if (cmd === 'text') setAddingCard(true);
       else if (cmd === 'deselect') {
         setSelectedId(null);
+        setSelectedIds([]);
         setLinkingFromId(null);
         setTool('move');
       } else if (cmd === 'next' || cmd === 'previous') {
@@ -758,23 +781,39 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         const at = nodes.findIndex((n) => n.id === selectedId);
         const to = nodes[at < 0 ? 0 : (at + (cmd === 'next' ? 1 : nodes.length - 1)) % nodes.length];
         setSelectedId(to.id);
+        setSelectedIds([to.id]);
         fit([to]);
       } else if (cmd === 'paste') {
         const copied = clipboardRef.current;
         if (!copied) return;
         clipboardRef.current = { ...copied, x: copied.x + 24, y: copied.y + 24 };
-        setSelectedId(onCopyNode(copied, copied.x + 24, copied.y + 24));
+        const id = onCopyNode(copied, copied.x + 24, copied.y + 24);
+        setSelectedId(id);
+        setSelectedIds([id]);
       } else {
-        // The rest act on the selected card; leave the browser alone without one.
-        if (!node || (cmd === 'copy' && window.getSelection()?.toString())) return;
-        if (cmd === 'delete') deleteNode(node);
+        // The rest act on the selected card(s); leave the browser alone without one.
+        if (!multi.length || (cmd === 'copy' && window.getSelection()?.toString())) return;
+        if (cmd === 'delete') {
+          if (multi.length > 1) {
+            for (const n of multi) onDeleteNode(n.id);
+            setSelectedId(null);
+            setSelectedIds([]);
+          } else if (node) {
+            deleteNode(node);
+            setSelectedIds([]);
+          }
+        } else if (!node) return;
         else if (cmd === 'comment') document.querySelector<HTMLElement>('[aria-label="Reply to card"]')?.focus();
-        else if (cmd === 'duplicate') setSelectedId(onCopyNode(node, node.x + 24, node.y + 24));
-        else {
+        else if (cmd === 'duplicate') {
+          const id = onCopyNode(node, node.x + 24, node.y + 24);
+          setSelectedId(id);
+          setSelectedIds([id]);
+        } else {
           clipboardRef.current = node;
           if (cmd === 'cut') {
             onDeleteNode(node.id);
             setSelectedId(null);
+            setSelectedIds([]);
           }
         }
       }
@@ -783,11 +822,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpaceHeld(false);
     };
+    const onBlur = () => setSpaceHeld(false);
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   });
 
@@ -840,12 +882,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     if ((e.target as HTMLElement).closest('button, [data-selectable-text]')) return;
     e.stopPropagation();
 
+    const activeGroup = selectedIds.includes(node.id)
+      ? nodes.filter((n) => selectedIds.includes(n.id)).map((n) => ({ id: n.id, x: n.x, y: n.y }))
+      : [{ id: node.id, x: node.x, y: node.y }];
     dragRef.current = {
       id: node.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: node.x,
       origY: node.y,
+      shiftKey: e.shiftKey,
+      group: activeGroup,
       moved: false,
     };
   };
@@ -862,11 +909,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       if (!dragRef.current.moved) return;
       const dx = rawDx / zoom;
       const dy = rawDy / zoom;
-      onMoveNode(
-        dragRef.current.id,
-        Math.round(dragRef.current.origX + dx),
-        Math.round(dragRef.current.origY + dy)
-      );
+      for (const item of dragRef.current.group) {
+        onMoveNode(item.id, Math.round(item.x + dx), Math.round(item.y + dy));
+      }
       return;
     }
 
@@ -882,10 +927,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   const handlePointerUp = () => {
     if (dragRef.current && !dragRef.current.moved) {
-      setSelectedId(dragRef.current.id);
+      const clickedId = dragRef.current.id;
+      if (dragRef.current.shiftKey) {
+        setSelectedIds((prev) => {
+          const base = prev.length ? prev : selectedId ? [selectedId] : [];
+          const next = base.includes(clickedId) ? base.filter((id) => id !== clickedId) : [...base, clickedId];
+          setSelectedId(next[next.length - 1] ?? null);
+          return next;
+        });
+      } else {
+        setSelectedId(clickedId);
+        setSelectedIds([clickedId]);
+      }
     }
     if (panRef.current && !panRef.current.moved) {
       setSelectedId(null);
+      setSelectedIds([]);
       setSelectedEdgeId(null);
       setLinkingFromId(null);
     }
@@ -1235,7 +1292,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
         {/* Spatial Cards (Notes + Wireframes + Visuals + Generated Files) */}
         {nodes.map((node) => {
-          const isSelected = selectedId === node.id;
+          const isSelected = selectedId === node.id || selectedIds.includes(node.id);
           const authorLabel =
             node.authorId === 'agent'
               ? runners[node.generatedByModel || 'claude-opus']?.name || 'Agent'
@@ -1447,6 +1504,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             title="Zoom in"
           >
             +
+          </button>
+          <span className="w-px h-4 bg-[var(--border-hairline)] mx-0.5" />
+          <button
+            type="button"
+            onClick={() => fit(nodes)}
+            className="w-6 h-6 rounded-[5px] hover-surface hover:text-primary flex items-center justify-center cursor-pointer"
+            title="Fit all (Shift+1)"
+            aria-label="Fit all cards in view"
+          >
+            <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
 

@@ -69,6 +69,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [layout, setLayout] = useState<'list' | 'grid'>('list');
   const [selectedFileId, setSelectedFileId] = useState<string | null>(selectedId ?? null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     if (!selectedId) return;
@@ -119,15 +120,26 @@ export const FilesView: React.FC<FilesViewProps> = ({
     setMirrorFolderName(project.cloudMirror.folderName || project.name);
   }, [project.id, project.cloudMirror.provider, project.cloudMirror.folderUrl, project.cloudMirror.folderName, project.name]);
 
+  const q = searchQuery.trim().toLowerCase();
   const visibleItems = files
-    .filter((f) => f.parentId === currentFolderId)
+    .filter((f) => (q ? f.name.toLowerCase().includes(q) : f.parentId === currentFolderId))
     .sort((a, b) => {
       if (a.kind === 'folder' && b.kind !== 'folder') return -1;
       if (a.kind !== 'folder' && b.kind === 'folder') return 1;
       return a.name.localeCompare(b.name);
     });
 
-  const currentFolder = files.find((f) => f.id === currentFolderId) || null;
+  const breadcrumbs: DriveFileItem[] = [];
+  {
+    const visited = new Set<string>();
+    let cur = files.find((f) => f.id === currentFolderId) || null;
+    while (cur && !visited.has(cur.id)) {
+      visited.add(cur.id);
+      breadcrumbs.unshift(cur);
+      cur = cur.parentId ? files.find((f) => f.id === cur!.parentId) || null : null;
+    }
+  }
+  const currentFolder = breadcrumbs[breadcrumbs.length - 1] || null;
   const selectedFile = files.find((f) => f.id === selectedFileId) || null;
 
   const fileIcon = (kind: DriveFileItem['kind']) => {
@@ -227,16 +239,48 @@ export const FilesView: React.FC<FilesViewProps> = ({
           >
             {project.cloudMirror.folderName || project.name}
           </button>
-          {currentFolder && (
-            <>
-              <ChevronRight className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
-              <span className="text-primary font-medium truncate">{currentFolder.name}</span>
-            </>
-          )}
+          {breadcrumbs.map((folder, idx) => {
+            const isLast = idx === breadcrumbs.length - 1;
+            return (
+              <React.Fragment key={folder.id}>
+                <ChevronRight className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
+                {isLast ? (
+                  <span className="text-primary font-medium truncate">{folder.name}</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentFolderId(folder.id);
+                      setSelectedFileId(null);
+                    }}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.stopPropagation();
+                      if (draggedItemId && draggedItemId !== folder.id) {
+                        onMoveFileToFolder(draggedItemId, folder.id);
+                        setDraggedItemId(null);
+                      }
+                    }}
+                    className="text-muted hover:text-primary transition-colors cursor-pointer truncate"
+                  >
+                    {folder.name}
+                  </button>
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
 
         {/* Actions */}
         <div className="flex items-center gap-2 shrink-0">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter files..."
+            aria-label="Filter files"
+            className="h-8 w-[160px] px-2.5 rounded-[7px] bg-surface border border-hairline text-[12px] text-primary placeholder:text-muted outline-none focus:border-strong"
+          />
           <div className="flex items-center bg-subtle p-0.5 rounded-[7px]">
             <button
               onClick={() => setLayout('list')}
@@ -363,6 +407,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                         key={item.id}
                         draggable
                         onDragStart={() => setDraggedItemId(item.id)}
+                        onDragEnd={() => setDraggedItemId(null)}
                         onDragOver={(e) => {
                           if (item.kind === 'folder') e.preventDefault();
                         }}

@@ -19,7 +19,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 - **Prompt bar.** Choose Chat (default), Note, Wireframe, Visual or File. Chat answers in Room chat with project context; the others create cards. Voice input uses the browser's speech recognition where available.
 - **Room chat.** Team chat beside the canvas. `@ai` pulls in the model and follows the prompt bar choice. Deleting a message for everyone is in progress.
 - **Presence.** Everyone on the same server sees each other's cursors and edits live over WebSockets.
-- **Keyboard and mouse (Figma style).** V move, H or hold Space to pan, middle-drag pans, scroll pans, Ctrl/Cmd+scroll zooms at the pointer, +/- zoom, Shift+0 (100%), Shift+1 (fit), Shift+2 (selection), arrows nudge (Shift for 10), Ctrl/Cmd+C/X/V/D, Delete, Esc, N and Shift+N to move between cards, T new note, C comment, Ctrl/Cmd+/ search. Keys are ignored while typing or in a dialog. Zoom steps: 10, 25, 50, 100, 200, 400%.
+- **Keyboard and mouse (Figma style).** V move, H or hold Space to pan, middle-drag pans, scroll pans, Ctrl/Cmd+scroll zooms at the pointer, +/- zoom, Shift+0 (100%), Shift+1 (fit, also available as a Fit button in the zoom bar), Shift+2 (selection), Shift+click multi-select (drag, nudge or delete multiple cards together), arrows nudge (Shift for 10), Ctrl/Cmd+C/X/V/D, Delete, Esc, N and Shift+N to move between cards, T new note, C comment, Ctrl/Cmd+/ search. Keys are ignored while typing or in a dialog. Zoom steps: 10, 25, 50, 100, 200, 400%.
 - **Undo and redo.** Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y undo your own edits: move, nudge, add, duplicate, paste, cut, delete, clear, link. One drag is one step. Undo restores only the fields you changed, so a teammate's later edits survive. History is per canvas and per browser tab. Votes, comments and AI cards are not undoable.
 - **Finalize design.** Three steps run by a frontier model that reads every card, file and room message: (1) clarifying questions, (2) a plain-English brief to confirm, (3) generation of Context docs, a Floorplan blueprint and milestone tasks. On a feature canvas it appends a Feature Context doc and new tasks without overwriting shipped work. Endpoints: `/finalize/clarify`, `/finalize/brief`, `/finalize/forge`.
 
@@ -29,7 +29,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 - **Dispatch as task.** A task runs in its own git worktree and branch (`server/runners/worktrees.ts`), so agents never collide. Progress streams onto the task card.
 - **Inline questions.** When an agent needs a decision it asks with clickable options. Your answer is written back into Context so every other agent sees it, and the task unblocks.
 - **Handoff.** If a model nears its limit, **Continue with** moves the thread and branch to another model with context kept.
-- **Surfaces panel.** A right-hand panel beside a thread with Browser (the task preview or any address), Terminal (one command at a time in the worktree, owner only), Files (browse and read the worktree), Diff, Pull request (state, checks, approvals, or open one) and Linked items. Its git bar shows the branch, PR and changes, with Pull and Push.
+- **Surfaces panel.** A right-hand panel beside a thread with Browser (the task preview or any address), Terminal (live streaming interactive shell over WebSocket in the worktree with Ctrl+C and command-runner fallback, owner only), Files (browse and read the worktree), Diff, Pull request (state, checks, approvals, or open one) and Linked items. Its git bar shows the branch, PR and changes, with Pull and Push.
 - **Ask agent drawer.** A slide-over to ask about the current file, node or task from any module.
 
 ## Context
@@ -46,13 +46,13 @@ Live, shared infinite dot-grid board per project. A project can have several can
 
 ## Tasks
 
-- **Board (default).** Kanban columns Backlog, Ready, In progress, In review, Done, with drag and drop and milestone filter. Also Table and Roadmap views.
-- **Task detail.** Due date, assignee, checklist with progress bar on the card (agents can tick completed items during runs via `update_task`), threaded comments, linked Context and Blueprints.
+- **Board (default).** Kanban columns Backlog, Ready, In progress, In review, Done, with drag and drop, milestone and assignee filters, and text search. Also Table and Roadmap views.
+- **Task detail.** Inline-editable title and description, due date, assignee, checklist with progress bar on the card (agents can tick completed items during runs via `update_task`), threaded comments, linked Context and Blueprints.
 - **Agent work.** Dispatch to a model, see pull request and CI status on the card, merge from the card when checks pass (GitHub via `GITHUB_TOKEN`, OAuth app or `gh` CLI).
 
 ## Files
 
-- Drag-and-drop explorer with List and Grid views, folders, moves, uploads, previews and **Ask agent about this file**. Files are served with safe content types, `nosniff` and a sandbox CSP.
+- Drag-and-drop explorer with List and Grid views, full nested folder breadcrumbs, filename search, folders, moves, uploads, previews and **Ask agent about this file**. Files are served with safe content types, `nosniff` and a sandbox CSP.
 - **Two-way mirror.** **Link a cloud folder** picks a Google Drive for desktop or OneDrive folder found on the computer, with no sign-in. Or paste a Google Drive or SharePoint link with your own OAuth app (Drive API v3 changes, Microsoft Graph delta).
 
 ## Feedback

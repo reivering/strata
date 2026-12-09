@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from '../server/crypto';
 import { insideWorktree } from '../server/routes/surfaces';
 import { executeStrataActions } from '../server/actions';
 import { sanitizePlan } from '../server/canvas/finalize';
@@ -116,5 +117,72 @@ describe('surfaces & security regressions', () => {
     expect(Number.isFinite(view.zoom)).toBe(true);
     expect(Number.isFinite(view.x)).toBe(true);
     expect(Number.isFinite(view.y)).toBe(true);
+  });
+
+  it('encrypts secrets at rest with AES-256-GCM and keeps legacy plaintext readable', async () => {
+    const { ctx, dir } = await makeApp();
+    const enc = encryptSecret('sk-test-secret-1234', dir);
+    expect(isEncryptedSecret(enc)).toBe(true);
+    expect(enc).not.toContain('sk-test-secret-1234');
+    expect(decryptSecret(enc, dir)).toBe('sk-test-secret-1234');
+    expect(decryptSecret('legacy-plain-token', dir)).toBe('legacy-plain-token');
+
+    // Stored AI account secret must be encrypted in SQLite settings, yet decrypted when read via AccountPool
+    const added = await ctx.accounts.add({ provider: 'claude', kind: 'api-key', label: 'Test', secret: 'sk-ant-real-key-9999' });
+    const rawSettings = await ctx.store.getSetting<{ id: string; secret?: string }[]>('aiAccounts');
+    const rawRow = rawSettings?.find((a) => a.id === added.id);
+    expect(isEncryptedSecret(rawRow?.secret)).toBe(true);
+    expect(rawRow?.secret).not.toContain('sk-ant-real-key-9999');
+    const loaded = await ctx.accounts.get(added.id);
+    expect(loaded?.secret).toBe('sk-ant-real-key-9999');
+  });
+
+  it('prevents concurrent reuse of a single-use invite token', async () => {
+    const { ctx } = await makeApp();
+    const owner = await ctx.access.claim({ name: 'Owner', email: 'owner@example.com', password: 'password123' }, true);
+    const inv = await ctx.access.createInvite(owner.id, 'member');
+    const results = await Promise.allSettled([
+      ctx.access.acceptInvite(inv.token, { name: 'Alice', email: 'alice@example.com', password: 'password123' }),
+      ctx.access.acceptInvite(inv.token, { name: 'Bob', email: 'bob@example.com', password: 'password123' }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+  });
+
+  it('enforces team-mode owner gates on custom preview commands, local imports, MCP servers, and preview proxy auth', async () => {
+    const { app, ctx } = await makeApp();
+    const owner = await ctx.access.claim({ name: 'Owner', email: 'owner@example.com', password: 'password123' }, true);
+    await ctx.access.setMode('team');
+    const inv = await ctx.access.createInvite(owner.id, 'member');
+    const member = await ctx.access.acceptInvite(inv.token, { name: 'Member', email: 'member@example.com', password: 'password123' });
+    const memberSession = await ctx.access.startSession(member.id);
+    const memberCookie = `strata_session=${memberSession.token}`;
+    const project = (await ctx.store.all('projects'))[0];
+
+    const unauthPreview = await app.request('/preview/main:test/');
+    expect(unauthPreview.status).toBe(401);
+
+    const badPreviewCmd = await app.request(`/api/projects/${project.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: memberCookie },
+      body: JSON.stringify({ previewCommand: 'echo pwned' }),
+    });
+    expect(badPreviewCmd.status).toBe(403);
+
+    const badLocalImport = await app.request('/api/projects/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: memberCookie },
+      body: JSON.stringify({ source: '/tmp' }),
+    });
+    expect(badLocalImport.status).toBe(403);
+
+    const badMcp = await app.request('/api/connectors/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: memberCookie },
+      body: JSON.stringify({ url: 'https://example.com/mcp' }),
+    });
+    expect(badMcp.status).toBe(403);
   });
 });

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Change, ConnectorItem } from '../../src/types/strata';
 import { INITIAL_CONNECTORS } from '../../src/data/mockData';
 import { commit, type AppContext } from '../context';
-import { requireOwner } from '../access/routes';
 import { del, upsert } from '../db/store';
 import { requireOwner } from '../access/routes';
 import { COMPOSIO_APPS, ComposioBridge } from '../integrations/composio';

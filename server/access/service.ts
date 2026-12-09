@@ -255,7 +255,7 @@ export class AccessService {
     const email = (input.email ?? '').trim().toLowerCase();
     const password = input.password ?? '';
     if (!name || name.length > 80) throw new AccessError('Enter your name');
-    if (!EMAIL_RE.test(email)) throw new AccessError('Enter a valid email address');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AccessError('Enter a valid email address');
     if (password.length < 8) throw new AccessError('Use a password of at least 8 characters');
     const [existing] = await this.store.db.select({ id: users.id }).from(users).where(eq(users.email, email));
     if (existing) throw new AccessError('An account with that email already exists', 409);
