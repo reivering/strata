@@ -106,7 +106,7 @@ export function workspaceRoutes(ctx: AppContext) {
     const parsed = entitySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success || parsed.data.id !== c.req.param('id')) return c.json({ error: 'Invalid entity' }, 400);
     if (name === 'tasks') {
-      const claim = await claimTaskIdForPut(ctx, parsed.data.id, c.req.header('x-strata-create') === '1');
+      const claim = await claimTaskIdForPut(ctx, parsed.data.id, c.req.header('x-strata-create') === '1', parsed.data.projectId);
       if (!claim.ok) return c.json({ error: claim.error }, 409);
     }
     const changes = await commit(ctx, [upsert(name, parsed.data)], c.req.header('x-strata-client'));

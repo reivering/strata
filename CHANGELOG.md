@@ -6,9 +6,17 @@ Sources: this branch (`fix/model-menu`, pushed to `github.com/reivering/strata`)
 
 ## Planned
 
-- Room chat: delete a message for everyone, with a confirmation dialog. In progress, uncommitted on `fix/model-menu`.
-- Merge or rebase this branch onto upstream `main` to pick up the 29 upstream commits listed under "Upstream main only" below.
 - Undo for votes, comments and AI-generated cards (currently not undoable; see 2026-12-05 undo entry).
+- Desktop app (Tauri) that asks for a self-hosted server URL, then signs in to that server.
+- Describe the upstream features in `FEATURES.md`.
+
+## 2026-12-09
+
+- Branch moved onto `fork/fix/model-menu`, which already holds upstream `main` and every earlier commit of this branch. Old local history kept on `backup/model-menu-local`.
+- Room chat: delete a message for everyone, with a confirmation dialog. The delete is saved on the server and reaches every client.
+- Tasks: a save can no longer overwrite a task that belongs to another project when two clients pick the same new task ID (409 instead).
+- Tasks created together, for example by Finalize, keep their order on the board. Row sort order is now strictly increasing instead of wrapping after 10 writes in one millisecond.
+- Tests: quote git `--format` arguments so the suite runs on Linux and macOS, not only Windows.
 
 ## Unreleased: this branch only (fork, 2026-12-05)
 

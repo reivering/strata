@@ -332,8 +332,9 @@ export const isCollection = (name: string): name is CollectionName => name in DE
 /** Fields that live only on the server and are never sent to browsers. */
 const SERVER_ONLY: Partial<Record<CollectionName, string[]>> = { threads: ['worktreePath'] };
 
-let orderCounter = 0;
-const nextOrder = () => Date.now() * 10 + (orderCounter++ % 10);
+// Strictly increasing: a wrapping per-ms counter reordered rows written in the same millisecond.
+let lastOrder = 0;
+const nextOrder = () => (lastOrder = Math.max(lastOrder + 1, Date.now() * 10));
 
 export class Store {
   constructor(readonly db: Db) {}

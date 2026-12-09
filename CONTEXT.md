@@ -70,10 +70,11 @@ All configuration is optional; see `.env.example` and the README configuration t
 
 - **Upstream:** `origin` = `github.com/vapourdeus/strata`, `main`.
 - **Fork:** `fork` = `github.com/reivering/strata`. Work happens on feature branches (`feat/*`, `fix/*`) pushed to the fork.
-- This branch and upstream `main` split after commit `438418d` (2026-12-05). Upstream has 29 commits this branch does not have; this branch has 19 commits upstream does not have as-is (some were folded into upstream's `bec55ce`). See `CHANGELOG.md`.
+- On 2026-12-09 this branch was moved onto `fork/fix/model-menu` (`8b54216`), which already contains upstream `main` and every earlier commit of this branch. The old local history is kept on branch `backup/model-menu-local`.
 
 ## Current state
 
 - Phase 0, Phase 1 (milestones 1 to 6) and Phase 2 (launch film) are done.
-- Work in progress on `fix/model-menu` (uncommitted): delete a Room chat message for everyone, with confirmation (`src/components/modules/CanvasView.tsx`, `src/App.tsx`).
-- Open item: bring this branch up to date with upstream `main` (see "Planned" in `CHANGELOG.md`).
+- Up to date with upstream `main`. Typecheck clean, 148 of 148 tests pass.
+- Next: find and fix bugs found by using the app; then a desktop app (Tauri) that asks for a self-hosted server URL and signs in, like Jellyfin.
+- `FEATURES.md` does not yet describe the features that came in from upstream (listed in `CHANGELOG.md`).
