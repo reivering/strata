@@ -109,7 +109,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
           <div>
             <h2 className="text-[17px] font-medium text-primary">Connectors</h2>
             <p className="text-[13px] text-secondary mt-1">
-              Native built-in adapters for GitHub, Google Drive and SharePoint, open MCP servers for anything else, plus an optional Composio bridge.
+              Connect open MCP servers or an optional Composio bridge for third-party SaaS apps.
             </p>
           </div>
           <button type="button" aria-label="Close connectors modal" onClick={onClose} className="text-muted hover:text-primary cursor-pointer">
@@ -118,7 +118,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
         </div>
 
         <div className="divide-y divide-hairline rounded-[12px] bg-surface border border-hairline overflow-hidden">
-          {connectors.map((c) => {
+          {connectors.filter((c) => c.id !== 'conn-github' && c.id !== 'conn-gdrive' && c.id !== 'conn-sharepoint' && c.kind !== 'native').map((c) => {
             const connected = c.status === 'connected';
             const composio = c.kind === 'composio';
             // A key from .env is managed on the server, not here.
