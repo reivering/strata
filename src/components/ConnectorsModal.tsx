@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { X, Check, Plug, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { X, Check, Plug, Plus, RotateCcw, Trash2, ExternalLink, Copy } from 'lucide-react';
 import { confirmDialog } from '../lib/confirm';
 import { ConnectorItem } from '../types/strata';
 import { api, post } from '../lib/api';
@@ -38,6 +38,8 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   const [apps, setApps] = useState<ComposioApp[]>([]);
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
+  const [pendingSignIn, setPendingSignIn] = useState<{ slug: string; name: string; url: string } | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const composioOn = connectors.some((c) => c.kind === 'composio' && c.status === 'connected');
 
   const loadApps = useCallback(() => {
@@ -45,13 +47,17 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
       .then((r) => {
         setApps(r.apps);
         setAppsError(r.error ?? null);
+        setPendingSignIn((cur) => (cur && r.apps.some((a) => a.slug === cur.slug && a.status === 'connected') ? null : cur));
       })
       .catch((e: Error) => setAppsError(e.message));
   }, []);
 
   // Load the apps when Composio is on, and again when you come back from a sign-in tab.
   useEffect(() => {
-    if (!open || !composioOn) return;
+    if (!open || !composioOn) {
+      setPendingSignIn(null);
+      return;
+    }
     loadApps();
     window.addEventListener('focus', loadApps);
     return () => window.removeEventListener('focus', loadApps);
@@ -60,16 +66,30 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   const appAction = async (app: ComposioApp) => {
     setAppBusy(app.slug);
     setAppsError(null);
+    let popup: Window | null = null;
     try {
       if (app.status === 'connected') {
         if (!(await confirmDialog(`Disconnect ${app.name} from Composio?`, 'Disconnect'))) return;
         await api(`/api/connectors/composio/apps/${app.slug}`, { method: 'DELETE' });
+        setPendingSignIn((cur) => (cur?.slug === app.slug ? null : cur));
       } else {
+        // Open synchronously on the click gesture so web browsers do not block the sign-in tab.
+        popup = window.open('', '_blank');
         const { url } = await post<{ url: string }>(`/api/connectors/composio/apps/${app.slug}/connect`);
-        window.open(url, '_blank', 'noopener');
+        if (!url) throw new Error('Composio did not return a sign-in link');
+        setPendingSignIn({ slug: app.slug, name: app.name, url });
+        setCopiedLink(false);
+        if (popup && !popup.closed) {
+          popup.opener = null;
+          popup.location.replace(url);
+        } else {
+          // Desktop webviews (e.g. Tauri) ignore blank popups and intercept http(s) new-window requests.
+          window.open(url, '_blank', 'noopener');
+        }
       }
       loadApps();
     } catch (e) {
+      if (popup && !popup.closed) popup.close();
       setAppsError((e as Error).message);
     } finally {
       setAppBusy(null);
@@ -256,6 +276,43 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+            {pendingSignIn && (
+              <div className="p-3 rounded-[8px] bg-canvas border border-strong space-y-2">
+                <div className="text-[12px] text-primary">
+                  Finish signing in to <span className="font-medium">{pendingSignIn.name}</span>. If the sign-in page did not open automatically:
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={pendingSignIn.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-7 px-2.5 rounded-[6px] btn-primary text-[11.5px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                    <span>Open sign-in page</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.location.href = pendingSignIn.url;
+                    }}
+                    className="h-7 px-2.5 rounded-[6px] bg-subtle text-primary border border-hairline hover:border-strong text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Open here</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pendingSignIn.url).then(() => setCopiedLink(true));
+                    }}
+                    className="h-7 px-2.5 rounded-[6px] bg-subtle text-primary border border-hairline hover:border-strong text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedLink ? <Check className="w-3 h-3" strokeWidth={1.5} /> : <Copy className="w-3 h-3" strokeWidth={1.5} />}
+                    <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
+                  </button>
+                </div>
               </div>
             )}
             {apps.length === 0 && !appsError && <p className="text-[12px] text-muted">Loading apps</p>}

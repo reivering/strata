@@ -90,11 +90,16 @@ export class ComposioBridge {
 
   /** A Composio-hosted sign-in page for the app; the connection appears once the user finishes. */
   async connectLink(slug: string, callbackUrl: string): Promise<{ url: string; accountId: string }> {
-    const link = await this.call<{ redirect_url: string; connected_account_id: string }>('/connected_accounts/link', {
-      method: 'POST',
-      body: JSON.stringify({ auth_config_id: await this.authConfig(slug), user_id: COMPOSIO_USER, callback_url: callbackUrl }),
-    });
-    return { url: link.redirect_url, accountId: link.connected_account_id };
+    const link = await this.call<{ redirect_url?: string; redirectUrl?: string; connected_account_id?: string; connectedAccountId?: string }>(
+      '/connected_accounts/link',
+      {
+        method: 'POST',
+        body: JSON.stringify({ auth_config_id: await this.authConfig(slug), user_id: COMPOSIO_USER, callback_url: callbackUrl }),
+      }
+    );
+    const url = link.redirect_url ?? link.redirectUrl;
+    if (!url) throw new Error('Composio did not return a sign-in URL');
+    return { url, accountId: link.connected_account_id ?? link.connectedAccountId ?? '' };
   }
 
   async disconnect(accountId: string): Promise<void> {
