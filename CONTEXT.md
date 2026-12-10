@@ -80,5 +80,6 @@ All configuration is optional; see `.env.example` and the README configuration t
 - Desktop app (`desktop/`, Tauri) built: a connect screen for a self-hosted server URL, then the server's own sign-in, like Jellyfin. It is a thin shell; the server stays TypeScript. Built and launched on Linux only; Windows and macOS builds are untested.
 - Open sign-up added as an owner switch (off by default); invites still work as before. 150 of 150 tests pass.
 - 2026-12-10: checked against upstream `main` (nothing behind) and the open part PRs #11, #13, #15, #16 and #17. PR #12 holds newer versions of all of them; the weight 500 headings from #11 had partly regressed and are restored. 203 of 203 tests pass.
+- 2026-12-10: projects can be deleted (issue #19) on branch `fix/delete-project`, stacked on PR #12. 207 of 207 tests pass.
 - Next: find and fix more bugs by using the app.
 - `FEATURES.md` does not yet describe the features that came in from upstream (listed in `CHANGELOG.md`).

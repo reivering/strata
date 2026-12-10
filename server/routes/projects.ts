@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { CanvasBoard, Change, HumanChannel, Project, TaskItem } from '../../src/types/strata';
@@ -7,7 +10,10 @@ import { actorId, ownerMemberId } from '../inbox';
 import { planImpact } from '../../src/lib/plan';
 import { background, commit, type AppContext } from '../context';
 import { requireOwner } from '../access/routes';
-import { upsert } from '../db/store';
+import { COLLECTIONS, upsert } from '../db/store';
+import { apiKeys } from '../db/schema';
+import { abortProjectRuns } from '../agents/projectRuns';
+import { listSchedules, saveSchedules } from '../agents/scheduler';
 import { compilePlan } from '../floorplan/compiler';
 import { ensureProjectRepoSaved, githubForProject } from '../integrations/repoFlow';
 import {
@@ -18,6 +24,8 @@ import {
   linkExistingRemote,
   listProjectEnvFiles,
   localRepoHasWork,
+  projectEnvDir,
+  projectRepoDir,
   pushBranch,
   saveProjectEnvFile,
 } from '../runners/worktrees';
@@ -442,5 +450,99 @@ export function projectRoutes(ctx: AppContext) {
     return c.json({ changes, removed: { tasks: p.tasks.length, contextDocs: p.contextDocs.length, blueprints: p.blueprints.length } });
   });
 
+  /** What deleting a project removes, for the confirm step. */
+  app.get('/projects/:projectId/delete', async (c) => {
+    const projectId = c.req.param('projectId');
+    const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const owned = await projectEntities(ctx, projectId);
+    const count = (name: string) => owned.filter((x) => x.collection === name).length;
+    return c.json({
+      boards: count('boards'),
+      tasks: count('tasks'),
+      threads: count('threads'),
+      files: count('files'),
+      contextDocs: count('contextDocs'),
+      blueprints: count('blueprints'),
+      previews: ctx.previews?.list(projectId).filter((p) => p.state === 'running' || p.state === 'starting').length ?? 0,
+      lastProject: (await ctx.store.all('projects')).length <= 1,
+    });
+  });
+
+  /** Delete a project with everything that belongs to it: rows, repo, worktrees and files under the data dir, runs, Previews and schedules. */
+  app.delete('/projects/:projectId', async (c) => {
+    if (!requireOwner(c)) return c.json({ error: 'Only the workspace owner can delete a project' }, 403);
+    const projectId = c.req.param('projectId');
+    const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
+    if (body.confirm !== true) return c.json({ error: 'Confirm to delete the project' }, 400);
+    const project = (await ctx.store.get('projects', projectId)) as Project | undefined;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+
+    // Stop anything still writing into the project before its rows go.
+    const stoppedRuns = abortProjectRuns(projectId);
+    const previews = ctx.previews?.list(projectId) ?? [];
+    await Promise.all(previews.map((p) => ctx.previews!.stopByTarget(p.targetId).catch(() => undefined)));
+    const schedules = await listSchedules(ctx);
+    if (schedules.some((s) => s.projectId === projectId)) await saveSchedules(ctx, schedules.filter((s) => s.projectId !== projectId));
+
+    const owned = await projectEntities(ctx, projectId);
+    const changes = await commit(
+      ctx,
+      [...owned.map((x) => del(x.collection, x.id)), del('projects', projectId)],
+      c.req.header('x-strata-client')
+    );
+    await ctx.store.db.delete(apiKeys).where(eq(apiKeys.projectId, projectId));
+
+    const others = ((await ctx.store.all('projects')) as Project[]).filter((p) => p.id !== projectId);
+    const removedDirs = removeProjectDirs(ctx.config.dataDir, project, others);
+    return c.json({ changes, removed: { entities: owned.length, previews: previews.length, runs: stoppedRuns, dirs: removedDirs.length } });
+  });
+
   return app;
+}
+
+/** Every row in a project-scoped collection that belongs to the project. */
+async function projectEntities(ctx: AppContext, projectId: string): Promise<{ collection: (typeof COLLECTIONS)[number]; id: string }[]> {
+  const out: { collection: (typeof COLLECTIONS)[number]; id: string }[] = [];
+  for (const name of COLLECTIONS) {
+    if (name === 'projects') continue;
+    const rows = (await ctx.store.allInternal(name)) as { id: string; projectId?: string }[];
+    for (const r of rows) if (r.projectId === projectId) out.push({ collection: name, id: r.id });
+  }
+  return out;
+}
+
+/** True when `child` sits strictly inside `parent`. */
+const inside = (parent: string, child: string) => {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/**
+ * Remove the project's folders under the data dir. A repo is removed only when it lives under `<dataDir>/repos`
+ * and no other project uses it; a folder the user linked from elsewhere on disk is never touched.
+ */
+export function removeProjectDirs(dataDir: string, project: Project, others: Project[]): string[] {
+  const dirs = [
+    projectRepoDir(dataDir, project.id),
+    projectEnvDir(dataDir, project.id),
+    path.join(dataDir, 'worktrees', project.id),
+    path.join(dataDir, 'files', project.id),
+    path.join(dataDir, 'assets', project.id),
+  ];
+  const repos = path.join(dataDir, 'repos');
+  if (project.repoPath && inside(repos, project.repoPath) && !others.some((p) => p.repoPath && path.resolve(p.repoPath) === path.resolve(project.repoPath!))) {
+    dirs.push(project.repoPath);
+  }
+  const slug = project.floorplanSlug;
+  if (slug && /^[a-z0-9._-]+$/i.test(slug) && !others.some((p) => p.floorplanSlug === slug)) {
+    dirs.push(path.join(dataDir, 'floorplans', slug), path.join(dataDir, 'floorplan-work', slug));
+  }
+  const removed: string[] = [];
+  for (const dir of new Set(dirs.map((d) => path.resolve(d)))) {
+    if (!inside(dataDir, dir) || !fs.existsSync(dir)) continue;
+    fs.rmSync(dir, { recursive: true, force: true });
+    removed.push(dir);
+  }
+  return removed;
 }

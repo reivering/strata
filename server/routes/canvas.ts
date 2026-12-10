@@ -1,3 +1,4 @@
+import { trackProjectRun } from '../agents/projectRuns';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
@@ -115,6 +116,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
 
   const controller = new AbortController();
   activeRuns.set(node.id, controller);
+  const untrackNode = trackProjectRun(node.projectId, controller);
   background(ctx, 'Canvas generation', async () => {
     let done: CanvasNode;
     try {
@@ -147,6 +149,7 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
       done = { ...node, status: 'error', note: `Generation failed: ${(e as Error).message.slice(0, 160)}` };
     } finally {
       activeRuns.delete(node.id);
+      untrackNode();
     }
     if (controller.signal.aborted) return;
     // Keep any moves or comments teammates made while the card was generating.
@@ -202,6 +205,7 @@ export async function replyInRoom(
   const changes = await commit(ctx, [upsert('roomMessages', pending)], origin);
   const controller = new AbortController();
   activeRuns.set(pending.id, controller);
+  const untrackReply = trackProjectRun(pending.projectId, controller);
   background(ctx, 'Room chat reply', async () => {
     let done: CanvasRoomMessage;
     try {
@@ -283,6 +287,7 @@ ${history.map((m) => `${m.senderName}${m.replyTo ? ` (replying to ${m.replyTo.se
       done = { ...pending, status: 'error', text: `Could not answer: ${(e as Error).message.slice(0, 200)}` };
     } finally {
       activeRuns.delete(pending.id);
+      untrackReply();
     }
     if (controller.signal.aborted) return;
     await commit(ctx, [upsert('roomMessages', done)]);

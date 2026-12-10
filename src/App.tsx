@@ -39,6 +39,7 @@ import { inboxApi, outcomeText } from './lib/inbox';
 import { Guide } from './components/guide/Guide';
 import { boardState, impactLine } from './lib/plan';
 import { ResetPlanModal } from './components/canvas/ResetPlanModal';
+import { DeleteProjectModal } from './components/DeleteProjectModal';
 import { Welcome } from './components/access/Welcome';
 import { EmptyWorkspace } from './components/EmptyWorkspace';
 import { accessApi, type AccessSession } from './lib/access';
@@ -112,6 +113,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
   /** The sidebar is a drawer on narrow screens. */
   const [navOpen, setNavOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   // Signing in (or creating the owner account) makes that account the current member.
   useEffect(() => {
     if (signedIn) setCurrentUserId(signedIn.memberId);
@@ -1376,6 +1378,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
           setTimeout(() => window.dispatchEvent(new Event(NEW_CANVAS_EVENT)), 0);
         }}
         onResetPlan={() => setResetOpen(true)}
+        onDeleteProject={live && (!session?.user || session.user.role === 'owner') ? () => setDeleteOpen(true) : undefined}
         members={members}
         currentUser={currentUser}
         onSwitchUser={signedIn ? undefined : setCurrentUserId}
@@ -1704,6 +1707,20 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
             ws.apply(res.changes);
             setActiveModule('canvas');
             showNotice(`Removed ${res.removed.tasks} tasks. Finalize a canvas to plan the project again.`);
+          }}
+        />
+      )}
+
+      {deleteOpen && activeProject && (
+        <DeleteProjectModal
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          onClose={() => setDeleteOpen(false)}
+          onDelete={async () => {
+            const name = activeProject.name;
+            const res = await api<WithChanges>(`/api/projects/${activeProject.id}`, { method: 'DELETE', json: { confirm: true } });
+            ws.apply(res.changes);
+            showNotice(`Deleted ${name}`);
           }}
         />
       )}

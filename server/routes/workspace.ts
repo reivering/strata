@@ -176,6 +176,8 @@ export function workspaceRoutes(ctx: AppContext) {
   app.delete('/collections/:collection/:id', async (c) => {
     const name = c.req.param('collection');
     if (!isCollection(name)) return c.json({ error: 'Unknown collection' }, 404);
+    // A bare row delete would leave the project's canvases, tasks, repo and files behind.
+    if (name === 'projects') return c.json({ error: 'Delete a project with DELETE /api/projects/:projectId' }, 400);
     const changes = await commit(ctx, [del(name, c.req.param('id'))], c.req.header('x-strata-client'));
     return c.json({ changes });
   });

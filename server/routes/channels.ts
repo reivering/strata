@@ -1,4 +1,5 @@
 /* Humans tab: topic-based team dev chats where teammates collaborate, summon AIs, and dispatch decisions. */
+import { trackProjectRun } from '../agents/projectRuns';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AgentModelId, AgentThread, ContextDoc, HumanChannel, HumanMessage, Project, ReasoningEffort, TaskItem } from '../../src/types/strata';
@@ -221,6 +222,7 @@ export function channelRoutes(ctx: AppContext) {
       const reasoning = body.data.reasoning as ReasoningEffort | undefined;
       const controller = new AbortController();
       activeChannelRuns.set(msgId, controller);
+      const untrack = trackProjectRun(updatedChannel.projectId, controller);
       background(ctx, 'Humans AI opinion', async () => {
         const transcript = channelTranscript(updatedChannel);
         let text = '';
@@ -281,6 +283,7 @@ export function channelRoutes(ctx: AppContext) {
           });
         } finally {
           activeChannelRuns.delete(msgId);
+          untrack();
         }
       });
     }

@@ -1,3 +1,4 @@
+import { trackProjectRun } from '../agents/projectRuns';
 import fs from 'node:fs';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -142,6 +143,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     let pending: Promise<unknown> = Promise.resolve();
     const controller = new AbortController();
     activeThreadRuns.set(opts.messageId, controller);
+    const untrack = trackProjectRun(thread.projectId, controller);
     try {
     const res = await ctx.runners.run({
       runnerId: opts.runner,
@@ -251,6 +253,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
     return !!question;
     } finally {
       activeThreadRuns.delete(opts.messageId);
+      untrack();
     }
   }
 }

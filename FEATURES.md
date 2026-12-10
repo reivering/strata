@@ -77,6 +77,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 
 - New project creates an empty project with one canvas and one chat. The app reopens the project you were in.
 - Rename a project by clicking its name in the top bar.
+- Delete a project (owner only) from the project menu. A confirm step lists what goes and asks for the project name. Its runs and Previews stop, and its rows, repo, worktrees and files under the data dir are removed. A repo linked from elsewhere on disk and the GitHub repo are kept.
 
 ## Sharing, access and team
 
