@@ -9,6 +9,7 @@ import { reserveTaskIds } from '../taskIds';
 import { upsert } from '../db/store';
 import { extractJson, projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
+import { resolveAttachments, type ResolvedAttachment } from '../files/attachments';
 
 const activeThreadRuns = new Map<string, AbortController>();
 import { baseBranch, changedFiles, branchFor, isStandaloneGitRepo } from '../runners/worktrees';
@@ -114,6 +115,7 @@ type ReplyOpts = {
   mode: 'chat' | 'task';
   taskId?: string;
   memberId?: string;
+  attachments?: ResolvedAttachment[];
 };
 
 async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
@@ -143,6 +145,7 @@ async function runReply(ctx: AppContext, opts: ReplyOpts): Promise<boolean> {
       mode: opts.mode,
       cwd: opts.mode === 'task' ? thread.worktreePath : undefined,
       memberId: opts.memberId,
+      attachments: opts.attachments,
       onDelta: (d) => {
         if (controller.signal.aborted) return;
         text += d;
@@ -667,8 +670,11 @@ export function threadRoutes(ctx: AppContext) {
     };
     changes.push(...(await appendMessages(ctx, thread.id, [human, agent], { runnerId: runner, linkedTaskId: thread.linkedTaskId, branch: thread.branch, worktreePath: thread.worktreePath, status: 'active' }, origin)));
     const history = transcript(thread);
-    const attachmentNote = attachments?.length
-      ? `\nAttached files: ${attachments.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
+    const resolvedAttachments = await resolveAttachments(ctx, thread.projectId, attachments);
+    const resolvedIds = new Set(resolvedAttachments.map((a) => a.id));
+    const unresolved = (attachments ?? []).filter((a) => !resolvedIds.has(a.id));
+    const attachmentNote = unresolved.length
+      ? `\nAttached files: ${unresolved.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
       : '';
     streamReply(ctx, {
       threadId: thread.id,
@@ -680,6 +686,7 @@ export function threadRoutes(ctx: AppContext) {
       memberId: me,
       mode: effectiveTaskId && thread.worktreePath ? 'task' : 'chat',
       taskId: effectiveTaskId,
+      attachments: resolvedAttachments,
       prompt: `${history ? `Conversation so far:\n${history}\n\n` : ''}${body.data.author.name}: ${body.data.text.trim()}${attachmentNote}`,
     });
     return c.json({ changes, taskId, agentMessageId: agent.id });

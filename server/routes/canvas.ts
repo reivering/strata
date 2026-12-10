@@ -15,6 +15,7 @@ import { cardKind, inferIntent } from '../canvas/intent';
 import { extractJson, projectContext } from '../projectContext';
 import { actorId, allMembers, extractMentions, inboxItem, notify } from '../inbox';
 import { executeStrataActions, extractStrataActions } from '../actions';
+import { resolveAttachments } from '../files/attachments';
 import { tryDelegateReply } from './threads';
 
 const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
@@ -176,10 +177,24 @@ export async function replyInRoom(
       const all = await ctx.store.all('roomMessages');
       const history = all.filter((m) => m.boardId === boardId && m.id !== pending.id && m.status !== 'thinking').slice(-20);
       const cards = (await ctx.store.all('nodes')).filter((n) => n.boardId === boardId);
+      // Resolve attachments from the latest message (or recent human messages so immediate follow-ups can still reference an uploaded PDF/image).
+      const latestMsg = history[history.length - 1];
+      const recentAttRefs = [
+        ...(latestMsg?.attachments ?? []),
+        ...(!latestMsg?.attachments?.length
+          ? history
+              .slice(-5)
+              .reverse()
+              .find((m) => m.senderType === 'human' && m.attachments?.length)?.attachments ?? []
+          : []),
+      ];
+      const resolvedAttachments = await resolveAttachments(ctx, projectId, recentAttRefs);
       const res = await ctx.runners.run({
         runnerId: modelId,
         accountId,
+        mode: 'chat',
         signal: controller.signal,
+        attachments: resolvedAttachments,
         system: await projectContext(ctx.store, projectId, { maxChars: 32_000 }),
         prompt: `You are in the team's Room chat beside a design canvas (boardId: ${boardId}). Answer the latest message briefly and plainly, like a helpful teammate.
 If the user explicitly asks you to perform a workspace action (create/regenerate/delete a card, save an asset to Files, create/update a Task, propose a Context update, or post to a Humans channel), include \`\`\`strata-action JSON blocks so Strata executes them immediately!
@@ -498,6 +513,7 @@ export function canvasRoutes(ctx: AppContext) {
           const res = await ctx.runners.run({
             runnerId: targetModel,
             accountId: body.data.accountId,
+            mode: 'chat',
             system: await projectContext(ctx.store, node.projectId, { maxChars: 32_000 }),
             prompt: `You are replying directly inside the comments of Canvas card ${node.id}.
 Your reply text is posted directly as a comment in Strata (never try to use Chrome or external browser tools).

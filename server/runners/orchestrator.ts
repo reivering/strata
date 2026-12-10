@@ -3,8 +3,17 @@ import { RUNNERS } from '../../src/data/mockData';
 import { MODEL_CATALOG, modelLabel } from '../../src/lib/models';
 import type { AuthService } from '../auth/oauth';
 import type { Config } from '../config';
+import {
+  prepareMultimodalPayload,
+  readAttachmentBase64,
+  type PreparedMultimodal,
+  type ResolvedAttachment,
+} from '../files/attachments';
 import { streamLines, tidyCopy } from '../util';
 import { actingMember, limitEnds, providerOf, QUOTA_RE, type AccountPool, type AiAccount } from './accounts';
+
+const CHAT_NO_TOOL_XML_RULE =
+  'In chat mode you have no Bash, shell, or filesystem tools. Never emit <invoke>, <function_calls>, or raw tool-call XML. Answer directly using the provided context and attachments, and emit fenced ```strata-action JSON blocks when asked to make workspace changes.';
 
 export type Backend = AgentRunnerStatus['backend'];
 
@@ -28,6 +37,8 @@ export interface RunRequest {
   reasoning?: ReasoningEffort;
   /** Optional explicit model ID picked by this user in the UI; overrides workspace-wide modelPrefs. */
   model?: string;
+  /** Resolved file/media attachments to deliver natively (or via bounded text/PDF extraction). */
+  attachments?: ResolvedAttachment[];
 }
 
 /** One way to reach a provider: a stored account or the machine's default sign-in. */
@@ -60,6 +71,60 @@ const MODEL_ENV: Record<AgentModelId, { env: string; cli: string; api: string }>
   codex: { env: 'STRATA_CODEX_MODEL', cli: '', api: 'gpt-6.2-sol' },
   gemini: { env: 'STRATA_GEMINI_MODEL', cli: '', api: 'gemini-3.1-pro-preview' },
 };
+
+/** Build Anthropic Messages content blocks (used by both Anthropic API and Claude CLI stream-json stdin). */
+export function buildAnthropicContent(prepared: PreparedMultimodal): string | Array<Record<string, unknown>> {
+  if (!prepared.nativeImages.length && !prepared.nativePdfs.length) return prepared.promptText;
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const img of prepared.nativeImages) {
+    blocks.push({
+      type: 'image',
+      source: { type: 'base64', media_type: img.mimeType, data: readAttachmentBase64(img) },
+    });
+  }
+  for (const pdf of prepared.nativePdfs) {
+    blocks.push({
+      type: 'document',
+      source: { type: 'base64', media_type: 'application/pdf', data: readAttachmentBase64(pdf) },
+    });
+  }
+  blocks.push({ type: 'text', text: prepared.promptText });
+  return blocks;
+}
+
+/** Build OpenAI Responses API `input` field with native `input_image` and `input_file` blocks. */
+export function buildOpenAiInput(prepared: PreparedMultimodal): string | Array<Record<string, unknown>> {
+  if (!prepared.nativeImages.length && !prepared.nativePdfs.length) return prepared.promptText;
+  const content: Array<Record<string, unknown>> = [];
+  for (const img of prepared.nativeImages) {
+    content.push({
+      type: 'input_image',
+      image_url: `data:${img.mimeType};base64,${readAttachmentBase64(img)}`,
+    });
+  }
+  for (const pdf of prepared.nativePdfs) {
+    content.push({
+      type: 'input_file',
+      filename: pdf.name,
+      file_data: `data:application/pdf;base64,${readAttachmentBase64(pdf)}`,
+    });
+  }
+  content.push({ type: 'input_text', text: prepared.promptText });
+  return [{ role: 'user', content }];
+}
+
+/** Build Gemini `contents[0].parts` array with native `inlineData` for images and PDFs. */
+export function buildGeminiParts(prepared: PreparedMultimodal): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [];
+  for (const img of prepared.nativeImages) {
+    parts.push({ inlineData: { mimeType: img.mimeType, data: readAttachmentBase64(img) } });
+  }
+  for (const pdf of prepared.nativePdfs) {
+    parts.push({ inlineData: { mimeType: 'application/pdf', data: readAttachmentBase64(pdf) } });
+  }
+  parts.push({ text: prepared.promptText });
+  return parts;
+}
 
 /** Parse one line of `claude -p --output-format stream-json` output. */
 export function parseClaudeLine(line: string): { delta?: string; final?: string; error?: string } {
@@ -296,7 +361,14 @@ export class Orchestrator {
   }
 
   async run(req: RunRequest): Promise<RunResult> {
-    const fullPrompt = req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
+    const effectiveSystem =
+      req.mode === 'chat'
+        ? req.system
+          ? `${req.system}\n\n${CHAT_NO_TOOL_XML_RULE}`
+          : CHAT_NO_TOOL_XML_RULE
+        : req.system;
+    const effectiveReq: RunRequest = { ...req, system: effectiveSystem };
+    const fullPrompt = effectiveSystem ? `${effectiveSystem}\n\n---\n\n${req.prompt}` : req.prompt;
     const provider = providerOf(req.runnerId);
     const attempts = await this.attempts(req.runnerId, req.memberId, req.accountId);
     let text = '';
@@ -311,7 +383,7 @@ export class Orchestrator {
       const at = attempts[i];
       let error: string | undefined;
       try {
-        const res = await this.dispatch(at, req, fullPrompt, push);
+        const res = await this.dispatch(at, effectiveReq, fullPrompt, push);
         if (req.signal?.aborted) return { text: tidyCopy(text.trim()), backend: at.backend, error: 'Cancelled' };
         if (res.error && !text && !res.final) error = res.error;
         else {
@@ -375,8 +447,15 @@ export class Orchestrator {
   private async claudeCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const model = await this.model(req.runnerId, 'cli', req.model);
+    const prepared = await prepareMultimodalPayload(prompt, req.attachments, { nativeImages: true, nativePdfs: true });
+    const useStreamJsonInput = prepared.nativeImages.length > 0 || prepared.nativePdfs.length > 0;
+    const stdinPayload = useStreamJsonInput
+      ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: buildAnthropicContent(prepared) } })}\n`
+      : prepared.promptText;
+
     const runOnce = async (taskModeFlag: 'auto' | 'bypassPermissions') => {
       const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--effort', effort];
+      if (useStreamJsonInput) args.push('--input-format', 'stream-json');
       if (req.mode === 'task') {
         args.push('--permission-mode', taskModeFlag);
       } else {
@@ -389,7 +468,7 @@ export class Orchestrator {
       const out = await streamLines('claude', args, {
         env,
         cwd: req.cwd,
-        input: prompt,
+        input: stdinPayload,
         signal: req.signal,
         onLine: (line) => {
           const r = parseClaudeLine(line);
@@ -428,6 +507,7 @@ export class Orchestrator {
   private async codexCli(req: RunRequest, prompt: string, push: (d: string) => void, env?: Record<string, string>) {
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const codexEffort = effort === 'max' ? 'xhigh' : effort;
+    const prepared = await prepareMultimodalPayload(prompt, req.attachments, { nativeImages: false, nativePdfs: false, imagePaths: true });
     const args = ['exec', '--json', '--skip-git-repo-check', '-c', `model_reasoning_effort=${codexEffort}`];
     let permissionNotice: string | undefined;
     if (req.mode === 'task') {
@@ -445,13 +525,14 @@ export class Orchestrator {
     const model = req.model?.trim() || (await this.prefs()).codex || this.config.env.STRATA_CODEX_MODEL;
     if (model) args.push('-m', model);
     if (req.cwd) args.push('-C', req.cwd);
+    for (const imgPath of prepared.imagePaths) args.push('-i', imgPath);
     args.push('-');
     let final: string | undefined;
     let error: string | undefined;
     const out = await streamLines('codex', args, {
       env,
       cwd: req.cwd,
-      input: prompt,
+      input: prepared.promptText,
       signal: req.signal,
       onLine: (line) => {
         const r = parseCodexLine(line);
@@ -466,6 +547,7 @@ export class Orchestrator {
 
   private async geminiCli(req: RunRequest, prompt: string, push: (d: string) => void) {
     const geminiModel = req.model?.trim() || (await this.prefs()).gemini || this.config.env.STRATA_GEMINI_MODEL;
+    const prepared = await prepareMultimodalPayload(prompt, req.attachments, { nativeImages: false, nativePdfs: false });
     const args = [...(geminiModel ? ['-m', geminiModel] : [])];
     let permissionNotice: string | undefined;
     if (req.mode === 'task') {
@@ -473,7 +555,7 @@ export class Orchestrator {
       permissionNotice = FULL_PERMS_NOTICE;
     }
     args.push('-p', '-');
-    const out = await streamLines('gemini', args, { cwd: req.cwd, input: prompt, signal: req.signal, onLine: (l) => push(`${l}\n`) });
+    const out = await streamLines('gemini', args, { cwd: req.cwd, input: prepared.promptText, signal: req.signal, onLine: (l) => push(`${l}\n`) });
     return out.code === 0 ? { ...(permissionNotice ? { permissionNotice } : {}) } : { error: out.stderr.slice(0, 300) || 'gemini failed' };
   }
 
@@ -481,6 +563,7 @@ export class Orchestrator {
     const key = keyOverride ?? (await this.auth.apiKey('claude'));
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const budget = effort === 'max' ? 16000 : effort === 'high' ? 8000 : effort === 'medium' ? 2048 : 0;
+    const prepared = await prepareMultimodalPayload(req.prompt, req.attachments, { nativeImages: true, nativePdfs: true });
     const res = await this.fetchFn('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       signal: req.signal,
@@ -491,7 +574,7 @@ export class Orchestrator {
         ...(budget ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
         stream: true,
         system: req.system,
-        messages: [{ role: 'user', content: req.prompt }],
+        messages: [{ role: 'user', content: buildAnthropicContent(prepared) }],
       }),
     });
     if (!res.ok) return { error: `Anthropic API ${res.status}: ${(await res.text()).slice(0, 200)}` };
@@ -509,6 +592,7 @@ export class Orchestrator {
   private async openaiApi(req: RunRequest, push: (d: string) => void, keyOverride?: string) {
     const key = keyOverride ?? (await this.auth.apiKey('codex'));
     const effort = await this.reasoning(req.runnerId, req.reasoning);
+    const prepared = await prepareMultimodalPayload(req.prompt, req.attachments, { nativeImages: true, nativePdfs: true });
     const res = await this.fetchFn('https://api.openai.com/v1/responses', {
       method: 'POST',
       signal: req.signal,
@@ -517,7 +601,7 @@ export class Orchestrator {
         model: await this.model(req.runnerId, 'api', req.model),
         reasoning: { effort: effort === 'max' ? 'high' : effort },
         instructions: req.system,
-        input: req.prompt,
+        input: buildOpenAiInput(prepared),
         stream: true,
       }),
     });
@@ -538,6 +622,7 @@ export class Orchestrator {
     const model = await this.model(req.runnerId, 'api', req.model);
     const effort = await this.reasoning(req.runnerId, req.reasoning);
     const thinkingBudget = effort === 'max' ? 16384 : effort === 'high' ? 8192 : effort === 'medium' ? 2048 : 0;
+    const prepared = await prepareMultimodalPayload(req.prompt, req.attachments, { nativeImages: true, nativePdfs: true });
     const res = await this.fetchFn(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {
@@ -546,7 +631,7 @@ export class Orchestrator {
         headers: { 'content-type': 'application/json', 'x-goog-api-key': key ?? '' },
         body: JSON.stringify({
           systemInstruction: req.system ? { parts: [{ text: req.system }] } : undefined,
-          contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+          contents: [{ role: 'user', parts: buildGeminiParts(prepared) }],
           generationConfig: { thinkingConfig: { thinkingBudget } },
         }),
       }

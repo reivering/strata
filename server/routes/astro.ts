@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AgentModelId, ChatAttachment } from '../../src/types/strata';
 import type { AppContext } from '../context';
 import { executeStrataActions, extractStrataActions } from '../actions';
+import { resolveAttachments } from '../files/attachments';
 import { actorId } from '../inbox';
 import { projectContext } from '../projectContext';
 import { tidyCopy } from '../util';
@@ -77,15 +78,20 @@ export function astroRoutes(ctx: AppContext) {
     try {
       const ctxPrompt = await projectContext(ctx.store, projectId, { maxChars: 32_000 });
       const transcript = history.map((h) => `${h.role === 'user' ? 'User' : 'Astro'}: ${h.text}`).join('\n');
-      const attNote = userAttachments?.length
-        ? `\nAttached files: ${userAttachments.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
+      const resolvedAttachments = await resolveAttachments(ctx, projectId, userAttachments);
+      const resolvedIds = new Set(resolvedAttachments.map((a) => a.id));
+      const unresolved = (userAttachments ?? []).filter((a) => !resolvedIds.has(a.id));
+      const attNote = unresolved.length
+        ? `\nAttached files: ${unresolved.map((a) => `${a.name} (${a.mimeType}, ${a.sizeLabel})`).join(', ')}`
         : '';
       const res = await ctx.runners.run({
         runnerId: modelId as AgentModelId,
         model,
         accountId,
+        mode: 'chat',
         memberId: me,
         signal: controller.signal,
+        attachments: resolvedAttachments,
         system: `${STRATA_GUIDE_KNOWLEDGE}\n\n${ctxPrompt}`,
         prompt: `${activeModule ? `User is currently viewing the "${activeModule}" tab.\n` : ''}${transcript ? `Conversation with Astro so far:\n${transcript}\n\n` : ''}User: ${message}${attNote}\n\nAnswer clearly, and if the user asked you to create, edit, move, link, arrange, or generate anything in Strata, emit the matching \`\`\`strata-action JSON block(s) so Strata executes them immediately.`,
         fallback: () =>

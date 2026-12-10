@@ -8,6 +8,7 @@ import { upsert } from '../db/store';
 import { actorId, allMembers, extractMentions, inboxItem, memberName, notify } from '../inbox';
 import { projectContext } from '../projectContext';
 import { executeStrataActions, extractStrataActions, stripPendingActions } from '../actions';
+import { resolveAttachments } from '../files/attachments';
 import { branchFor } from '../runners/worktrees';
 import { prepareTaskWorktree } from '../integrations/repoFlow';
 import { isoDate, tidyCopy, uid } from '../util';
@@ -211,11 +212,21 @@ export function channelRoutes(ctx: AppContext) {
         let last = 0;
         let pending: Promise<unknown> = Promise.resolve();
         try {
+          const attRefs =
+            body.data.attachments?.length
+              ? body.data.attachments
+              : updatedChannel.messages
+                  .slice(-5)
+                  .reverse()
+                  .find((m) => m.role === 'human' && m.attachments?.length)?.attachments ?? [];
+          const resolvedAttachments = await resolveAttachments(ctx, ch.projectId, attRefs);
           const res = await ctx.runners.run({
             runnerId: summon,
             reasoning,
+            mode: 'chat',
             signal: controller.signal,
             memberId: me,
+            attachments: resolvedAttachments,
             system: await projectContext(ctx.store, ch.projectId, { maxChars: 32_000 }),
             prompt: `You were summoned into the team discussion channel #${ch.name}${ch.topic ? ` (${ch.topic})` : ''}.\nRecent team chat:\n${transcript}\n\nGive a concise, practical answer based on the full project context.\nIMPORTANT: If the user asks you to make/show an image, visual, wireframe, or PDF HERE in this chat, use the \`generate_media\` strata-action so it attaches right inside this message (do NOT use \`create_card\` unless they explicitly asked to put a card on Canvas!).`,
             onDelta: (d) => {
