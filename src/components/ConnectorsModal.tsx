@@ -287,7 +287,11 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                   <a
                     href={pendingSignIn.url}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
+                    onClick={(e) => {
+                      const win = window.open(pendingSignIn.url, '_blank', 'noopener');
+                      if (win) e.preventDefault();
+                    }}
                     className="h-7 px-2.5 rounded-[6px] btn-primary text-[11.5px] font-medium inline-flex items-center gap-1.5"
                   >
                     <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
@@ -296,7 +300,7 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      window.location.href = pendingSignIn.url;
+                      window.location.assign(pendingSignIn.url);
                     }}
                     className="h-7 px-2.5 rounded-[6px] bg-subtle text-primary border border-hairline hover:border-strong text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
@@ -305,7 +309,34 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(pendingSignIn.url).then(() => setCopiedLink(true));
+                      const url = pendingSignIn.url;
+                      const done = () => {
+                        setCopiedLink(true);
+                        setTimeout(() => setCopiedLink(false), 2000);
+                      };
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(url).then(done).catch(() => {
+                          const ta = document.createElement('textarea');
+                          ta.value = url;
+                          ta.style.position = 'fixed';
+                          ta.style.opacity = '0';
+                          document.body.appendChild(ta);
+                          ta.select();
+                          document.execCommand('copy');
+                          document.body.removeChild(ta);
+                          done();
+                        });
+                      } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = url;
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                        done();
+                      }
                     }}
                     className="h-7 px-2.5 rounded-[6px] bg-subtle text-primary border border-hairline hover:border-strong text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
