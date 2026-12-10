@@ -724,6 +724,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     } else {
       for (const n of built.nodes) onAddNode(n.title, n.note, n.kind);
     }
+    requestAnimationFrame(() => fit(built.nodes));
   };
 
   const selectedNode = nodes.find((n) => n.id === selectedId) || null;

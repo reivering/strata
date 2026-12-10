@@ -102,6 +102,8 @@ const DESCS: Record<CollectionName, CollectionDesc> = {
         'status',
         'x',
         'y',
+        'width',
+        'height',
         'votes',
         'milestone',
       ]),

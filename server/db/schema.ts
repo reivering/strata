@@ -58,6 +58,8 @@ export const canvasNodes = sqliteTable(
     status: text('status'),
     x: real('x').notNull(),
     y: real('y').notNull(),
+    width: real('width'),
+    height: real('height'),
     votes: integer('votes').notNull().default(0),
     milestone: text('milestone').notNull().default(''),
     sortOrder: integer('sort_order').notNull().default(0),

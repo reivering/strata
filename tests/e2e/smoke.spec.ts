@@ -30,6 +30,25 @@ test.describe('Strata core workflow smoke test', () => {
       await closeSetup.click().catch(() => undefined);
     }
 
+    // 3b. Click an empty-canvas board template ("User flow") and confirm it inserts and persists across reload
+    const failedWrites: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/api/collections/') && res.status() >= 400) {
+        failedWrites.push(`${res.status()} ${res.url()}`);
+      }
+    });
+    const userFlowBtn = page.getByRole('button', { name: 'User flow' });
+    await expect(userFlowBtn).toBeVisible();
+    await userFlowBtn.click();
+    await expect(page.getByText('Core user journey')).toBeVisible();
+    await expect(page.getByText('Entry point')).toBeVisible();
+    await expect(page.getByText('Primary screen', { exact: true })).toBeVisible();
+    await page.waitForTimeout(450);
+    expect(failedWrites).toEqual([]);
+    await page.reload();
+    await expect(page.getByText('Core user journey')).toBeVisible();
+    await expect(page.getByText('Entry point')).toBeVisible();
+
     // 4. Add a canvas note
     await page.getByRole('button', { name: 'Add card' }).click();
     const titleInput = page.getByPlaceholder(/Card title|Title/i).first();
