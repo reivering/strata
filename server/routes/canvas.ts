@@ -22,15 +22,25 @@ const modelIds = z.enum(['claude-opus', 'codex', 'gemini', 'fable']);
 /** Active AbortControllers for in-flight Canvas card generations & Room chat replies, keyed by entity id. */
 const activeRuns = new Map<string, AbortController>();
 
+const chatAttachmentSchema = z.object({
+  id: z.string().max(80),
+  name: z.string().max(240),
+  mimeType: z.string().max(120),
+  sizeLabel: z.string().max(40),
+  url: z.string().max(500),
+});
+
 const generateSchema = z.object({
   boardId: z.string(),
-  prompt: z.string().min(1).max(2000),
+  prompt: z.string().max(2000).default(''),
   /** Leave out to let Strata work it out from the words. */
   kind: z.enum(['note', 'wireframe', 'visual', 'file']).optional(),
   modelId: modelIds.default('claude-opus'),
   accountId: z.string().max(80).optional(),
   fileFormat: z.enum(['pdf', 'txt', 'md', 'csv', 'html']).optional(),
   authorName: z.string().max(60).default('Teammate'),
+  /** Optional files/media attached from the Canvas center prompt bar. */
+  attachments: z.array(chatAttachmentSchema).max(12).optional(),
   /** Skip the echo of the prompt into Room chat when it was already posted there. */
   fromRoom: z.boolean().optional(),
 });
@@ -59,7 +69,8 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
   if (!project || !board || board.projectId !== projectId) throw Object.assign(new Error('Board not found'), { status: 404 });
   const nodes = (await ctx.store.all('nodes')).filter((n) => n.boardId === board.id);
   const runner = await ctx.runners.runner(input.modelId);
-  const prompt = input.prompt.replace(/^@ai\s*/i, '').trim();
+  const promptRaw = input.prompt.replace(/^@ai\s*/i, '').trim();
+  const prompt = promptRaw || (input.attachments?.length ? `Summarize ${input.attachments.map((a) => a.name).join(', ')}` : 'New card');
   const title = prompt.length > 42 ? `${prompt.slice(0, 42).trim()}...` : prompt;
   const spot = openSpot(nodes);
   const node: CanvasNode = {
@@ -88,7 +99,16 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
     changes.push(upsert('edges', edge));
   }
   if (!input.fromRoom) {
-    const msg: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: input.authorName, senderType: 'human', timestamp: new Date().toISOString(), text: prompt };
+    const msg: CanvasRoomMessage = {
+      id: uid('crm'),
+      projectId,
+      boardId: board.id,
+      senderName: input.authorName,
+      senderType: 'human',
+      timestamp: new Date().toISOString(),
+      text: prompt,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    };
     changes.push(upsert('roomMessages', msg));
   }
   const out = await commit(ctx, changes, origin);
@@ -98,9 +118,20 @@ export async function startGeneration(ctx: AppContext, projectId: string, raw: z
   background(ctx, 'Canvas generation', async () => {
     let done: CanvasNode;
     try {
+      const resolvedAttachments = await resolveAttachments(ctx, projectId, input.attachments);
       const art = await generateArtifact(
         ctx,
-        { projectId, nodeId: node.id, prompt, kind: input.kind, format: input.fileFormat, modelId: input.modelId, accountId: input.accountId, signal: controller.signal },
+        {
+          projectId,
+          nodeId: node.id,
+          prompt,
+          kind: input.kind,
+          format: input.fileFormat,
+          modelId: input.modelId,
+          accountId: input.accountId,
+          signal: controller.signal,
+          attachments: resolvedAttachments,
+        },
         project.name
       );
       if (controller.signal.aborted) return;
@@ -264,15 +295,26 @@ export function canvasRoutes(ctx: AppContext) {
 
   app.post('/projects/:projectId/canvas/generate', async (c) => {
     const parsed = generateSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid request' }, 400);
+    if (!parsed.success || (!parsed.data.prompt.trim() && !parsed.data.attachments?.length)) {
+      return c.json({ error: parsed.success ? 'Write a prompt or attach a file' : parsed.error.issues[0]?.message ?? 'Invalid request' }, 400);
+    }
     try {
       const projectId = c.req.param('projectId');
       const origin = c.req.header('x-strata-client');
       // A question gets an answer in Room chat, not a card, unless a card type was picked on purpose.
-      if (!parsed.data.kind && inferIntent(parsed.data.prompt).action === 'answer') {
+      if (!parsed.data.kind && parsed.data.prompt.trim() && inferIntent(parsed.data.prompt).action === 'answer') {
         const board = (await ctx.store.get('boards', parsed.data.boardId)) as CanvasBoard | undefined;
         if (!board || board.projectId !== projectId) return c.json({ error: 'Board not found' }, 404);
-        const ask: CanvasRoomMessage = { id: uid('crm'), projectId, boardId: board.id, senderName: parsed.data.authorName, senderType: 'human', timestamp: new Date().toISOString(), text: parsed.data.prompt.replace(/^@ai\s*/i, '') };
+        const ask: CanvasRoomMessage = {
+          id: uid('crm'),
+          projectId,
+          boardId: board.id,
+          senderName: parsed.data.authorName,
+          senderType: 'human',
+          timestamp: new Date().toISOString(),
+          text: parsed.data.prompt.replace(/^@ai\s*/i, ''),
+          ...(parsed.data.attachments?.length ? { attachments: parsed.data.attachments } : {}),
+        };
         const changes = await commit(ctx, [upsert('roomMessages', ask)], origin);
         const r = await replyInRoom(ctx, projectId, board.id, parsed.data.modelId, origin, parsed.data.accountId);
         return c.json({ answered: true, changes: [...changes, ...r.changes] });

@@ -76,7 +76,8 @@ interface CanvasViewProps {
     prompt: string,
     kind: CanvasNodeKind | undefined,
     modelId: AgentModelId,
-    fileFormat?: GeneratedFileFormat
+    fileFormat?: GeneratedFileFormat,
+    attachments?: ChatAttachment[]
   ) => Promise<'answered' | 'card' | undefined> | void;
   onSaveCardToFiles: (node: CanvasNode) => void;
   onSendRoomMessage: (
@@ -411,6 +412,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Bottom generator composer state
   const [prompt, setPrompt] = useState('');
+  const [promptAttachments, setPromptAttachments] = useState<ChatAttachment[]>([]);
+  const [promptDragging, setPromptDragging] = useState(false);
+  const [promptUploading, setPromptUploading] = useState(false);
+  const promptFileRef = useRef<HTMLInputElement>(null);
+
+  const handlePromptFiles = async (files: File[]) => {
+    if (!files.length || !onUploadChatFiles) return;
+    setPromptUploading(true);
+    try {
+      const uploaded = await onUploadChatFiles(files);
+      if (uploaded.length) setPromptAttachments((prev) => [...prev, ...uploaded]);
+    } finally {
+      setPromptUploading(false);
+    }
+  };
   useEffect(() => {
     const el = promptRef.current;
     if (!el) return;
@@ -768,11 +784,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const submitPrompt = async () => {
-    if (!prompt.trim()) return;
     const text = prompt.trim();
+    if ((!text && !promptAttachments.length) || promptUploading) return;
+    const atts = promptAttachments.length ? [...promptAttachments] : undefined;
     setPrompt('');
+    setPromptAttachments([]);
     // Strata works out from the words whether this is a card (and which kind) or a question for chat.
-    const out = await onGenerateCanvasCard(text, undefined, genModel);
+    const out = await onGenerateCanvasCard(text, undefined, genModel, undefined, atts);
     if (out === 'answered') setRoomOpen(true);
   };
 
@@ -1503,7 +1521,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </div>
         )}
 
-        {/* Bottom Generation Composer with Note / Wireframe / Visual / File (PDF/TXT/MD/CSV) + Model Picker */}
+        {/* Bottom Generation Composer with Note / Wireframe / Visual / File (PDF/TXT/MD/CSV) + Media Attach + Model Picker */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
@@ -1512,9 +1530,60 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <form
             data-guide="prompt"
             onSubmit={handlePromptSubmit}
-            className="rounded-[14px] bg-elevated border border-strong p-2.5 space-y-2"
+            onDragOver={(e) => {
+              if (e.dataTransfer?.types.includes('Files')) {
+                e.preventDefault();
+                e.stopPropagation();
+                setPromptDragging(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) setPromptDragging(false);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer?.files?.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setPromptDragging(false);
+              void handlePromptFiles(Array.from(e.dataTransfer.files));
+            }}
+            className={`relative rounded-[14px] bg-elevated border p-2.5 space-y-2 transition-colors ${
+              promptDragging ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-strong'
+            }`}
           >
+            {promptDragging && (
+              <div className="pointer-events-none absolute inset-1.5 z-10 rounded-[10px] border border-dashed border-[var(--accent)] bg-elevated/95 flex items-center justify-center text-[12.5px] font-medium text-primary">
+                Drop images, PDFs or files to attach
+              </div>
+            )}
+            <PendingAttachments
+              items={promptAttachments}
+              onRemove={(id) => setPromptAttachments((prev) => prev.filter((a) => a.id !== id))}
+            />
+            <input
+              ref={promptFileRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (picked.length) void handlePromptFiles(picked);
+              }}
+            />
             <div className="flex items-end gap-2">
+              {onUploadChatFiles && (
+                <button
+                  type="button"
+                  disabled={promptUploading}
+                  aria-label="Attach media or file to canvas prompt"
+                  title="Attach image, PDF or file (or drag & drop)"
+                  onClick={() => promptFileRef.current?.click()}
+                  className="w-8 h-8 rounded-[8px] border border-hairline text-muted hover:text-primary hover:border-strong flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                >
+                  <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              )}
               <div className="pb-0.5">
                 <VoiceButton onText={(text) => setPrompt((p) => (p ? `${p}\n${text}` : text))} />
               </div>
@@ -1523,18 +1592,25 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 rows={1}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData?.files ?? []);
+                  if (files.length && onUploadChatFiles) {
+                    e.preventDefault();
+                    void handlePromptFiles(files);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void submitPrompt();
                   }
                 }}
-                placeholder="Describe a card, or ask a question (Shift+Enter for new line)"
+                placeholder="Describe a card, ask a question, or drop files (Shift+Enter for new line)"
                 className="flex-1 bg-transparent text-[13px] text-primary placeholder:text-muted outline-none resize-none overflow-y-auto leading-relaxed py-1 max-h-[200px]"
               />
               <button
                 type="submit"
-                disabled={!prompt.trim()}
+                disabled={(!prompt.trim() && !promptAttachments.length) || promptUploading}
                 aria-label="Send prompt"
                 className="w-8 h-8 rounded-[8px] btn-primary flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 shrink-0"
               >
@@ -1544,7 +1620,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
             <div className="flex items-center justify-between pt-1.5 border-t border-hairline relative flex-wrap gap-2">
               <span className="text-[11.5px] text-muted px-1" data-guide="kinds">
-                Say what you want: a note, a wireframe, a visual or a PDF. Questions get an answer in Room chat.
+                {promptUploading
+                  ? 'Uploading attachment...'
+                  : 'Say what you want: a note, a wireframe, a visual or a PDF. Questions get an answer in Room chat.'}
               </span>
               <ModelMenu
                 value={genModel}

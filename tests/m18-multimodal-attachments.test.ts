@@ -209,5 +209,30 @@ describe('unified multimodal attachment pipeline', () => {
 
     const nodes = (await t.ctx.store.all('nodes')).filter((n) => n.boardId === board.id);
     expect(nodes.some((n) => n.title === 'Prototyping fidelity')).toBe(true);
+
+    // Also verify the Canvas center prompt bar (/canvas/generate) passes uploaded attachments natively!
+    seenReqs.length = 0;
+    const genRes = await t.post(`/api/projects/${proj.id}/canvas/generate`, {
+      boardId: board.id,
+      prompt: 'Summarize this PDF into a study card',
+      kind: 'note',
+      modelId: 'claude-opus',
+      authorName: 'Anan',
+      attachments: [
+        {
+          id: uploaded.id,
+          name: uploaded.name,
+          mimeType: 'application/pdf',
+          sizeLabel: String(uploaded.size ?? '1 KB'),
+          url: `/api/files/${uploaded.id}/content`,
+        },
+      ],
+    });
+    expect(genRes.status).toBe(200);
+    await t.settle();
+    expect(seenReqs.length).toBeGreaterThan(0);
+    expect(seenReqs[0].mode).toBe('chat');
+    expect(seenReqs[0].attachments?.length).toBe(1);
+    expect(seenReqs[0].attachments?.[0].name).toBe('Chapter5b_Prototyping.pdf');
   });
 });

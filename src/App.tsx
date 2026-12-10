@@ -540,7 +540,8 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
     prompt: string,
     kind: CanvasNodeKind | undefined,
     modelId: AgentModelId,
-    fileFormat?: GeneratedFileFormat
+    fileFormat?: GeneratedFileFormat,
+    attachments?: ChatAttachment[]
   ) => {
     if (!activeBoard) return;
     const format = kind === 'file' ? fileFormat ?? 'pdf' : undefined;
@@ -553,6 +554,7 @@ export default function App({ session, refreshSession }: { session?: AccessSessi
         accountId: selectedAccountFor(modelId),
         fileFormat: format,
         authorName: currentUser.name,
+        ...(attachments?.length ? { attachments } : {}),
       })
     );
     return res?.answered ? 'answered' : res ? 'card' : undefined;

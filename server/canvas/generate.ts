@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentModelId, CanvasNodeKind, GeneratedFileFormat } from '../../src/types/strata';
 import type { AppContext } from '../context';
+import type { ResolvedAttachment } from '../files/attachments';
 import { projectContext } from '../projectContext';
 import { sizeLabel, slugify, tidyCopy } from '../util';
 import { textToPdf } from './pdf';
@@ -15,6 +16,7 @@ export interface GenerateInput {
   modelId: AgentModelId;
   accountId?: string;
   signal?: AbortSignal;
+  attachments?: ResolvedAttachment[];
 }
 
 export interface GeneratedArtifact {
@@ -155,7 +157,9 @@ export async function generateArtifact(ctx: AppContext, input: GenerateInput, pr
   const res = await ctx.runners.run({
     runnerId: input.modelId,
     accountId: input.accountId,
+    mode: 'chat',
     signal: input.signal,
+    attachments: input.attachments,
     system,
     prompt: `${INSTRUCTIONS[key]}\n\nRequest: ${input.prompt}`,
     fallback,
