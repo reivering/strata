@@ -238,10 +238,10 @@ export function JoinPage({ token, onDone }: { token: string; onDone: () => Promi
         <div className="w-full max-w-[540px] space-y-6">
           <div className="flex items-center gap-2.5">
             <LogoMark />
-            <span className="text-[14px] font-semibold text-primary">Strata</span>
+            <span className="text-[14px] font-medium text-primary">Strata</span>
           </div>
           <div>
-            <h1 className="text-[20px] font-semibold text-primary">Connect your AI accounts (optional)</h1>
+            <h1 className="text-[20px] font-medium text-primary">Connect your AI accounts (optional)</h1>
             <p className="text-[13px] text-secondary mt-1.5 leading-relaxed">
               Welcome, {first}. You can sign in with your own ChatGPT, Claude, or Gemini account so your runs use your login (and switch between logins anytime on Canvas), or skip and use the team’s shared AI.
             </p>

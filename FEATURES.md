@@ -89,6 +89,7 @@ Live, shared infinite dot-grid board per project. A project can have several can
 ## Interface
 
 - Graphite dark theme by default, light toggle, rules from `CLAUDE.md`.
+- Headings and labels use weight 500 throughout, including onboarding, sign-in, the empty workspace, AI accounts and Reset project plan.
 - Responsive: sidebar becomes a drawer, Room chat overlays the canvas, top bar buttons become icons on narrow screens.
 - Guided tours from the sidebar question mark spotlight real controls and advance when you act (canvas, tasks, agents, files, inviting).
 - Command palette, in-app confirmation dialogs for destructive actions.
